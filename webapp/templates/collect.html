@@ -32,7 +32,7 @@
                             <label class="form-check-label" for="srcPanda">PandaScore</label>
                         </div>
                         <div class="form-check form-check-inline">
-                            <input class="form-check-input" type="checkbox" name="sources" value="polymarket" id="srcPoly" checked>
+                            <input class="form-check-input" type="checkbox" name="sources" value="clob" id="srcPoly" checked>
                             <label class="form-check-label" for="srcPoly">Polymarket</label>
                         </div>
                     </div>
@@ -76,7 +76,7 @@
 <div class="card">
     <div class="card-header d-flex justify-content-between align-items-center">
         <span><i class="bi bi-clock-history me-1"></i> 采集历史</span>
-        <button class="btn btn-sm btn-outline-secondary" onclick="loadHistory()"><i class="bi bi-arrow-clockwise"></i></button>
+        <button class="btn btn-sm btn-outline-secondary" onclick="reloadHistory()"><i class="bi bi-arrow-clockwise"></i></button>
     </div>
     <div class="card-body p-0">
         <div class="table-responsive">
@@ -96,8 +96,8 @@
 
 {% block extra_scripts %}
 <script>
-let historyOffset = 0;
 const HISTORY_LIMIT = 20;
+let historyPage = 1;
 
 function fetchStatus() {
     fetch('/api/collect/status')
@@ -106,16 +106,16 @@ function fetchStatus() {
             const badge = document.getElementById('statusBadge');
             const body = document.getElementById('statusBody');
             const btn = document.getElementById('startBtn');
-            if (d.code === 0 && d.data) {
-                const r = d.data;
+            if (d.code === 0 && d.data && d.data.running && d.data.job) {
+                const r = d.data.job;
                 badge.textContent = '运行中';
                 badge.className = 'badge bg-primary rounded-pill ms-2';
                 body.innerHTML = `
                     <div class="d-flex align-items-center gap-2">
                         <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
                         <strong>任务 ${r.job_id}</strong> 正在采集
-                        <span class="badge bg-light text-dark">${r.sources || '所有'}</span>
-                        <span class="badge bg-light text-dark">${r.games || '所有'}</span>
+                        <span class="badge bg-light text-dark">${(r.sources || []).join(', ') || '所有'}</span>
+                        <span class="badge bg-light text-dark">${(r.games || []).join(', ') || '所有'}</span>
                         <span class="text-muted small ms-auto">PID ${r.pid} · 开始于 ${r.started_at || '-'}</span>
                     </div>
                     <div class="mt-2">
@@ -153,7 +153,7 @@ function startCollect(e) {
         result.style.display = 'block';
         if (d.code === 0) {
             result.className = 'mt-2 alert alert-success py-2';
-            result.innerHTML = `<i class="bi bi-check-circle me-1"></i> 采集任务 ${d.job_id} 已启动`;
+            result.innerHTML = `<i class="bi bi-check-circle me-1"></i> 采集任务 ${d.data.job_id} 已启动`;
             fetchStatus();
             loadHistory();
         } else {
@@ -182,38 +182,49 @@ function stopJob(jobId) {
     .then(r => r.json())
     .then(d => {
         if (d.code === 0) { fetchStatus(); loadHistory(); }
-        else { alert('停止失败: ' + d.msg); }
+        else { alert('停止失败: ' + (d.msg || d.error)); }
     });
 }
 
 function loadHistory() {
-    fetch(`/api/collect/history?limit=${HISTORY_LIMIT}&offset=${historyOffset}`)
+    fetch(`/api/collect/history?page=${historyPage}&per_page=${HISTORY_LIMIT}`)
         .then(r => r.json())
         .then(d => {
             const body = document.getElementById('historyBody');
             const footer = document.getElementById('historyFooter');
             if (d.code !== 0) return;
-            const jobs = d.data || [];
-            if (historyOffset === 0) body.innerHTML = '';
+            const jobs = (d.data && d.data.items) || [];
+            if (historyPage === 1) body.innerHTML = '';
+            if (jobs.length === 0 && historyPage === 1) {
+                body.innerHTML = '<tr><td colspan="6" class="text-center text-muted py-3">暂无采集历史</td></tr>';
+            }
             jobs.forEach(j => {
                 const tr = document.createElement('tr');
                 const statusClass = j.status || 'pending';
+                const src = Array.isArray(j.sources) ? j.sources.join(', ') : (j.sources || '-');
+                const gm = Array.isArray(j.games) ? j.games.join(', ') : (j.games || '-');
                 tr.innerHTML = `
-                    <td><code>${j.job_id}</code></td>
-                    <td>${j.sources || '-'}</td>
-                    <td>${j.games || '-'}</td>
-                    <td><span class="badge-status ${statusClass}">${j.status}</span></td>
-                    <td>${j.dry_run ? '<span class="badge bg-warning text-dark">是</span>' : '<span class="text-muted">否</span>'}</td>
-                    <td class="small">${j.created_at || '-'}</td>`;
+                    <td><code>${j.id || j.job_id || '-'}</code></td>
+                    <td>${src}</td>
+                    <td>${gm}</td>
+                    <td><span class="badge-status ${statusClass}">${j.status || '-'}</span></td>
+                    <td>${j.dry_run || (j.params && j.params.dry_run) ? '<span class="badge bg-warning text-dark">是</span>' : '<span class="text-muted">否</span>'}</td>
+                    <td class="small">${j.created_at || j.started_at || '-'}</td>`;
                 body.appendChild(tr);
             });
-            historyOffset += jobs.length;
-            footer.style.display = jobs.length < HISTORY_LIMIT ? 'none' : 'block';
+            historyPage += 1;
+            const hasMore = jobs.length >= HISTORY_LIMIT;
+            footer.style.display = hasMore ? 'block' : 'none';
         });
 }
 
+function reloadHistory() {
+    historyPage = 1;
+    loadHistory();
+}
+
 fetchStatus();
-loadHistory();
-setInterval(fetchStatus, 3000);
+reloadHistory();
+// setInterval(fetchStatus, 3000);
 </script>
 {% endblock %}

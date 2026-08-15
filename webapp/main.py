@@ -9,7 +9,11 @@ _project_root = str(Path(__file__).resolve().parent.parent)
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
-from fastapi import FastAPI
+import traceback
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
@@ -65,8 +69,17 @@ async def lifespan(app: FastAPI):
 
     # 注入到各路由模块
     # dashboard.init 签名: (stats, store, collector, templates)
-    dashboard.init(container.stats_service, container.admin_store, container.collector, container.templates)
-    collect.init(container.templates, container.admin_store, container.collector)
+    dashboard.init(
+        stats=container.stats_service,
+        store=container.admin_store,
+        collector=container.collector,
+        templates=container.templates,
+    )
+    collect.init(
+        collector=container.collector,
+        store=container.admin_store,
+        templates=container.templates,
+    )
     hotdata.init(container.templates, container.stats_service)
 
     yield
@@ -99,10 +112,47 @@ app = FastAPI(
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
+
+# ── 全局异常中间件 ─────────────────────────────────────────────────────
+# 捕获所有未处理的异常，完整打印堆栈到终端，便于排查 500 错误
+@app.middleware("http")
+async def catch_exceptions(request: Request, call_next):
+    try:
+        return await call_next(request)
+    except Exception:
+        # 打印完整堆栈到终端
+        traceback.print_exc()
+        # 返回 JSON 错误，带完整堆栈便于接口排查
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": "Internal Server Error",
+                "error": traceback.format_exc(),
+            },
+        )
+
+
 # 注册路由
 app.include_router(dashboard.router)
 app.include_router(collect.router)
 app.include_router(hotdata.router)
+
+
+# ── 请求体校验异常处理器（捕获 422/400 校验失败）────────────────────
+# 请求体校验失败的异常由 FastAPI/Starlette 内部处理，不会经过上面的
+# @app.middleware("http") 的 except Exception。这里单独注册处理器，
+# 把完整的校验错误（字段、类型、原因）打印到终端，避免"只报 400 无堆栈"。
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    print("\n[request-validation-error] " + request.method + " " + request.url.path)
+    traceback.print_exc()
+    return JSONResponse(
+        status_code=422,
+        content={
+            "detail": "请求参数校验失败",
+            "errors": exc.errors(),
+        },
+    )
 
 
 # ── 入口 ────────────────────────────────────────────────────────────────

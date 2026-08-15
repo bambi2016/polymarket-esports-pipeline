@@ -117,37 +117,58 @@ class StatsService:
             return []
 
     # ---- 热点 ----
-    def hot_events(self, limit: int = 10) -> List[Dict[str, Any]]:
+    def hot_events(self, game: str = "", source: str = "",
+                    limit: int = 10) -> List[Dict[str, Any]]:
         """按关联市场累计成交量排序的热点赛事"""
+        conditions = []
+        params = []
+        if game:
+            conditions.append("e.game = ?")
+            params.append(game)
+        # 注意: events 表无 source 列，无法按数据源筛选事件
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+        params.append(limit)
         return self._query(
-            """
+            f"""
             SELECT e.event_id AS id, e.slug, e.title, e.game, e.status,
                    e.start_time,
                    COUNT(m.market_id) AS market_count,
                    COALESCE(SUM(m.volume),0) AS total_volume
             FROM events e
             LEFT JOIN markets m ON m.event_id = e.event_id
+            {where}
             GROUP BY e.event_id
             ORDER BY total_volume DESC, e.start_time DESC
             LIMIT ?
             """,
-            (limit,),
+            tuple(params),
         )
 
-    def hot_markets(self, limit: int = 10) -> List[Dict[str, Any]]:
-        """按成交量排序的热点市场"""
+    def hot_markets(self, game: str = "", source: str = "",
+                    limit: int = 10) -> List[Dict[str, Any]]:
+        """按成交量排序的热点市场（game 列来自关联的 events 表）"""
+        conditions = []
+        params = []
+        if game:
+            conditions.append("e.game = ?")
+            params.append(game)
+        # 注意: markets 表无 source 列，无法按数据源筛选市场
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+        params.append(limit)
         return self._query(
-            """
-            SELECT market_id AS id, question, event_id,
-                   COALESCE(volume,0) AS volume,
-                   COALESCE(liquidity,0) AS liquidity,
-                   volume_24hr, active, closed,
-                   outcome_prices, end_date
-            FROM markets
-            ORDER BY volume DESC
+            f"""
+            SELECT m.market_id AS id, m.question, m.event_id, e.game,
+                   COALESCE(m.volume,0) AS volume,
+                   COALESCE(m.liquidity,0) AS liquidity,
+                   m.volume_24hr, m.active, m.closed,
+                   m.outcome_prices, m.end_date
+            FROM markets m
+            LEFT JOIN events e ON e.event_id = m.event_id
+            {where}
+            ORDER BY m.volume DESC
             LIMIT ?
             """,
-            (limit,),
+            tuple(params),
         )
 
     def price_series(self, market_id: str, hours: int = 168,

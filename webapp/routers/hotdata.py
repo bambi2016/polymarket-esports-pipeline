@@ -1,4 +1,5 @@
 """热点数据详情路由"""
+import traceback
 from pathlib import Path
 from fastapi import APIRouter, Request, Query
 from fastapi.responses import JSONResponse
@@ -10,10 +11,10 @@ templates = None
 stats_service = None
 
 
-def init(tpl, stats_svc):
+def init(_templates, _stats_service):
     global templates, stats_service
-    templates = tpl
-    stats_service = stats_svc
+    templates = _templates
+    stats_service = _stats_service
 
 
 @router.get("/hotdata", tags=["hotdata"])
@@ -35,6 +36,7 @@ async def hot_events_api(
         events = stats_service.hot_events(game=game, source=source, limit=limit)
         return {"code": 0, "data": events}
     except Exception as e:
+        traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
@@ -49,6 +51,7 @@ async def hot_markets_api(
         markets = stats_service.hot_markets(game=game, source=source, limit=limit)
         return {"code": 0, "data": markets}
     except Exception as e:
+        traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
@@ -62,6 +65,7 @@ async def price_series_api(
         series = stats_service.price_series(market_id, limit=limit)
         return {"code": 0, "data": series}
     except Exception as e:
+        traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
@@ -72,9 +76,10 @@ async def orderbook_api(
 ):
     """订单簿深度 API"""
     try:
-        depth = stats_service.orderbook_depth(market_id, limit=limit)
+        depth = stats_service.orderbook_depth(market_id)
         return {"code": 0, "data": depth}
     except Exception as e:
+        traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
@@ -85,4 +90,5 @@ async def mapping_stats_api():
         stats = stats_service.mapping_stats()
         return {"code": 0, "data": stats}
     except Exception as e:
+        traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
