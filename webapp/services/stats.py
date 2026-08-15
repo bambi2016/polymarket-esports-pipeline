@@ -1,0 +1,237 @@
+"""后台管理系统 - 统计聚合查询
+
+基于管线 SQLite 主库的只读聚合查询（按 game / status / volume 等维度统计）。
+直接用 sqlite3 连接同一 DB 文件做只读查询，避免改动管线源码的 Database 类。
+"""
+import sqlite3
+from datetime import datetime, timedelta
+from typing import Any, Dict, List
+
+
+class StatsService:
+    """针对管线主库 prometheus_esports.db 的只读聚合查询"""
+
+    def __init__(self, db_path: str):
+        self.db_path = db_path
+
+    # ---- 连接 ----
+    def _conn(self):
+        conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _query(self, sql: str, params: tuple = ()) -> List[Dict[str, Any]]:
+        conn = self._conn()
+        try:
+            cur = conn.execute(sql, params)
+            return [dict(r) for r in cur.fetchall()]
+        finally:
+            conn.close()
+
+    def _scalar(self, sql: str, params: tuple = ()) -> Any:
+        rows = self._query(sql, params)
+        if not rows:
+            return None
+        return list(rows[0].values())[0] if rows else None
+
+    # ---- 表计数 ----
+    def table_counts(self) -> Dict[str, int]:
+        tables = [
+            "events", "markets", "match_data", "features", "predictions",
+            "price_history", "trades", "data_source_mapping", "orderbook_snapshots",
+        ]
+        out = {}
+        for t in tables:
+            try:
+                out[t] = self._scalar(
+                    f"SELECT COUNT(*) AS c FROM {t}"
+                ) or 0
+            except Exception:
+                out[t] = 0
+        return out
+
+    # ---- 概览 ----
+    def overview(self) -> Dict[str, Any]:
+        counts = self.table_counts()
+
+        # 最近采集/预测时间
+        last_match = self._scalar(
+            "SELECT MAX(created_at) FROM match_data"
+        )
+        last_pred = self._scalar(
+            "SELECT MAX(created_at) FROM predictions"
+        )
+        last_snapshot = self._scalar(
+            "SELECT MAX(timestamp) FROM orderbook_snapshots"
+        )
+
+        # 分布
+        game_dist = self.game_distribution("events")
+        status_dist = self.status_distribution("events")
+
+        # 总预算（volume 合计）
+        total_volume = self._scalar(
+            "SELECT COALESCE(SUM(volume),0) FROM markets"
+        )
+        avg_event_mentions = None
+
+        return {
+            "counts": counts,
+            "last_match": last_match,
+            "last_prediction": last_pred,
+            "last_snapshot": last_snapshot,
+            "game_distribution": game_dist,
+            "status_distribution": status_dist,
+            "total_volume": total_volume,
+        }
+
+    # ---- 分布 ----
+    def game_distribution(self, table: str) -> List[Dict[str, Any]]:
+        try:
+            return self._query(
+                f"SELECT game AS key, COUNT(*) AS value FROM {table} "
+                "WHERE game IS NOT NULL AND game != '' "
+                "GROUP BY game ORDER BY value DESC"
+            )
+        except Exception:
+            return []
+
+    def status_distribution(self, table: str) -> List[Dict[str, Any]]:
+        try:
+            return self._query(
+                f"SELECT status AS key, COUNT(*) AS value FROM {table} "
+                "WHERE status IS NOT NULL AND status != '' "
+                "GROUP BY status ORDER BY value DESC"
+            )
+        except Exception:
+            return []
+
+    def source_distribution(self) -> List[Dict[str, Any]]:
+        try:
+            return self._query(
+                "SELECT source AS key, COUNT(*) AS value FROM match_data "
+                "WHERE source IS NOT NULL AND source != '' "
+                "GROUP BY source ORDER BY value DESC"
+            )
+        except Exception:
+            return []
+
+    # ---- 热点 ----
+    def hot_events(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """按关联市场累计成交量排序的热点赛事"""
+        return self._query(
+            """
+            SELECT e.event_id AS id, e.slug, e.title, e.game, e.status,
+                   e.start_time,
+                   COUNT(m.market_id) AS market_count,
+                   COALESCE(SUM(m.volume),0) AS total_volume
+            FROM events e
+            LEFT JOIN markets m ON m.event_id = e.event_id
+            GROUP BY e.event_id
+            ORDER BY total_volume DESC, e.start_time DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+
+    def hot_markets(self, limit: int = 10) -> List[Dict[str, Any]]:
+        """按成交量排序的热点市场"""
+        return self._query(
+            """
+            SELECT market_id AS id, question, event_id,
+                   COALESCE(volume,0) AS volume,
+                   COALESCE(liquidity,0) AS liquidity,
+                   volume_24hr, active, closed,
+                   outcome_prices, end_date
+            FROM markets
+            ORDER BY volume DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+
+    def price_series(self, market_id: str, hours: int = 168,
+                     limit: int = 500) -> List[Dict[str, Any]]:
+        """某市场最近 N 小时的价格时间序列"""
+        since = (datetime.now() - timedelta(hours=hours)).isoformat()
+        return self._query(
+            """
+            SELECT market_id, token_id, timestamp, price, volume
+            FROM price_history
+            WHERE market_id = ? AND timestamp >= ?
+            ORDER BY timestamp ASC
+            LIMIT ?
+            """,
+            (market_id, since, limit),
+        )
+
+    def orderbook_depth(self, market_id: str) -> Dict[str, Any]:
+        """最近一笔订单簿快照的深度数据"""
+        snap = self._query(
+            """
+            SELECT * FROM orderbook_snapshots
+            WHERE market_id = ?
+            ORDER BY timestamp DESC LIMIT 1
+            """,
+            (market_id,),
+        )
+        if not snap:
+            return {}
+        return snap[0]
+
+    def recent_predictions(self, limit: int = 8) -> List[Dict[str, Any]]:
+        return self._query(
+            """
+            SELECT prediction_id AS id, match_id, game, stage,
+                   team_home, team_away, pred_winner,
+                   pred_confidence, pred_prob_home, pred_prob_away,
+                   polymarket_price_home, polymarket_price_away,
+                   signal_type, model_version, created_at
+            FROM predictions
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        )
+
+    def mapping_stats(self) -> Dict[str, Any]:
+        total = self._scalar("SELECT COUNT(*) FROM data_source_mapping") or 0
+        by_source = self._query(
+            "SELECT external_source AS key, COUNT(*) AS value "
+            "FROM data_source_mapping GROUP BY external_source"
+        )
+        avg_conf = self._scalar(
+            "SELECT COALESCE(AVG(confidence),0) FROM data_source_mapping"
+        )
+        by_game = self._query(
+            """
+            SELECT COALESCE(e.game,'unknown') AS key, COUNT(*) AS value
+            FROM data_source_mapping m
+            LEFT JOIN events e ON e.event_id = m.polymarket_event_id
+            GROUP BY key
+            """
+        )
+        return {
+            "total": total,
+            "by_source": by_source,
+            "by_game": by_game,
+            "avg_confidence": round(avg_conf, 3) if avg_conf else 0,
+        }
+
+    def table_growth(self, table: str, days: int = 14) -> List[Dict[str, Any]]:
+        """按天统计某表新增记录数（趋势图）"""
+        since = (datetime.now() - timedelta(days=days)).isoformat()
+        time_col = "created_at"
+        if table == "price_history":
+            time_col = "timestamp"
+        elif table == "orderbook_snapshots":
+            time_col = "timestamp"
+        try:
+            return self._query(
+                f"SELECT substr({time_col},1,10) AS key, COUNT(*) AS value "
+                f"FROM {table} WHERE {time_col} >= ? "
+                f"GROUP BY key ORDER BY key ASC",
+                (since,),
+            )
+        except Exception:
+            return []

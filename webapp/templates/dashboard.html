@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}统计仪表盘 - Polymarket 电竞数据后台{% endblock %}
+{% block topbar_title %}<i class="bi bi-speedometer2 me-1"></i> 统计仪表盘{% endblock %}
+
+{% block content %}
+<!-- 统计卡片行 -->
+<div class="row g-3 mb-4" id="statCards">
+    <div class="col-6 col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-table stat-icon"></i>
+            <div class="stat-value" id="statTables">-</div>
+            <div class="stat-label">数据表</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-database stat-icon"></i>
+            <div class="stat-value" id="statTotalRecords">-</div>
+            <div class="stat-label">总记录数</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-controller stat-icon"></i>
+            <div class="stat-value" id="statGames">-</div>
+            <div class="stat-label">游戏种类</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-collection stat-icon"></i>
+            <div class="stat-value" id="statSources">-</div>
+            <div class="stat-label">数据源</div>
+        </div>
+    </div>
+</div>
+
+<!-- 采集任务状态 -->
+<div class="card">
+    <div class="card-header">
+        <i class="bi bi-activity me-1"></i> 采集任务状态
+        <span class="badge bg-secondary rounded-pill ms-2" id="collectBadge">-</span>
+    </div>
+    <div class="card-body" id="collectStatusArea">
+        <p class="text-muted mb-0">正在加载...</p>
+    </div>
+</div>
+
+<!-- 图表区 -->
+<div class="row g-3 mb-4">
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header"><i class="bi bi-pie-chart me-1"></i> 游戏分布</div>
+            <div class="card-body"><canvas id="gameChart" height="220"></canvas></div>
+        </div>
+    </div>
+    <div class="col-md-6">
+        <div class="card">
+            <div class="card-header"><i class="bi bi-bar-chart me-1"></i> 状态分布</div>
+            <div class="card-body"><canvas id="statusChart" height="220"></canvas></div>
+        </div>
+    </div>
+</div>
+
+<!-- 各表计数 -->
+<div class="card">
+    <div class="card-header"><i class="bi bi-list-columns me-1"></i> 各表记录数</div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover mb-0" id="tableCountsTable">
+                <thead class="table-light"><tr><th>表名</th><th>记录数</th></tr></thead>
+                <tbody id="tableCountsBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// 颜色方案
+const COLORS = ['#0d6efd','#6610f2','#6f42c1','#d63384','#dc3545','#fd7e14','#ffc107','#198754','#20c997','#0dcaf0'];
+let gameChart = null, statusChart = null;
+
+function fetchOverview() {
+    fetch('/dashboard/overview')
+        .then(r => r.json())
+        .then(d => {
+            if (d.code !== 0) return;
+            const data = d.data;
+            // 更新统计卡片
+            document.getElementById('statTables').textContent = data.table_counts?.length ?? '-';
+            document.getElementById('statTotalRecords').textContent = data.total_records?.toLocaleString() ?? '-';
+            document.getElementById('statGames').textContent = data.game_count ?? '-';
+            document.getElementById('statSources').textContent = data.source_count ?? '-';
+
+            // 采集任务状态
+            const area = document.getElementById('collectStatusArea');
+            const badge = document.getElementById('collectBadge');
+            if (data.collect_running) {
+                const r = data.collect_running;
+                badge.textContent = '运行中';
+                badge.className = 'badge bg-primary rounded-pill ms-2';
+                area.innerHTML = `
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+                        <strong>任务 ${r.job_id}</strong> 正在采集
+                        <span class="badge bg-light text-dark">${r.sources || '所有'}</span>
+                        <span class="badge bg-light text-dark">${r.games || '所有'}</span>
+                        <span class="text-muted small ms-auto">PID ${r.pid} · 开始于 ${r.started_at || '-'}</span>
+                    </div>`;
+            } else {
+                badge.textContent = '空闲';
+                badge.className = 'badge bg-success rounded-pill ms-2';
+                area.innerHTML = `<p class="text-muted mb-0"><i class="bi bi-check-circle me-1"></i> 当前无运行中的采集任务</p>`;
+            }
+
+            // 表格计数
+            const tbody = document.getElementById('tableCountsBody');
+            tbody.innerHTML = '';
+            if (data.table_counts) {
+                data.table_counts.forEach(t => {
+                    const tr = document.createElement('tr');
+                    tr.innerHTML = `<td>${t.table}</td><td>${t.count.toLocaleString()}</td>`;
+                    tbody.appendChild(tr);
+                });
+            }
+
+            // 游戏分布图
+            if (data.game_distribution && data.game_distribution.length > 0) {
+                const labels = data.game_distribution.map(g => g.game || 'unknown');
+                const values = data.game_distribution.map(g => g.count);
+                if (gameChart) { gameChart.data.labels = labels; gameChart.data.datasets[0].data = values; gameChart.update(); }
+                else { gameChart = new Chart(document.getElementById('gameChart'), { type: 'doughnut', data: { labels, datasets: [{ data: values, backgroundColor: COLORS }] }, options: { responsive: true, plugins: { legend: { position: 'bottom' } } } }); }
+            }
+
+            // 状态分布图
+            if (data.status_distribution && data.status_distribution.length > 0) {
+                const labels = data.status_distribution.map(s => s.status || 'unknown');
+                const values = data.status_distribution.map(s => s.count);
+                if (statusChart) { statusChart.data.labels = labels; statusChart.data.datasets[0].data = values; statusChart.update(); }
+                else { statusChart = new Chart(document.getElementById('statusChart'), { type: 'bar', data: { labels, datasets: [{ label: '数量', data: values, backgroundColor: COLORS.slice(0, labels.length) }] }, options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } } }); }
+            }
+        })
+        .catch(() => {});
+}
+
+// 首次加载 & 定时刷新
+fetchOverview();
+setInterval(fetchOverview, 5000);
+</script>
+{% endblock %}

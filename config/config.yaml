@@ -1,0 +1,106 @@
+# Polymarket 电竞赛事数据预测管线配置
+system:
+  name: "polymarket-esports-pipeline"
+  log_level: "INFO"
+  data_dir: "./data"
+
+apis:
+  py:
+    base_url: "https://gamma-api.polymarket.com"
+    clob_base_url: "https://clob.polymarket.com"
+    data_base_url: "https://data-api.polymarket.com"
+    ws_url: "ws://ws-subscriptions-clob.polymarket.com/ws/market"
+
+  tachio_sports:
+    base_url: "https://api.tachiosports.com"
+    api_key: "${TACHIO_API_KEY}"
+    rate_limit: 300
+    timeout: 10
+
+  pandascore:
+    base_url: "https://api.pandascore.co"
+    api_key: "${PANDASCORE_API_KEY}"
+    rate_limit: 1000
+    timeout: 15
+
+games:
+  - name: "lol"
+    esports_tag: "league-of-legends"
+    pandascore_game: "lol"
+    enabled: true
+  - name: "dota2"
+    esports_tag: "dota-2"
+    pandascore_game: "dota2"
+    enabled: true
+  - name: "cs2"
+    esports_tag: "counter-strike"
+    pandascore_game: "csgo"
+    enabled: true
+
+stages:
+  pre_match:
+    enabled: true
+    scan_interval_hours: 6
+    market_depth_interval_minutes: 60
+    history_lookback_games: 50
+
+  pre_10h:
+    enabled: true
+    check_interval_minutes: 30
+    orderbook_interval_minutes: 15
+    price_interval_minutes: 15
+    lineup_check_enabled: true
+
+  live:
+    enabled: true
+    score_interval_seconds: 30
+    trade_interval_seconds: 60
+    websocket_enabled: true
+    model_update_trigger: "map_end"
+
+model:
+  pre_match:
+    type: "xgb"
+    model_path: "./data/models/pre_match_v1.pkl"
+    feature_version: "v1"
+
+  pre_10h:
+    type: "ensemble"
+    models:
+      - type: "xgb"
+        path: "./data/models/pre_10h_xgb_v1.pkl"
+        weight: 0.5
+      - type: "lgbm"
+        path: "./data/models/pre_10h_lgbm_v1.pkl"
+        weight: 0.5
+    feature_version: "v2"
+
+  live:
+    type: "lgbm"
+    model_path: "./data/models/live_v1.pkl"
+    feature_version: "v3"
+
+signals:
+  value_bet_threshold: 0.05
+  whale_trade_threshold: 1000
+  alert_price_change_pct: 0.10
+
+matcher:
+  confidence_threshold: 0.65
+  name_weight: 0.6
+  time_weight: 0.25
+  league_weight: 0.15
+  time_tolerance_seconds: 3600
+
+errors:
+  max_retries: 3
+  retry_delay: 1.0
+  retry_backoff: 2.0
+  request_timeout: 30
+
+output:
+  predictions_dir: "./data/predictions"
+
+storage:
+  type: "sqlite"
+  path: "./data/polymarket_esports.db"

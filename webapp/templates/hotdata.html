@@ -1,0 +1,207 @@
+{% extends "base.html" %}
+{% block title %}热点数据 - Polymarket 电竞数据后台{% endblock %}
+{% block topbar_title %}<i class="bi bi-fire me-1"></i> 热点数据{% endblock %}
+
+{% block content %}
+<!-- 筛选栏 -->
+<div class="card">
+    <div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label">游戏</label>
+                <select class="form-select" id="filterGame">
+                    <option value="">全部</option>
+                    <option value="lol">LoL</option>
+                    <option value="dota2">Dota 2</option>
+                    <option value="cs2">CS2</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">数据源</label>
+                <select class="form-select" id="filterSource">
+                    <option value="">全部</option>
+                    <option value="tachio">Tachio</option>
+                    <option value="pandascore">PandaScore</option>
+                    <option value="polymarket">Polymarket</option>
+                </select>
+            </div>
+            <div class="col-md-3 d-flex gap-2">
+                <button class="btn btn-primary" onclick="refreshAll()"><i class="bi bi-arrow-clockwise me-1"></i> 刷新</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Tab 导航 -->
+<ul class="nav nav-tabs mb-3" id="hotdataTabs" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="events-tab" data-bs-toggle="tab" data-bs-target="#eventsPanel" type="button" role="tab">
+            <i class="bi bi-stars me-1"></i> 热点事件
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="markets-tab" data-bs-toggle="tab" data-bs-target="#marketsPanel" type="button" role="tab">
+            <i class="bi bi-graph-up me-1"></i> 热点市场
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="mapping-tab" data-bs-toggle="tab" data-bs-target="#mappingPanel" type="button" role="tab">
+            <i class="bi bi-link-45deg me-1"></i> 数据源匹配
+        </button>
+    </li>
+</ul>
+
+<!-- Tab 内容 -->
+<div class="tab-content" id="hotdataTabContent">
+    <!-- 热点事件 -->
+    <div class="tab-pane fade show active" id="eventsPanel" role="tabpanel">
+        <div class="card"><div class="card-body" id="eventsBody"><p class="text-muted mb-0">加载中...</p></div></div>
+    </div>
+    <!-- 热点市场 -->
+    <div class="tab-pane fade" id="marketsPanel" role="tabpanel">
+        <div class="card"><div class="card-body" id="marketsBody"><p class="text-muted mb-0">加载中...</p></div></div>
+        <!-- 价格曲线深度图 -->
+        <div class="row g-3 mt-2">
+            <div class="col-md-7">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-graph-up me-1"></i> 价格走势</div>
+                    <div class="card-body"><canvas id="priceChart" height="250"></canvas></div>
+                </div>
+            </div>
+            <div class="col-md-5">
+                <div class="card">
+                    <div class="card-header"><i class="bi bi-layers me-1"></i> 订单簿深度</div>
+                    <div class="card-body"><canvas id="orderbookChart" height="250"></canvas></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- 数据源匹配 -->
+    <div class="tab-pane fade" id="mappingPanel" role="tabpanel">
+        <div class="card"><div class="card-body" id="mappingBody"><p class="text-muted mb-0">加载中...</p></div></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const COLORS = ['#0d6efd','#6610f2','#6f42c1','#d63384','#dc3545','#fd7e14','#ffc107','#198754','#20c997','#0dcaf0'];
+let priceChart = null, orderbookChart = null;
+
+function getFilter() {
+    const game = document.getElementById('filterGame').value;
+    const source = document.getElementById('filterSource').value;
+    return { game, source };
+}
+
+function refreshAll() {
+    loadEvents();
+    loadMarkets();
+    loadMapping();
+}
+
+function loadEvents() {
+    const f = getFilter();
+    const url = `/api/hotdata/events?game=${f.game}&source=${f.source}&limit=10`;
+    fetch(url).then(r => r.json()).then(d => {
+        const body = document.getElementById('eventsBody');
+        if (d.code !== 0) { body.innerHTML = `<p class="text-danger">${d.msg}</p>`; return; }
+        const events = d.data || [];
+        if (events.length === 0) { body.innerHTML = '<p class="text-muted mb-0">暂无热点事件</p>'; return; }
+        let html = '<div class="table-responsive"><table class="table table-hover mb-0"><thead class="table-light"><tr><th>事件 ID</th><th>游戏</th><th>数据源</th><th>状态</th><th>开始时间</th><th>市场数</th></tr></thead><tbody>';
+        events.forEach(e => {
+            html += `<tr><td><code>${e.event_id || e.id || '-'}</code></td><td>${e.game || '-'}</td><td>${e.source || '-'}</td><td>${e.status || '-'}</td><td class="small">${e.start_date || e.start_time || '-'}</td><td>${e.market_count ?? e.markets ?? '-'}</td></tr>`;
+        });
+        html += '</tbody></table></div>';
+        body.innerHTML = html;
+    }).catch(() => { document.getElementById('eventsBody').innerHTML = '<p class="text-danger">加载失败</p>'; });
+}
+
+function loadMarkets() {
+    const f = getFilter();
+    const url = `/api/hotdata/markets?game=${f.game}&source=${f.source}&limit=20`;
+    fetch(url).then(r => r.json()).then(d => {
+        const body = document.getElementById('marketsBody');
+        if (d.code !== 0) { body.innerHTML = `<p class="text-danger">${d.msg}</p>`; return; }
+        const markets = d.data || [];
+        if (markets.length === 0) { body.innerHTML = '<p class="text-muted mb-0">暂无热点市场</p>'; return; }
+        let html = '<div class="table-responsive"><table class="table table-hover mb-0"><thead class="table-light"><tr><th>市场 ID</th><th>问题</th><th>游戏</th><th>数据源</th><th>成交量</th><th>价格</th></tr></thead><tbody>';
+        markets.forEach(m => {
+            html += `<tr class="market-row" data-id="${m.market_id || m.id || ''}" style="cursor:pointer"><td><code>${(m.market_id || m.id || '').slice(0,12)}...</code></td><td>${m.question || '-'}</td><td>${m.game || '-'}</td><td>${m.source || '-'}</td><td>${m.volume ?? m.volume_usd ?? '-'}</td><td>${m.price ?? m.outcome_prices ?? '-'}</td></tr>`;
+        });
+        html += '</tbody></table></div><p class="text-muted small mt-2 mb-0"><i class="bi bi-info-circle me-1"></i> 点击行查看价格走势和订单簿深度</p>';
+        body.innerHTML = html;
+        // 绑定点击事件
+        document.querySelectorAll('.market-row').forEach(row => {
+            row.addEventListener('click', function() {
+                const mid = this.dataset.id;
+                if (mid) loadPriceAndOrderbook(mid);
+            });
+        });
+        // 默认加载第一个
+        const first = document.querySelector('.market-row');
+        if (first) loadPriceAndOrderbook(first.dataset.id);
+    }).catch(() => { document.getElementById('marketsBody').innerHTML = '<p class="text-danger">加载失败</p>'; });
+}
+
+function loadPriceAndOrderbook(marketId) {
+    // 价格走势
+    fetch(`/api/hotdata/price-series?market_id=${marketId}&limit=50`)
+        .then(r => r.json()).then(d => {
+            const series = d.data || [];
+            const labels = series.map(s => s.timestamp ? new Date(s.timestamp).toLocaleTimeString() : '-');
+            const prices = series.map(s => s.price ?? 0);
+            if (priceChart) { priceChart.data.labels = labels; priceChart.data.datasets[0].data = prices; priceChart.update(); }
+            else {
+                priceChart = new Chart(document.getElementById('priceChart'), {
+                    type: 'line',
+                    data: { labels, datasets: [{ label: '价格', data: prices, borderColor: '#0d6efd', backgroundColor: 'rgba(13,110,253,0.1)', fill: true, tension: 0.3 }] },
+                    options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+                });
+            }
+        });
+
+    // 订单簿
+    fetch(`/api/hotdata/orderbook?market_id=${marketId}&limit=20`)
+        .then(r => r.json()).then(d => {
+            const depth = d.data || [];
+            const bids = depth.filter(x => x.side === 'bid' || x.side === 'buy').slice(0, 10);
+            const asks = depth.filter(x => x.side === 'ask' || x.side === 'sell').slice(0, 10);
+            const labels = [...asks.map((_, i) => `A${i+1}`).reverse(), ...bids.map((_, i) => `B${i+1}`)];
+            const values = [...asks.map(a => a.price ?? 0).reverse(), ...bids.map(b => b.price ?? 0)];
+            if (orderbookChart) { orderbookChart.data.labels = labels; orderbookChart.data.datasets[0].data = values; orderbookChart.update(); }
+            else {
+                orderbookChart = new Chart(document.getElementById('orderbookChart'), {
+                    type: 'bar',
+                    data: { labels, datasets: [{ label: '价格', data: values, backgroundColor: values.map((v,i) => i < asks.length ? '#dc3545' : '#198754') }] },
+                    options: { responsive: true, plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+                });
+            }
+        });
+}
+
+function loadMapping() {
+    fetch('/api/hotdata/mapping-stats')
+        .then(r => r.json()).then(d => {
+            const body = document.getElementById('mappingBody');
+            if (d.code !== 0) { body.innerHTML = `<p class="text-danger">${d.msg}</p>`; return; }
+            const stats = d.data || {};
+            const keys = Object.keys(stats);
+            if (keys.length === 0) { body.innerHTML = '<p class="text-muted mb-0">暂无匹配数据</p>'; return; }
+            let html = '<div class="table-responsive"><table class="table table-hover mb-0"><thead class="table-light"><tr><th>数据源</th><th>匹配数</th></tr></thead><tbody>';
+            keys.forEach(k => {
+                html += `<tr><td>${k}</td><td>${stats[k]}</td></tr>`;
+            });
+            html += '</tbody></table></div>';
+            body.innerHTML = html;
+        }).catch(() => { document.getElementById('mappingBody').innerHTML = '<p class="text-danger">加载失败</p>'; });
+}
+
+// 监听筛选变更
+document.getElementById('filterGame').addEventListener('change', refreshAll);
+document.getElementById('filterSource').addEventListener('change', refreshAll);
+
+// 首次加载
+refreshAll();
+</script>
+{% endblock %}

@@ -1,0 +1,219 @@
+{% extends "base.html" %}
+{% block title %}数据采集 - Polymarket 电竞数据后台{% endblock %}
+{% block topbar_title %}<i class="bi bi-cloud-download me-1"></i> 数据采集{% endblock %}
+
+{% block content %}
+<!-- 采集任务状态 -->
+<div class="card" id="statusCard">
+    <div class="card-header">
+        <i class="bi bi-activity me-1"></i> 当前状态
+        <span class="badge bg-success rounded-pill ms-2" id="statusBadge">空闲</span>
+    </div>
+    <div class="card-body" id="statusBody">
+        <p class="text-muted mb-0"><i class="bi bi-check-circle me-1"></i> 当前无运行中的采集任务</p>
+    </div>
+</div>
+
+<!-- 触发采集 -->
+<div class="card">
+    <div class="card-header"><i class="bi bi-send me-1"></i> 触发新采集</div>
+    <div class="card-body">
+        <form id="collectForm" onsubmit="startCollect(event)">
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label">数据源</label>
+                    <div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" name="sources" value="tachio" id="srcTachio" checked>
+                            <label class="form-check-label" for="srcTachio">Tachio</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" name="sources" value="pandascore" id="srcPanda" checked>
+                            <label class="form-check-label" for="srcPanda">PandaScore</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" name="sources" value="polymarket" id="srcPoly" checked>
+                            <label class="form-check-label" for="srcPoly">Polymarket</label>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">游戏</label>
+                    <div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" name="games" value="lol" id="gameLol" checked>
+                            <label class="form-check-label" for="gameLol">LoL</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" name="games" value="dota2" id="gameDota2" checked>
+                            <label class="form-check-label" for="gameDota2">Dota 2</label>
+                        </div>
+                        <div class="form-check form-check-inline">
+                            <input class="form-check-input" type="checkbox" name="games" value="cs2" id="gameCs2" checked>
+                            <label class="form-check-label" for="gameCs2">CS2</label>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-2">
+                    <label class="form-label">模式</label>
+                    <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" name="dry_run" value="1" id="dryRunSwitch">
+                        <label class="form-check-label" for="dryRunSwitch">Dry Run</label>
+                    </div>
+                </div>
+                <div class="col-md-2 d-flex align-items-end">
+                    <button type="submit" class="btn btn-primary w-100" id="startBtn">
+                        <i class="bi bi-play-fill me-1"></i> 开始采集
+                    </button>
+                </div>
+            </div>
+        </form>
+        <div id="startResult" class="mt-2" style="display:none;"></div>
+    </div>
+</div>
+
+<!-- 历史记录 -->
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-clock-history me-1"></i> 采集历史</span>
+        <button class="btn btn-sm btn-outline-secondary" onclick="loadHistory()"><i class="bi bi-arrow-clockwise"></i></button>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-hover mb-0">
+                <thead class="table-light">
+                    <tr><th>任务 ID</th><th>数据源</th><th>游戏</th><th>状态</th><th>Dry Run</th><th>创建时间</th></tr>
+                </thead>
+                <tbody id="historyBody"></tbody>
+            </table>
+        </div>
+    </div>
+    <div class="card-footer text-center" id="historyFooter">
+        <button class="btn btn-sm btn-link" id="loadMoreBtn" onclick="loadHistory()">加载更多</button>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let historyOffset = 0;
+const HISTORY_LIMIT = 20;
+
+function fetchStatus() {
+    fetch('/api/collect/status')
+        .then(r => r.json())
+        .then(d => {
+            const badge = document.getElementById('statusBadge');
+            const body = document.getElementById('statusBody');
+            const btn = document.getElementById('startBtn');
+            if (d.code === 0 && d.data) {
+                const r = d.data;
+                badge.textContent = '运行中';
+                badge.className = 'badge bg-primary rounded-pill ms-2';
+                body.innerHTML = `
+                    <div class="d-flex align-items-center gap-2">
+                        <div class="spinner-border spinner-border-sm text-primary" role="status"></div>
+                        <strong>任务 ${r.job_id}</strong> 正在采集
+                        <span class="badge bg-light text-dark">${r.sources || '所有'}</span>
+                        <span class="badge bg-light text-dark">${r.games || '所有'}</span>
+                        <span class="text-muted small ms-auto">PID ${r.pid} · 开始于 ${r.started_at || '-'}</span>
+                    </div>
+                    <div class="mt-2">
+                        <button class="btn btn-sm btn-outline-danger" onclick="stopJob('${r.job_id}')"><i class="bi bi-stop-fill me-1"></i> 停止</button>
+                    </div>`;
+                btn.disabled = true;
+            } else {
+                badge.textContent = '空闲';
+                badge.className = 'badge bg-success rounded-pill ms-2';
+                body.innerHTML = `<p class="text-muted mb-0"><i class="bi bi-check-circle me-1"></i> 当前无运行中的采集任务</p>`;
+                btn.disabled = false;
+            }
+        });
+}
+
+function startCollect(e) {
+    e.preventDefault();
+    const btn = document.getElementById('startBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> 启动中...';
+
+    const form = new FormData(document.getElementById('collectForm'));
+    const sources = form.getAll('sources');
+    const games = form.getAll('games');
+    const dryRun = form.get('dry_run') === '1';
+
+    fetch('/api/collect/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sources, games, dry_run: dryRun })
+    })
+    .then(r => r.json())
+    .then(d => {
+        const result = document.getElementById('startResult');
+        result.style.display = 'block';
+        if (d.code === 0) {
+            result.className = 'mt-2 alert alert-success py-2';
+            result.innerHTML = `<i class="bi bi-check-circle me-1"></i> 采集任务 ${d.job_id} 已启动`;
+            fetchStatus();
+            loadHistory();
+        } else {
+            result.className = 'mt-2 alert alert-danger py-2';
+            result.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i> ${d.msg || '启动失败'}`;
+            btn.disabled = false;
+        }
+    })
+    .catch(() => {
+        const result = document.getElementById('startResult');
+        result.style.display = 'block';
+        result.className = 'mt-2 alert alert-danger py-2';
+        result.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i> 网络错误';
+        btn.disabled = false;
+    })
+    .finally(() => { btn.innerHTML = '<i class="bi bi-play-fill me-1"></i> 开始采集'; });
+}
+
+function stopJob(jobId) {
+    if (!confirm('确定停止采集任务 ' + jobId + ' 吗？')) return;
+    fetch('/api/collect/stop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ job_id: jobId })
+    })
+    .then(r => r.json())
+    .then(d => {
+        if (d.code === 0) { fetchStatus(); loadHistory(); }
+        else { alert('停止失败: ' + d.msg); }
+    });
+}
+
+function loadHistory() {
+    fetch(`/api/collect/history?limit=${HISTORY_LIMIT}&offset=${historyOffset}`)
+        .then(r => r.json())
+        .then(d => {
+            const body = document.getElementById('historyBody');
+            const footer = document.getElementById('historyFooter');
+            if (d.code !== 0) return;
+            const jobs = d.data || [];
+            if (historyOffset === 0) body.innerHTML = '';
+            jobs.forEach(j => {
+                const tr = document.createElement('tr');
+                const statusClass = j.status || 'pending';
+                tr.innerHTML = `
+                    <td><code>${j.job_id}</code></td>
+                    <td>${j.sources || '-'}</td>
+                    <td>${j.games || '-'}</td>
+                    <td><span class="badge-status ${statusClass}">${j.status}</span></td>
+                    <td>${j.dry_run ? '<span class="badge bg-warning text-dark">是</span>' : '<span class="text-muted">否</span>'}</td>
+                    <td class="small">${j.created_at || '-'}</td>`;
+                body.appendChild(tr);
+            });
+            historyOffset += jobs.length;
+            footer.style.display = jobs.length < HISTORY_LIMIT ? 'none' : 'block';
+        });
+}
+
+fetchStatus();
+loadHistory();
+setInterval(fetchStatus, 3000);
+</script>
+{% endblock %}
