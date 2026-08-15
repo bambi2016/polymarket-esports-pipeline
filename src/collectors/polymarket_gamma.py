@@ -39,35 +39,79 @@ class PolymarketGammaCollector(BaseCollector):
                 esports_tags.append(sport.get("tag_id"))
         return esports_tags
 
+    # ---- 游戏 -> tag_slug 映射（与 config 中 esports_tag 一致） ----
+    GAME_TAG_SLUG_MAP = {
+        "lol": "league-of-legends",
+        "dota2": "dota-2",
+        "cs2": "counter-strike",
+        "valorant": "valorant",
+    }
+
+    # ---- 额外标题关键词过滤（二次保险，防误命中） ----
+    GAME_TITLE_KEYWORDS = {
+        "lol": ["league of legends", "lol", "worlds", "lck", "lec", "lpl", "msi"],
+        "dota2": ["dota", "the international", "dreamleague", "esl one"],
+        "cs2": ["counter-strike", "cs2", "csgo", "blast", "esl pro", "iem"],
+    }
+
     def get_events(self, tag_id: int = None, active: bool = True,
-                   closed: bool = False, limit: int = 100) -> List[Dict]:
-        """获取赛事列表"""
+                   closed: bool = False, limit: int = 100,
+                   tag_slug: str = None, offset: int = 0) -> List[Dict]:
+        """获取赛事列表
+
+        核心改动：支持 tag_slug 服务端过滤（按分类正确筛选电竞比赛）。
+        Gamma API 支持 ?tag_slug=<slug>&active=true&closed=false&limit=500&offset=0。
+        """
         params = {"limit": limit, "closed": "false" if not closed else "true"}
         if tag_id:
             params["tag_id"] = tag_id
+        if tag_slug:
+            params["tag_slug"] = tag_slug
         if active:
             params["active"] = "true"
+        if offset > 0:
+            params["offset"] = offset
         return self._get("/events", params)
 
-    def get_events_by_game(self, game: str, limit: int = 100) -> List[Dict]:
-        """按游戏名称获取赛事"""
-        game_tag_map = {
-            "lol": "league-of-legends",
-            "dota2": "dota-2",
-            "cs2": "counter-strike",
-            "valorant": "valorant",
-        }
-        esports_tag = game_tag_map.get(game)
-        if not esports_tag:
+    def get_events_by_game(self, game: str, limit: int = 500,
+                           max_pages: int = 5) -> List[Dict]:
+        """按游戏名称获取赛事（使用 tag_slug 服务端过滤 + 分页）
+
+        修复了根因：之前是"全量拉非电竞前100条 + title 子串过滤"，
+        现在改为先按 tag_slug 服务端过滤，再按 title 关键词二次保险。
+        """
+        tag_slug = self.GAME_TAG_SLUG_MAP.get(game)
+        if not tag_slug:
             return []
 
-        # 先获取所有活跃赛事，再按 title 过滤
-        events = self.get_events(active=True, limit=limit)
+        title_keywords = self.GAME_TITLE_KEYWORDS.get(game, [tag_slug])
+
+        # 分页拉取
+        all_events = []
+        for page in range(max_pages):
+            offset = page * limit
+            try:
+                page_data = self.get_events(
+                    active=True, tag_slug=tag_slug, limit=limit, offset=offset
+                )
+            except Exception as e:
+                logger.warning("gamma page fetch failed", game=game,
+                               page=page, error=str(e))
+                break
+            if not page_data or not isinstance(page_data, list):
+                break
+            all_events.extend(page_data)
+            if len(page_data) < limit:
+                break  # 已拉完
+
+        # 二次保险：按 title 关键词过滤，排除误命中
         game_events = []
-        for ev in events:
+        for ev in all_events:
             title = ev.get("title", "").lower()
-            if esports_tag in title:
+            # 任一关键词命中即可
+            if any(kw in title for kw in title_keywords):
                 game_events.append(ev)
+
         return game_events
 
     def get_markets(self, slug: str = None, event_id: str = None,
@@ -95,10 +139,10 @@ class PolymarketGammaCollector(BaseCollector):
         if game:
             events = self.get_events_by_game(game)
         else:
-            esports_tags = self.get_esports_tags()
+            # 无参数时按游戏列表逐个拉取（含 tag_slug 过滤）
             events = []
-            for tag_id in esports_tags:
-                events.extend(self.get_events(tag_id=tag_id, active=True))
+            for g in self.GAME_TAG_SLUG_MAP:
+                events.extend(self.get_events_by_game(g))
             # 去重
             seen = set()
             unique_events = []

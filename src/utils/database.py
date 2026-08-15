@@ -41,6 +41,18 @@ class Database:
                 tag_ids TEXT,
                 series_id INTEGER,
                 raw_data TEXT,
+                sync_tachio TEXT DEFAULT 'pending',
+                sync_pandascore TEXT DEFAULT 'pending',
+                sync_note TEXT,
+                volume REAL DEFAULT 0,
+                volume_24hr REAL DEFAULT 0,
+                open_interest REAL DEFAULT 0,
+                liquidity REAL DEFAULT 0,
+                comment_count INTEGER DEFAULT 0,
+                live INTEGER DEFAULT 0,
+                pm_sport TEXT,
+                pm_url TEXT,
+                data_updated_at TEXT,
                 created_at TEXT DEFAULT (datetime('now')),
                 updated_at TEXT DEFAULT (datetime('now'))
             )
@@ -180,12 +192,30 @@ class Database:
                 external_source TEXT,
                 external_team_home TEXT,
                 external_team_away TEXT,
+                external_league TEXT,
                 confidence REAL,
                 mapping_method TEXT,
                 created_at TEXT DEFAULT (datetime('now')),
-                FOREIGN KEY (polymarket_event_id) REFERENCES events(event_id)
+                FOREIGN KEY (polymarket_event_id) REFERENCES events(event_id),
+                UNIQUE(polymarket_event_id, external_source)
             )
         """)
+
+        # 为已有数据库补充 external_league 列与唯一约束（迁移）
+        cursor.execute("PRAGMA table_info(data_source_mapping)")
+        cols = {r[1] for r in cursor.fetchall()}
+        if "external_league" not in cols:
+            cursor.execute("ALTER TABLE data_source_mapping ADD COLUMN external_league TEXT")
+
+        # 为已有数据库补充 sync_tachio / sync_pandascore / sync_note 列（迁移）
+        cursor.execute("PRAGMA table_info(events)")
+        event_cols = {r[1] for r in cursor.fetchall()}
+        for col in ("sync_tachio", "sync_pandascore", "sync_note",
+                    "volume", "volume_24hr", "open_interest", "liquidity",
+                    "comment_count", "live", "pm_sport", "pm_url",
+                    "data_updated_at"):
+            if col not in event_cols:
+                cursor.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
 
         conn.commit()
         conn.close()
@@ -197,14 +227,25 @@ class Database:
         try:
             cursor.execute("""
                 INSERT INTO events (event_id, slug, title, game, league, start_time,
-                                   end_time, status, teams, tag_ids, series_id, raw_data)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                   end_time, status, teams, tag_ids, series_id, raw_data,
+                                   volume, volume_24hr, open_interest, liquidity,
+                                   comment_count, live, pm_sport, pm_url, data_updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(event_id) DO UPDATE SET
                     title=excluded.title,
                     status=excluded.status,
                     teams=excluded.teams,
                     start_time=excluded.start_time,
                     raw_data=excluded.raw_data,
+                    volume=excluded.volume,
+                    volume_24hr=excluded.volume_24hr,
+                    open_interest=excluded.open_interest,
+                    liquidity=excluded.liquidity,
+                    comment_count=excluded.comment_count,
+                    live=excluded.live,
+                    pm_sport=excluded.pm_sport,
+                    pm_url=excluded.pm_url,
+                    data_updated_at=excluded.data_updated_at,
                     updated_at=datetime('now')
             """, (
                 event["event_id"], event.get("slug"), event.get("title"),
@@ -213,7 +254,16 @@ class Database:
                 json.dumps(event.get("teams", [])),
                 json.dumps(event.get("tag_ids", [])),
                 event.get("series_id"),
-                json.dumps(event.get("raw_data", {}))
+                json.dumps(event.get("raw_data", {})),
+                float(event.get("volume", 0) or 0),
+                float(event.get("volume_24hr", 0) or 0),
+                float(event.get("open_interest", 0) or 0),
+                float(event.get("liquidity", 0) or 0),
+                int(event.get("comment_count", 0) or 0),
+                int(event.get("live", 0) or 0),
+                event.get("pm_sport"),
+                event.get("pm_url"),
+                event.get("data_updated_at"),
             ))
             conn.commit()
             return True
@@ -351,27 +401,88 @@ class Database:
         finally:
             conn.close()
 
-    def insert_mapping(self, mapping: Dict[str, Any]) -> bool:
-        """插入数据源映射"""
+    def get_existing_event_ids(self, game: str = None) -> set:
+        """获取已落库的 Gamma event_id 集合，供增量判断"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            if game:
+                cursor.execute("SELECT event_id FROM events WHERE game = ?", (game,))
+            else:
+                cursor.execute("SELECT event_id FROM events")
+            return {r["event_id"] for r in cursor.fetchall() if r["event_id"]}
+        finally:
+            conn.close()
+
+    def get_mapping_by_event_and_source(self, polymarket_event_id: str,
+                                        external_source: str) -> Optional[Dict]:
+        """查某事件在某源下已有映射，避免重复插入（取置信度最高一条）"""
         conn = self._get_conn()
         cursor = conn.cursor()
         try:
             cursor.execute("""
-                INSERT INTO data_source_mapping (polymarket_event_id, polymarket_event_title,
-                                                external_match_id, external_source,
-                                                external_team_home, external_team_away,
-                                                confidence, mapping_method)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """, (
-                mapping.get("polymarket_event_id"), mapping.get("polymarket_event_title"),
-                mapping.get("external_match_id"), mapping.get("external_source"),
-                mapping.get("external_team_home"), mapping.get("external_team_away"),
-                mapping.get("confidence"), mapping.get("mapping_method")
-            ))
+                SELECT * FROM data_source_mapping
+                WHERE polymarket_event_id = ? AND external_source IS ?
+                ORDER BY confidence DESC
+                LIMIT 1
+            """, (polymarket_event_id, external_source))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def insert_mapping(self, mapping: Dict[str, Any]) -> bool:
+        """按 (polymarket_event_id, external_source) upsert 数据源映射，避免重复堆积
+
+        同一 Gamma 事件对同一外部源只保留一条映射（每次覆盖）。
+        """
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            pm_id = mapping.get("polymarket_event_id")
+            source = mapping.get("external_source")
+            cursor.execute(
+                "SELECT id FROM data_source_mapping "
+                "WHERE polymarket_event_id = ? AND external_source IS ?",
+                (pm_id, source)
+            )
+            row = cursor.fetchone()
+            if row:
+                cursor.execute("""
+                    UPDATE data_source_mapping SET
+                        polymarket_event_title=?, external_match_id=?,
+                        external_team_home=?, external_team_away=?,
+                        external_league=?, confidence=?, mapping_method=?,
+                        created_at=datetime('now')
+                    WHERE id=?
+                """, (
+                    mapping.get("polymarket_event_title"),
+                    mapping.get("external_match_id"),
+                    mapping.get("external_team_home"),
+                    mapping.get("external_team_away"),
+                    mapping.get("external_league", ""),
+                    mapping.get("confidence"),
+                    mapping.get("mapping_method"),
+                    row["id"]
+                ))
+            else:
+                cursor.execute("""
+                    INSERT INTO data_source_mapping (polymarket_event_id, polymarket_event_title,
+                                                    external_match_id, external_source,
+                                                    external_team_home, external_team_away,
+                                                    external_league, confidence, mapping_method)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, (
+                    pm_id, mapping.get("polymarket_event_title"),
+                    mapping.get("external_match_id"), source,
+                    mapping.get("external_team_home"), mapping.get("external_team_away"),
+                    mapping.get("external_league", ""),
+                    mapping.get("confidence"), mapping.get("mapping_method")
+                ))
             conn.commit()
             return True
         except Exception as e:
-            print(f"Insert mapping error: {e}")
+            print(f"Upsert mapping error: {e}")
             return False
         finally:
             conn.close()
@@ -761,3 +872,93 @@ class Database:
 
     def close(self):
         pass
+
+    # ── 同步状态相关 ────────────────────────────────────────────────────
+
+    def upsert_event_sync(self, event_id: str, source: str,
+                          status: str, note: str = "") -> bool:
+        """更新某事件在某个外部源的同步状态
+
+        status 取值: 'pending' / 'synced' / 'no_match' / 'error'
+        source 取值: 'tachio' / 'pandascore'
+        note: 未同步原因说明
+        """
+        col = f"sync_{source}" if source.startswith("sync_") else f"sync_{source}"
+        # 确保列名合法
+        if col not in ("sync_tachio", "sync_pandascore"):
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(f"""
+                UPDATE events SET
+                    {col} = ?,
+                    sync_note = ?,
+                    updated_at = datetime('now')
+                WHERE event_id = ?
+            """, (status, note, event_id))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Upsert event sync error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def get_event_sync_status(self, event_id: str) -> Optional[Dict]:
+        """获取某事件的全部同步状态"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT event_id, title, game, status,
+                       sync_tachio, sync_pandascore, sync_note
+                FROM events WHERE event_id = ?
+            """, (event_id,))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def get_events_with_sync(self, game: str = None,
+                             sync_status: str = None,
+                             source: str = None,
+                             limit: int = 100,
+                             offset: int = 0) -> List[Dict]:
+        """获取事件列表（含同步状态），支持按游戏/同步状态筛选
+
+        sync_status: 'pending' / 'synced' / 'no_match' / 'error' / None(全部)
+        source: 'tachio' / 'pandascore' / None(查全部 sync_* 列)
+        """
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            conditions = []
+            params = []
+
+            if game:
+                conditions.append("e.game = ?")
+                params.append(game)
+
+            if sync_status and source:
+                col = f"sync_{source}"
+                conditions.append(f"e.{col} = ?")
+                params.append(sync_status)
+
+            where = "WHERE " + " AND ".join(conditions) if conditions else ""
+
+            cursor.execute(f"""
+                SELECT e.event_id, e.slug, e.title, e.game, e.league,
+                       e.start_time, e.end_time, e.status, e.teams,
+                       e.sync_tachio, e.sync_pandascore, e.sync_note,
+                       e.created_at, e.updated_at,
+                       (SELECT COUNT(*) FROM markets m WHERE m.event_id = e.event_id) AS market_count
+                FROM events e
+                {where}
+                ORDER BY e.start_time ASC
+                LIMIT ? OFFSET ?
+            """, (*params, limit, offset))
+            rows = cursor.fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()

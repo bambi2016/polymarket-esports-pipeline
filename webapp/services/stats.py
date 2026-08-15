@@ -5,7 +5,7 @@
 """
 import sqlite3
 from datetime import datetime, timedelta
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 class StatsService:
@@ -256,3 +256,110 @@ class StatsService:
             )
         except Exception:
             return []
+
+    # ── PM 同步状态 ──────────────────────────────────────────────────
+
+    def pm_events_with_sync(self, game: str = "",
+                            sync_status: str = "",
+                            source: str = "",
+                            live_only: bool = False,
+                            sort_by: str = "start_time",
+                            sort_dir: str = "asc",
+                            limit: int = 100,
+                            offset: int = 0) -> Dict[str, Any]:
+        """分页查询 Gamma 事件列表（含同步状态、热度、市场数、关联映射）
+
+        返回: {"items": [...], "total": int, "sync_summary": {...}}
+        sort_by: 'start_time' | 'volume'（按热度排序）
+        sort_dir: 'asc' | 'desc'
+        live_only: True 时只返回正在进行中的事件
+        """
+        conditions = []
+        params = []
+
+        if game:
+            conditions.append("e.game = ?")
+            params.append(game)
+
+        if sync_status and source:
+            col = f"sync_{source}" if source in ("tachio", "pandascore") else None
+            if col:
+                conditions.append(f"e.{col} = ?")
+                params.append(sync_status)
+
+        if live_only:
+            conditions.append("e.live = 1")
+
+        where = "WHERE " + " AND ".join(conditions) if conditions else ""
+
+        # 排序字段白名单
+        order_col = "e.start_time"
+        if sort_by in ("volume", "volume_24hr", "open_interest", "liquidity"):
+            order_col = f"e.{sort_by}"
+        elif sort_by == "comment":
+            order_col = "e.comment_count"
+        direction = "DESC" if sort_dir == "desc" else "ASC"
+        order = f"ORDER BY {order_col} {direction}, e.start_time ASC"
+
+        # 总条数
+        total = self._scalar(
+            f"SELECT COUNT(*) FROM events e {where}", tuple(params)
+        ) or 0
+
+        # 分页数据
+        items = self._query(
+            f"""
+            SELECT e.event_id, e.slug, e.title, e.game, e.league,
+                   e.start_time, e.end_time, e.status, e.teams,
+                   e.sync_tachio, e.sync_pandascore, e.sync_note,
+                   e.volume, e.volume_24hr, e.open_interest, e.liquidity,
+                   e.comment_count, e.live, e.pm_sport, e.pm_url, e.data_updated_at,
+                   e.created_at, e.updated_at,
+                   (SELECT COUNT(*) FROM markets m WHERE m.event_id = e.event_id) AS market_count,
+                   (SELECT external_match_id FROM data_source_mapping dsm
+                    WHERE dsm.polymarket_event_id = e.event_id AND dsm.external_source = 'tachio'
+                    LIMIT 1) AS tachio_match_id,
+                   (SELECT external_match_id FROM data_source_mapping dsm
+                    WHERE dsm.polymarket_event_id = e.event_id AND dsm.external_source = 'pandascore'
+                    LIMIT 1) AS pandascore_match_id
+            FROM events e
+            {where}
+            {order}
+            LIMIT ? OFFSET ?
+            """,
+            tuple(params) + (limit, offset),
+        )
+
+        # 同步状态汇总
+        sync_summary = {}
+        for src in ("tachio", "pandascore"):
+            stats = self._query(
+                f"SELECT {src}_col AS key, COUNT(*) AS value "
+                f"FROM (SELECT CASE WHEN sync_{src} IS NULL THEN 'pending' ELSE sync_{src} END AS {src}_col FROM events e {where}) "
+                f"GROUP BY key",
+                tuple(params),
+            )
+            sync_summary[src] = {r["key"]: r["value"] for r in stats} if stats else {}
+
+        return {"items": items, "total": total, "sync_summary": sync_summary}
+
+    def match_detail_by_id(self, match_id: str) -> Optional[Dict[str, Any]]:
+        """按 match_id 查 match_data 详情（含关联的 PM 事件信息）"""
+        rows = self._query(
+            """
+            SELECT md.match_id, md.game, md.team_home, md.team_away,
+                   md.start_time, md.status, md.score_home, md.score_away,
+                   md.league, md.format, md.current_map,
+                   md.odds_home, md.odds_away, md.source, md.raw_data,
+                   md.created_at, md.updated_at,
+                   dsm.polymarket_event_id,
+                   dsm.confidence, dsm.mapping_method
+            FROM match_data md
+            LEFT JOIN data_source_mapping dsm
+                ON dsm.external_match_id = md.match_id
+            WHERE md.match_id = ?
+            LIMIT 1
+            """,
+            (match_id,),
+        )
+        return rows[0] if rows else None

@@ -1,0 +1,332 @@
+{% extends "base.html" %}
+{% block title %}同步状态 - Polymarket 电竞数据后台{% endblock %}
+{% block topbar_title %}<i class="bi bi-diagram-3 me-1"></i> PM 数据同步状态{% endblock %}
+
+{% block content %}
+<!-- 统计卡片 -->
+<div class="row g-3 mb-3">
+    <div class="col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-stars stat-icon"></i>
+            <div class="stat-value" id="statTotal">-</div>
+            <div class="stat-label">PM 事件总数</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-check2-circle stat-icon" style="color:#198754"></i>
+            <div class="stat-value text-success" id="statSynced">-</div>
+            <div class="stat-label">Tachio 已同步</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-check2-circle stat-icon" style="color:#198754"></i>
+            <div class="stat-value text-success" id="statPandaSynced">-</div>
+            <div class="stat-label">PandaScore 已同步</div>
+        </div>
+    </div>
+    <div class="col-md-3">
+        <div class="stat-card">
+            <i class="bi bi-x-circle stat-icon" style="color:#dc3545"></i>
+            <div class="stat-value text-danger" id="statUnsynced">-</div>
+            <div class="stat-label">未同步事件</div>
+        </div>
+    </div>
+</div>
+
+<!-- 筛选栏 -->
+<div class="card">
+    <div class="card-body">
+        <div class="row g-2 align-items-end">
+            <div class="col-md-3">
+                <label class="form-label">游戏</label>
+                <select class="form-select" id="filterGame">
+                    <option value="">全部</option>
+                    <option value="lol">LoL</option>
+                    <option value="dota2">Dota 2</option>
+                    <option value="cs2">CS2</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">外部源</label>
+                <select class="form-select" id="filterSource">
+                    <option value="">全部</option>
+                    <option value="tachio">Tachio</option>
+                    <option value="pandascore">PandaScore</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label">同步状态</label>
+                <select class="form-select" id="filterStatus">
+                    <option value="">全部</option>
+                    <option value="pending">待处理</option>
+                    <option value="synced">已同步</option>
+                    <option value="no_match">未匹配到</option>
+                    <option value="error">出错</option>
+                </select>
+            </div>
+            <div class="col-md-3">
+                <label class="form-label d-flex justify-content-between">
+                    操作
+                    <span class="text-muted small">数据更新时间最近一次采集</span>
+                </label>
+                <div class="d-flex gap-2 flex-wrap">
+                    <button class="btn btn-outline-primary" id="btnLive" onclick="toggleLive()">
+                        <i class="bi bi-broadcast me-1"></i> 进行中
+                    </button>
+                    <button class="btn btn-outline-warning" id="btnSort" onclick="toggleHeatSort()">
+                        <i class="bi bi-graph-up-arrow me-1"></i> 按热度排序
+                    </button>
+                    <button class="btn btn-primary" onclick="loadEvents(0)"><i class="bi bi-arrow-clockwise me-1"></i> 刷新</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 事件表格 -->
+<div class="card mt-3">
+    <div class="card-header"><i class="bi bi-list-ul me-1"></i> Polymarket 事件列表</div>
+    <div class="card-body">
+        <div id="eventsBody"><p class="text-muted mb-0">加载中...</p></div>
+    </div>
+</div>
+
+<!-- 分页 -->
+<nav class="d-flex justify-content-between align-items-center mt-2">
+    <span class="text-muted small" id="pageInfo"></span>
+    <div>
+        <button class="btn btn-sm btn-outline-secondary" id="prevPage" onclick="loadEvents(currentOffset - currentLimit)" disabled>
+            <i class="bi bi-chevron-left"></i> 上一页
+        </button>
+        <button class="btn btn-sm btn-outline-secondary" id="nextPage" onclick="loadEvents(currentOffset + currentLimit)" disabled>
+            下一页 <i class="bi bi-chevron-right"></i>
+        </button>
+    </div>
+</nav>
+{% endblock %}
+
+{% block extra_scripts %}
+<!-- 外部比赛详情 offcanvas -->
+<div class="offcanvas offcanvas-end" tabindex="-1" id="matchDetailOffcanvas" style="width:520px">
+    <div class="offcanvas-header border-bottom">
+        <h5 class="offcanvas-title"><i class="bi bi-box-arrow-up-right me-1"></i> 外部比赛详情</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="offcanvas"></button>
+    </div>
+    <div class="offcanvas-body" id="matchDetailBody"><p class="text-muted">加载中...</p></div>
+</div>
+
+<script>
+let currentOffset = 0;
+let currentLimit = 100;
+let currentTotal = 0;
+let liveOnly = false;
+let heatSort = false;
+
+// 数字格式化：>10000 显示为 1.2万
+function fmtNum(n) {
+    n = Number(n || 0);
+    if (isNaN(n)) return '0';
+    if (n >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+    if (n >= 1e4) return (n / 1e4).toFixed(1) + '万';
+    if (n >= 1000) return (n / 1e3).toFixed(1) + 'k';
+    if (n % 1 !== 0) return n.toFixed(2);
+    return String(Math.round(n));
+}
+
+// 美元金额格式化
+function fmtMoney(n) {
+    return '$' + fmtNum(n);
+}
+
+function fmtTime(t) {
+    if (!t) return '-';
+    const d = new Date(t);
+    return isNaN(d) ? t : d.toLocaleString();
+}
+
+function getFilter() {
+    const game = document.getElementById('filterGame').value;
+    const source = document.getElementById('filterSource').value;
+    const status = document.getElementById('filterStatus').value;
+    return { game, source, status, live: liveOnly };
+}
+
+function syncBadge(status, note) {
+    const map = {
+        pending:  { cls: 'badge-status pending',  icon: 'bi-hourglass-split',  text: '待处理' },
+        synced:   { cls: 'badge-status success',  icon: 'bi-check2',          text: '已同步' },
+        no_match: { cls: 'badge-status running',  icon: 'bi-search',          text: '未匹配' },
+        error:    { cls: 'badge-status failed',   icon: 'bi-exclamation-triangle', text: '出错' },
+    };
+    const cfg = map[status] || map.pending;
+    const noteTip = note ? ` title="${note}"` : '';
+    return `<span class="badge-status ${cfg.cls}"${noteTip}><i class="bi ${cfg.icon} me-1"></i>${cfg.text}</span>`;
+}
+
+function loadEvents(offset) {
+    const f = getFilter();
+    currentOffset = offset;
+    // source 为空时按 status 过滤会失效，需同时有源
+    const src = f.source || 'tachio';
+    const sortBy = heatSort ? 'volume' : 'start_time';
+    const sortDir = heatSort ? 'desc' : 'asc';
+    const url = `/api/pm-sync/events?game=${f.game}&source=${src}&sync_status=${f.status}&live_only=${f.live ? 1 : 0}&sort_by=${sortBy}&sort_dir=${sortDir}&limit=${currentLimit}&offset=${currentOffset}`;
+    fetch(url)
+        .then(r => r.json())
+        .then(d => {
+            if (d.code !== 0) { document.getElementById('eventsBody').innerHTML = `<p class="text-danger">${d.msg}</p>`; return; }
+            const data = d.data || {};
+            const items = data.items || [];
+            const total = data.total || 0;
+            currentTotal = total;
+
+            // 统计卡片
+            const ss = data.sync_summary || {};
+            const tachioSummary = ss.tachio || {};
+            const pandaSummary = ss.pandascore || {};
+            function sum(obj) { return (obj.synced || 0) + (obj.pending || 0) + (obj.no_match || 0) + (obj.error || 0); }
+            document.getElementById('statTotal').textContent = (data.total || 0);
+            document.getElementById('statSynced').textContent = (tachioSummary.synced || 0);
+            document.getElementById('statPandaSynced').textContent = (pandaSummary.synced || 0);
+            const unsynced = (tachioSummary.no_match || 0) + (tachioSummary.error || 0);
+            document.getElementById('statUnsynced').textContent = unsynced;
+
+            // 分页信息
+            const start = total === 0 ? 0 : offset + 1;
+            const end = Math.min(offset + currentLimit, total);
+            document.getElementById('pageInfo').textContent = `共 ${total} 条，显示 ${start}-${end}`;
+            document.getElementById('prevPage').disabled = offset <= 0;
+            document.getElementById('nextPage').disabled = end >= total;
+
+            if (items.length === 0) { document.getElementById('eventsBody').innerHTML = '<p class="text-muted mb-0">暂无事件数据，请先运行数据采集。</p>'; return; }
+
+            let html = '<div class="table-responsive"><table class="table table-hover mb-0 align-middle"><thead class="table-light"><tr>' +
+                '<th>事件</th><th>热度</th><th>游戏</th><th>开始时间</th><th>市场数</th><th>Tachio 同步</th><th>PandaScore 同步</th><th>状态说明</th></tr></thead><tbody>';
+            items.forEach(e => {
+                const teams = Array.isArray(e.teams) ? e.teams.join(' vs ') : (e.teams || '-');
+                const tSync = syncBadge(e.sync_tachio, e.sync_note);
+                const pSync = syncBadge(e.sync_pandascore, e.sync_note);
+                // 有外部比赛 id 时生成跳转按钮
+                let tLink = (e.tachio_match_id ? `<button class="btn btn-sm btn-outline-primary ms-1" onclick="openMatchDetail('${e.tachio_match_id}', 'tachio')"><i class="bi bi-box-arrow-up-right me-1"></i>详情</button>` : '');
+                let pLink = (e.pandascore_match_id ? `<button class="btn btn-sm btn-outline-primary ms-1" onclick="openMatchDetail('${e.pandascore_match_id}', 'pandascore')"><i class="bi bi-box-arrow-up-right me-1"></i>详情</button>` : '');
+                // 官方详情链接（新窗口）
+                const pmLink = e.pm_url
+                    ? `<a href="${e.pm_url}" target="_blank" rel="noopener" class="link-primary" title="在 Polymarket 新窗口打开">
+                         <i class="bi bi-box-arrow-up-right me-1"></i>${e.title || e.event_id}
+                       </a>`
+                    : `${e.title || e.slug || '-'}`;
+                // live 徽标
+                const liveBadge = e.live ? `<span class="badge badge-status running ms-1"><i class="bi bi-broadcast me-1"></i>直播中</span>` : '';
+                // 热度列：主看总成交 + 24h，工具提示显示细分
+                const heatTip = `总成交 $${fmtNum(e.volume)} | 24h $${fmtNum(e.volume_24hr)} | 持仓 $${fmtNum(e.open_interest)} | 流动性 $${fmtNum(e.liquidity)} | 评论 ${e.comment_count || 0} | 更新 ${fmtTime(e.data_updated_at)}`;
+                const heatCell = `
+                    <div class="small fw-bold">${fmtMoney(e.volume)}</div>
+                    <small class="text-muted" title="${heatTip}">${e.volume_24hr ? '24h ' + fmtMoney(e.volume_24hr) : '24h -'}</small>
+                `;
+                const updCell = `<small class="text-muted" title="Polymarket 数据更新时间">${fmtTime(e.data_updated_at)}</small>`;
+                html += `<tr>
+                    <td><strong>${pmLink}</strong>${liveBadge}<br><small class="text-muted"><code>${e.slug || e.event_id}</code></small></td>
+                    <td>${heatCell}</td>
+                    <td>${e.game || '-'}</td>
+                    <td class="small">${fmtTime(e.start_time)}</td>
+                    <td>${e.market_count ?? 0}</td>
+                    <td>${tSync}${tLink}</td>
+                    <td>${pSync}${pLink}</td>
+                    <td class="small text-muted">${e.sync_note || updCell}</td>
+                </tr>`;
+            });
+            html += '</tbody></table></div>';
+            document.getElementById('eventsBody').innerHTML = html;
+        })
+        .catch(err => { document.getElementById('eventsBody').innerHTML = '<p class="text-danger">加载失败: ' + err + '</p>'; });
+}
+
+function openMatchDetail(matchId, source) {
+    if (!matchId) return;
+    const body = document.getElementById('matchDetailBody');
+    body.innerHTML = '<p class="text-muted">加载中...</p>';
+    const offcanvas = bootstrap.Offcanvas.getOrCreateInstance(document.getElementById('matchDetailOffcanvas'));
+    offcanvas.show();
+    fetch(`/api/pm-sync/match-detail?match_id=${encodeURIComponent(matchId)}`)
+        .then(r => r.json())
+        .then(d => {
+            if (d.code !== 0) { body.innerHTML = `<p class="text-danger">${d.msg}</p>`; return; }
+            const m = d.data;
+            if (!m) { body.innerHTML = '<p class="text-danger">未找到该外部比赛数据</p>'; return; }
+            const srcLabel = (m.source || source) === 'pandascore' ? 'PandaScore' : (m.source === 'tachio' ? 'Tachio' : source);
+            let html = `
+                <div class="d-flex align-items-center mb-3">
+                    <span class="badge bg-secondary me-2">${srcLabel}</span>
+                    <span class="badge badge-status ${m.status === 'live' ? 'running' : 'pending'}">${m.status}</span>
+                </div>
+                <div class="mb-3">
+                    <div class="fs-5 fw-bold">${m.team_home || '-'} <span class="text-muted">vs</span> ${m.team_away || '-'}</div>
+                    <small class="text-muted">${m.league || '-'} · ${m.format || '-'}</small>
+                </div>
+                <table class="table table-sm">
+                    <tr><th>比赛 ID</th><td><code>${m.match_id || '-'}</code></td></tr>
+                    <tr><th>游戏</th><td>${m.game || '-'}</td></tr>
+                    <tr><th>开始时间</th><td>${m.start_time ? new Date(m.start_time).toLocaleString() : '-'}</td></tr>
+                    <tr><th>比分</th><td>${m.score_home ?? '-'} : ${m.score_away ?? '-'}</td></tr>
+                    <tr><th>主队赔率</th><td>${m.odds_home ?? '-'}</td></tr>
+                    <tr><th>客队赔率</th><td>${m.odds_away ?? '-'}</td></tr>
+                    <tr><th>当前地图</th><td>${m.current_map || '-'}</td></tr>
+                    ${m.confidence != null ? `<tr><th>匹配置信度</th><td>${(m.confidence*100).toFixed(1)}%</td></tr>` : ''}
+                    ${m.mapping_method ? `<tr><th>匹配方式</th><td>${m.mapping_method}</td></tr>` : ''}
+                    <tr><th>关联 PM 事件</th><td><code>${m.polymarket_event_id || '-'}</code></td></tr>
+                </table>`;
+            // 附加 raw_data 概要
+            try {
+                const raw = typeof m.raw_data === 'string' ? JSON.parse(m.raw_data) : m.raw_data;
+                if (raw) {
+                    html += '<div class="mt-3"><h6 class="text-muted">原始数据摘要</h6><pre class="bg-light p-2 rounded small" style="max-height:200px;overflow:auto">' + JSON.stringify(raw, null, 2).slice(0, 2000) + '</pre></div>';
+                }
+            } catch (e) {}
+            body.innerHTML = html;
+        })
+        .catch(err => { body.innerHTML = '<p class="text-danger">加载失败: ' + err + '</p>'; });
+}
+
+// 切换"进行中"筛选
+function toggleLive() {
+    liveOnly = !liveOnly;
+    const btn = document.getElementById('btnLive');
+    if (liveOnly) {
+        btn.classList.add('active');
+        btn.classList.remove('btn-outline-primary');
+        btn.classList.add('btn-primary');
+    } else {
+        btn.classList.remove('active', 'btn-primary');
+        btn.classList.add('btn-outline-primary');
+    }
+    loadEvents(0);
+}
+
+// 切换"按热度排序"
+function toggleHeatSort() {
+    heatSort = !heatSort;
+    const btn = document.getElementById('btnSort');
+    if (heatSort) {
+        btn.classList.add('active');
+        btn.classList.remove('btn-outline-warning');
+        btn.classList.add('btn-warning');
+        btn.innerHTML = '<i class="bi bi-graph-down-arrow me-1"></i> 按热度排序(成交)';
+    } else {
+        btn.classList.remove('active', 'btn-warning');
+        btn.classList.add('btn-outline-warning');
+        btn.innerHTML = '<i class="bi bi-graph-up-arrow me-1"></i> 按热度排序';
+    }
+    loadEvents(0);
+}
+
+// 监听筛选变更
+document.getElementById('filterGame').addEventListener('change', () => loadEvents(0));
+document.getElementById('filterSource').addEventListener('change', () => loadEvents(0));
+document.getElementById('filterStatus').addEventListener('change', () => loadEvents(0));
+
+// 首次加载
+loadEvents(0);
+</script>
+{% endblock %}

@@ -33,7 +33,7 @@ from webapp.services.admin_store import AdminStore
 from webapp.jobs.collector import Collector
 
 # ── 路由 ────────────────────────────────────────────────────────────────
-from webapp.routers import dashboard, collect, hotdata
+from webapp.routers import dashboard, collect, hotdata, pm_sync
 
 
 # ── Jinja2 模板引擎 ─────────────────────────────────────────────────────
@@ -81,6 +81,7 @@ async def lifespan(app: FastAPI):
         templates=container.templates,
     )
     hotdata.init(container.templates, container.stats_service)
+    pm_sync.init(container.templates, container.stats_service)
 
     yield
     # ── 关闭时 ──
@@ -136,6 +137,7 @@ async def catch_exceptions(request: Request, call_next):
 app.include_router(dashboard.router)
 app.include_router(collect.router)
 app.include_router(hotdata.router)
+app.include_router(pm_sync.router)
 
 
 # ── 请求体校验异常处理器（捕获 422/400 校验失败）────────────────────
