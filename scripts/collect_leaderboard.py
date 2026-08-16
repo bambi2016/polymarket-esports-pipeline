@@ -9,7 +9,7 @@ Polymarket 热门跟单账号追踪 数据采集脚本
 2. 将三个周期的筛选结果以 proxyWallet 去重聚合
 3. 对每个候选用户，通过带 user 参数的 leaderboard 接口补全其他周期的数据
    - 即：日排名筛选出的用户，补全周/月/全部ROI；周筛选出的补全日/月/全部ROI，等
-4. 拉取 total_predictions（traded 接口）、持仓统计（positions 接口）、profile（public-profile 接口）
+4. 拉取用户统计（user-stats 接口：total_predictions/max_profit/views/joinDate）、持仓统计（positions 接口）、活动数据（activity 接口）
 5. 写入数据库，一天执行多次则先删除当天数据再写入
 """
 
@@ -29,6 +29,7 @@ PAGE_SIZE = 20
 MIN_ROI = 0.03  # 最小 ROI 3%
 ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
 ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交易记录）
+USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"  # 用户统计（总预测数/最大盈利/浏览量/加入时间）
 
 
 # ── 基础 API 调用 ────────────────────────────────────────────────
@@ -246,6 +247,41 @@ def _fetch_user_profile(proxy_wallet: str, retries: int = 2) -> Dict:
     return {"join_time": "", "profile_views": 0}
 
 
+def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
+    """通过 user-stats 接口获取用户统计
+
+    返回字段：
+        trades: 总预测数
+        largestWin: 历史单笔最大盈利
+        views: 首页被浏览量
+        joinDate: 加入时间
+    """
+    for attempt in range(1, retries + 1):
+        try:
+            resp = requests.get(
+                USER_STATS_API,
+                params={"proxyAddress": proxy_wallet},
+                timeout=REQUESTS_TIMEOUT,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict):
+                return {
+                    "trades": int(data.get("trades", 0) or 0),
+                    "largest_win": float(data.get("largestWin", 0) or 0),
+                    "profile_views": int(data.get("views", 0) or 0),
+                    "join_time": data.get("joinDate", "") or "",
+                }
+            return {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(1.0 * attempt)
+                continue
+            print(f"  [ERROR] 拉取用户统计失败 {proxy_wallet}: {e}")
+            return {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
+    return {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
+
+
 def _fetch_activity_data(proxy_wallet: str, retries: int = 2) -> List[Dict]:
     """获取用户最近 100 笔 BUY 交易活动数据"""
     for attempt in range(1, retries + 1):
@@ -416,21 +452,19 @@ def run_collect(
         entry["data_date"] = today
 
     # ── 4. 拉取持仓统计 & 个人资料 & 写入数据库 ──
-    print(f"\n[3/3] 拉取持仓统计 & 个人资料 & 写入数据库...")
+    print(f"\n[3/3] 拉取用户统计、持仓、活动数据 & 写入数据库...")
     for entry in final_users:
         wallet = entry["proxy_wallet"]
-        # 总预测数（traded 接口）
-        entry["total_predictions"] = _fetch_traded_count(wallet)
+        # 用户统计（user-stats 接口，统一拉取总预测数/最大盈利/浏览量/加入时间）
+        stats = _fetch_user_stats(wallet)
+        entry["total_predictions"] = stats["trades"]
+        entry["max_profit"] = stats["largest_win"]
+        entry["profile_views"] = stats["profile_views"]
+        entry["join_time"] = stats["join_time"]
         # 生效持仓（API 原生过滤，limit=50）
         entry["active_positions"] = _compute_active_positions(wallet)
-        # 历史单笔最高盈利（全量拉取含已结算）
-        entry["max_profit"] = _compute_max_profit(wallet)
         # 总盈利使用全部 PNL
         entry["total_profit"] = entry.get("all_pnl", 0)
-        # 个人资料
-        profile = _fetch_user_profile(wallet)
-        entry["join_time"] = profile["join_time"]
-        entry["profile_views"] = profile["profile_views"]
         # 活动数据（最近 100 笔 BUY 交易）
         activities = _fetch_activity_data(wallet)
         entry["max_trade_amount"] = _compute_max_trade_amount(activities)
@@ -441,7 +475,7 @@ def run_collect(
               f"最大单笔={entry['max_trade_amount']:.2f} 核心中位={entry['core_median_amount']:.2f} "
               f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "
               f"月ROI={entry['month_roi']*100:.2f}% 全部ROI={entry['all_roi']*100:.2f}% "
-              f"加入时间={profile['join_time'][:10] if profile['join_time'] else '-'}")
+              f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}")
 
     # 写入数据库
     inserted = 0

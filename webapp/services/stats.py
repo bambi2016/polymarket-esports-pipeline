@@ -383,8 +383,9 @@ class StatsService:
         min_all_roi: float = 0.0,
         min_total_profit: Optional[float] = None,
         join_after: str = "",
+        views_max: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """获取跟单账号列表（支持范围/最小值/加入时间筛选）"""
+        """获取跟单账号列表（支持范围/最小值/加入时间/浏览量上限筛选）"""
         conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         try:
@@ -450,6 +451,9 @@ class StatsService:
                 # join_time 为 ISO 字符串，按前缀比较即可
                 conditions.append("join_time >= ?")
                 params.append(join_after)
+            if views_max is not None:
+                conditions.append("profile_views <= ?")
+                params.append(views_max)
 
             where_sql = " AND ".join(conditions)
 

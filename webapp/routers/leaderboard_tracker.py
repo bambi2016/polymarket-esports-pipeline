@@ -63,6 +63,7 @@ async def leaderboard_tracker_list(
     min_all_roi: float = Query(default=0, ge=0, description="全部ROI最小值"),
     min_total_profit: Optional[float] = Query(default=None, ge=0, description="总盈利最小值"),
     join_after: str = Query(default="", description="加入时间下限，如 2026-01-01"),
+    views_max: Optional[int] = Query(default=None, ge=0, description="浏览量上限"),
 ):
     """获取跟单账号列表"""
     try:
@@ -82,6 +83,7 @@ async def leaderboard_tracker_list(
             min_all_roi=min_all_roi,
             min_total_profit=min_total_profit,
             join_after=join_after,
+            views_max=views_max,
         )
         return {"code": 0, "data": data}
     except Exception as e:

@@ -124,6 +124,10 @@
                     <label class="form-label">加入时间 ≥</label>
                     <input type="date" class="form-control form-control-sm" id="joinAfter">
                 </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">浏览量 ≤</label>
+                    <input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" value="" placeholder="如 20000">
+                </div>
                 <div class="col-6 col-md-2 d-flex gap-1">
                     <button class="btn btn-sm btn-primary flex-grow-1" onclick="loadEvents()">筛选</button>
                     <button class="btn btn-sm btn-outline-secondary" onclick="resetFilters()">重置</button>
@@ -150,6 +154,9 @@
                         </th>
                         <th class="sortable" onclick="sortBy('total_profit')">
                             总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('max_profit')">
+                            最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
                         </th>
                         <th class="sortable roi-header" onclick="sortBy('day_roi')">
                             日ROI <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
@@ -178,7 +185,7 @@
                     </tr>
                 </thead>
                 <tbody id="tableBody">
-                    <tr><td colspan="13" class="text-center text-muted py-4">加载中...</td></tr>
+                    <tr><td colspan="14" class="text-center text-muted py-4">加载中...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -289,8 +296,8 @@ function fmtROI(r) {
 function roiClass(r) {
     if (r == null) return '';
     r = parseFloat(r);
-    if (r >= 0.10) return 'ratio-high';
-    if (r >= 0.05) return 'ratio-mid';
+    if (r > 0.03) return 'ratio-high';
+    if (r >= 0) return 'ratio-mid';
     return 'ratio-low';
 }
 
@@ -349,11 +356,13 @@ function collectFilters() {
     if (minTotalProfit != null && minTotalProfit > 0) filters.min_total_profit = minTotalProfit;
     const joinAfter = document.getElementById('joinAfter').value;
     if (joinAfter) filters.join_after = joinAfter;
+    const viewsMax = parseOptionalInt('viewsMax');
+    if (viewsMax != null) filters.views_max = viewsMax;
     return filters;
 }
 
 function resetFilters() {
-    ['predMin', 'predMax', 'posMin', 'posMax', 'minTotalProfit'].forEach(id => document.getElementById(id).value = '');
+    ['predMin', 'predMax', 'posMin', 'posMax', 'minTotalProfit', 'viewsMax'].forEach(id => document.getElementById(id).value = '');
     ['minDayRoi', 'minWeekRoi', 'minMonthRoi', 'minAllRoi'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('joinAfter').value = '';
     loadEvents();
@@ -415,7 +424,7 @@ async function loadEvents() {
         // 表格
         const tbody = document.getElementById('tableBody');
         if (items.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="13" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="14" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
             return;
         }
 
@@ -434,6 +443,7 @@ async function loadEvents() {
                 <td>${fmtInt(item.total_predictions)}</td>
                 <td>${fmtPositions(item.active_positions)}</td>
                 <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+                <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
                 <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
                 <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
                 <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
@@ -448,7 +458,7 @@ async function loadEvents() {
     } catch (e) {
         console.error('加载数据失败', e);
         document.getElementById('tableBody').innerHTML =
-            '<tr><td colspan="13" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
+            '<tr><td colspan="14" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
 }
 
