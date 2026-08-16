@@ -1,43 +1,46 @@
-"""Polymarket 排行榜/跟单账号数据采集
+"""
+Polymarket 热门跟单账号追踪 数据采集脚本
 
-逻辑：
-1. 分别查 weekly 和 monthly 排行榜，各取前 200 人（分页 10 页，每页 20）
-2. 计算每个用户的 PNL/VOL 比率（盈亏/交易量），排除比率 < 3% 的用户
-3. 取 weekly 和 monthly 的并集
-4. 对每个符合条件的用户查全部时间（all）排行
-5. 全量结果中再次排除比率 < 3% 的用户
-6. 存入数据库，若一天执行多次则先删除当天数据再写入
+核心逻辑（2026-08 重构版）：
+1. 分别查询日排名（day）、周排名（week）、月排名（month）排行榜
+   - 每个周期取前 N 名（分页，每页 20 条，orderBy=VOL）
+   - 过滤掉 pnl < 0 的用户
+   - 过滤掉 ROI（pnl/vol）< 3% 的用户
+2. 将三个周期的筛选结果以 proxyWallet 去重聚合
+3. 对每个候选用户，通过带 user 参数的 leaderboard 接口补全其他周期的数据
+   - 即：日排名筛选出的用户，补全周/月/全部ROI；周筛选出的补全日/月/全部ROI，等
+4. 拉取 total_predictions（traded 接口）、持仓统计（positions 接口）、profile（public-profile 接口）
+5. 写入数据库，一天执行多次则先删除当天数据再写入
 """
 
-import sys
-import os
+import argparse
 import time
-from datetime import datetime, date
-from typing import List, Dict, Optional, Set
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from datetime import date, datetime
+from typing import Dict, List, Optional, Set, Tuple
 
 import requests
-from src.utils.database import Database
-
 
 API_BASE = "https://data-api.polymarket.com/v1/leaderboard"
 GAMMA_API = "https://gamma-api.polymarket.com"
+TRADED_API = "https://data-api.polymarket.com/traded"
+POSITIONS_API = "https://data-api.polymarket.com/positions"
 REQUESTS_TIMEOUT = 30
-TOP_N = 200
 PAGE_SIZE = 20
-MIN_RATIO = 0.03  # 3% 最小盈亏/交易量比率
-MIN_total_RATIO = 0.01  # 3% 最小盈亏/交易量比率
+MIN_ROI = 0.03  # 最小 ROI 3%
+ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
 
+
+# ── 基础 API 调用 ────────────────────────────────────────────────
 
 def _fetch_page(
     time_period: str,
     order_by: str = "VOL",
     offset: int = 0,
-    user_name: Optional[str] = None,
+    user_name: str = "",
+    user: str = "",
 ) -> List[Dict]:
-    """获取单页排行榜数据"""
-    params = {
+    """获取一页排行榜数据"""
+    params: Dict = {
         "timePeriod": time_period,
         "orderBy": order_by,
         "limit": PAGE_SIZE,
@@ -46,6 +49,8 @@ def _fetch_page(
     }
     if user_name:
         params["userName"] = user_name
+    if user:
+        params["user"] = user
     try:
         resp = requests.get(API_BASE, params=params, timeout=REQUESTS_TIMEOUT)
         resp.raise_for_status()
@@ -54,98 +59,92 @@ def _fetch_page(
             return data
         return []
     except Exception as e:
-        print(f"  [ERROR] 请求失败 timePeriod={time_period} offset={offset}: {e}")
+        print(f"  [ERROR] _fetch_page({time_period}, offset={offset}): {e}")
         return []
 
 
-def _fetch_top_n(time_period: str, n: int = TOP_N) -> List[Dict]:
-    """获取排行榜前 N 名（分页）"""
-    all_items = []
-    pages = (n + PAGE_SIZE - 1) // PAGE_SIZE
-    for p in range(pages):
-        offset = p * PAGE_SIZE
-        print(f"  [分页] {time_period} 第 {p+1}/{pages} 页 offset={offset}")
-        items = _fetch_page(time_period, "VOL", offset)
-        if not items:
+def _fetch_top_n(time_period: str, top_n: int, order_by: str = "VOL") -> List[Dict]:
+    """分页取前 N 名"""
+    results: List[Dict] = []
+    for offset in range(0, top_n, PAGE_SIZE):
+        page = _fetch_page(time_period=time_period, order_by=order_by, offset=offset)
+        if not page:
             break
-        all_items.extend(items)
-        if len(items) < PAGE_SIZE:
+        results.extend(page)
+        if len(results) >= top_n:
             break
-    return all_items[:n]
+    return results[:top_n]
 
 
-def _calc_ratio(item: Dict) -> float:
-    """计算 PNL/VOL 比率"""
-    vol = float(item.get("vol", 0) or 0)
-    pnl = float(item.get("pnl", 0) or 0)
-    if vol <= 0:
+def _fetch_user_by_wallet(time_period: str, wallet: str) -> Optional[Dict]:
+    """通过 wallet 地址查询指定用户在某个周期的排行数据"""
+    items = _fetch_page(time_period=time_period, user=wallet)
+    if not items:
+        return None
+    for item in items:
+        if item.get("proxyWallet", "").lower() == wallet.lower():
+            return item
+    return items[0] if items else None
+
+
+# ── 筛选与计算 ────────────────────────────────────────────────────
+
+def _calc_roi(pnl: float, vol: float) -> float:
+    """计算 ROI = pnl / vol，vol 为 0 时返回 0"""
+    if vol == 0:
         return 0.0
-    return abs(pnl) / vol
+    return pnl / vol
 
 
-def _filter_by_ratio(items: List[Dict], min_ratio: float = MIN_RATIO) -> List[Dict]:
-    """排除比率低于阈值的用户"""
+def _filter_valid(items: List[Dict]) -> List[Dict]:
+    """过滤掉 pnl < 0 或 ROI < MIN_ROI 的用户"""
     result = []
     for item in items:
-        ratio = _calc_ratio(item)
-        if ratio >= min_ratio:
-            item["_ratio"] = ratio
+        pnl = float(item.get("pnl", 0) or 0)
+        vol = float(item.get("vol", 0) or 0)
+        roi = _calc_roi(pnl, vol)
+        if pnl >= 0 and roi >= MIN_ROI:
             result.append(item)
-    print(f"  [筛选] 输入 {len(items)} 人，比率 >= {min_ratio*100:.0f}% 后剩 {len(result)} 人")
     return result
 
 
-def _fetch_user_all(user_name: str) -> Optional[Dict]:
-    """查询指定用户在全部时间的排行数据"""
-    items = _fetch_page("all", "VOL", 0, user_name)
-    if not items:
-        return None
-    # 精确匹配 userName
-    for item in items:
-        if item.get("userName", "") == user_name:
-            return item
-    return None
+def _build_entry(item: Dict, time_period: str) -> Dict:
+    """从 leaderboard API 条目构建基础 entry 字典"""
+    vol = float(item.get("vol", 0) or 0)
+    pnl = float(item.get("pnl", 0) or 0)
+    roi = _calc_roi(pnl, vol)
+    return {
+        "proxy_wallet": item.get("proxyWallet", ""),
+        "user_name": item.get("userName", ""),
+        "x_username": item.get("xUsername", ""),
+        "verified_badge": bool(item.get("verifiedBadge", False)),
+        "profile_image": item.get("profileImage", ""),
+        f"{time_period}_vol": vol,
+        f"{time_period}_pnl": pnl,
+        f"{time_period}_roi": roi,
+    }
 
 
-def _fetch_user_profile(proxy_wallet: str, retries: int = 2) -> Dict:
-    """通过 Gamma API 获取用户个人资料（加入时间、浏览量等）
-
-    返回: {join_time, profile_views}
-    若获取失败则返回默认值。
-    """
-    for attempt in range(1, retries + 1):
-        try:
-            resp = requests.get(
-                f"{GAMMA_API}/public-profile",
-                params={"address": proxy_wallet},
-                timeout=REQUESTS_TIMEOUT,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            if isinstance(data, dict):
-                join_time = data.get("joinedAt", "") or ""
-                # Polymarket 的 profile API 可能返回 profileViews 字段
-                profile_views = int(data.get("profileViews", 0) or 0)
-                return {"join_time": join_time, "profile_views": profile_views}
-            return {"join_time": "", "profile_views": 0}
-        except Exception as e:
-            if attempt < retries:
-                time.sleep(1.0 * attempt)
-                continue
-            print(f"  [ERROR] 拉取个人资料失败 {proxy_wallet}: {e}")
-            return {"join_time": "", "profile_views": 0}
-    return {"join_time": "", "profile_views": 0}
+def _merge_entry(base: Dict, item: Dict, time_period: str) -> Dict:
+    """将某个周期的数据合并到 entry 中"""
+    vol = float(item.get("vol", 0) or 0)
+    pnl = float(item.get("pnl", 0) or 0)
+    roi = _calc_roi(pnl, vol)
+    base[f"{time_period}_vol"] = vol
+    base[f"{time_period}_pnl"] = pnl
+    base[f"{time_period}_roi"] = roi
+    # 补全基础信息
+    if not base.get("user_name"):
+        base["user_name"] = item.get("userName", "")
+    if not base.get("profile_image"):
+        base["profile_image"] = item.get("profileImage", "")
+    return base
 
 
-POSITIONS_API = "https://data-api.polymarket.com/positions"
-TRADED_API = "https://data-api.polymarket.com/traded"
-
+# ── 持仓 & 个人资料 ──────────────────────────────────────────────
 
 def _fetch_traded_count(proxy_wallet: str, retries: int = 2) -> int:
-    """通过 traded 接口获取用户总预测数
-
-    响应示例: {"user":"0x...","traded":20265}
-    """
+    """通过 traded 接口获取用户总预测数"""
     for attempt in range(1, retries + 1):
         try:
             resp = requests.get(
@@ -167,19 +166,16 @@ def _fetch_traded_count(proxy_wallet: str, retries: int = 2) -> int:
     return 0
 
 
-def _fetch_positions(proxy_wallet: str, retries: int = 3) -> List[Dict]:
-    """获取用户在 Polymarket 的持仓数据
-
-    返回字段包含: conditionId, title, size, currentValue, cashPnl,
-    realizedPnl 等。用于计算总预测数、生效持仓数、最高/总盈利。
-
-    该接口偶尔会 SSL 中断/连接重置，因此加入多次重试。
-    """
+def _fetch_positions(proxy_wallet: str, retries: int = 3, **extra_params) -> List[Dict]:
+    """获取用户在 Polymarket 的持仓数据（通用，可附加筛选参数）"""
     for attempt in range(1, retries + 1):
         try:
+            params = {"user": proxy_wallet}
+            if extra_params:
+                params.update(extra_params)
             resp = requests.get(
                 POSITIONS_API,
-                params={"user": proxy_wallet, "limit": 500},
+                params=params,
                 timeout=REQUESTS_TIMEOUT,
             )
             resp.raise_for_status()
@@ -196,187 +192,192 @@ def _fetch_positions(proxy_wallet: str, retries: int = 3) -> List[Dict]:
     return []
 
 
-def _compute_position_stats(proxy_wallet: str) -> Dict:
-    """根据持仓数据计算统计字段
-
-    返回: {total_predictions, active_positions, max_profit, total_profit}
-    total_profit 已改为使用 leaderboard 的 pnl 字段，此处保留但不再使用
-    """
-    positions = _fetch_positions(proxy_wallet)
-    total_predictions = len(positions)  # 参与过的预测/市场持仓数
-    # 生效中的持仓数: 仍有持仓（size > 0 且未赎回）
-    active_positions = sum(
-        1 for p in positions
-        if (p.get("size") or 0) > 0 and not p.get("redeemable")
+def _fetch_active_positions(proxy_wallet: str) -> List[Dict]:
+    """获取生效持仓（API 原生过滤：size>=0.1、不可赎回、按当前价值降序，最多50条）"""
+    return _fetch_positions(
+        proxy_wallet,
+        sortBy="CURRENT",
+        sortDirection="DESC",
+        sizeThreshold=0.1,
+        limit=ACTIVE_POSITIONS_LIMIT,
+        redeemable="false",  # 传字符串，避免 requests 编码为 True/False
     )
+
+
+def _compute_active_positions(proxy_wallet: str) -> int:
+    """计算生效持仓数（==50 表示被 limit 截断，实际 >=50）"""
+    positions = _fetch_active_positions(proxy_wallet)
+    return len(positions)
+
+
+def _compute_max_profit(proxy_wallet: str) -> float:
+    """全量拉取持仓（含已结算），计算历史单笔最高现金盈利"""
+    positions = _fetch_positions(proxy_wallet, limit=500)
     cash_pnls = [float(p.get("cashPnl", 0) or 0) for p in positions]
-    total_profit = float(sum(max(cp, 0) for cp in cash_pnls))  # 总盈利为正的部分求和
-    max_profit = float(max(cash_pnls)) if cash_pnls else 0.0  # 单市场最高盈亏
-    return {
-        "total_predictions": total_predictions,
-        "active_positions": active_positions,
-        "max_profit": max_profit,
-        "total_profit": total_profit,
-    }
+    return float(max(cash_pnls)) if cash_pnls else 0.0
 
 
-def run_collect(db: Optional[Database] = None, top_n_day: int = 40, top_n_week: int = 100, top_n_all: int = 150) -> Dict:
-    """执行采集任务，返回统计信息
+def _fetch_user_profile(proxy_wallet: str, retries: int = 2) -> Dict:
+    """通过 Gamma API 获取用户个人资料
 
-    Args:
-        db: 数据库实例，为 None 则自动创建
-        top_n_day: 日排名查询前多少个用户（默认 40）
-        top_n_week: 星期排名查询前多少个用户（默认 100）
-        top_n_all: 全部排名查询前多少个用户（默认 150）
-
-    Returns:
-        统计字典: {total, inserted, filtered_by_ratio, errors}
+    使用 createdAt 字段作为加入时间
     """
-    print("=" * 60)
-    print(f"Polymarket 跟单账号追踪采集 - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print("=" * 60)
+    for attempt in range(1, retries + 1):
+        try:
+            resp = requests.get(
+                f"{GAMMA_API}/public-profile",
+                params={"address": proxy_wallet},
+                timeout=REQUESTS_TIMEOUT,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, dict):
+                created_at = data.get("createdAt", "") or ""
+                profile_views = int(data.get("profileViews", 0) or 0)
+                return {"join_time": created_at, "profile_views": profile_views}
+            return {"join_time": "", "profile_views": 0}
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(1.0 * attempt)
+                continue
+            print(f"  [ERROR] 拉取个人资料失败 {proxy_wallet}: {e}")
+            return {"join_time": "", "profile_views": 0}
+    return {"join_time": "", "profile_views": 0}
 
+
+# ── 主流程 ────────────────────────────────────────────────────────
+
+def run_collect(
+    db=None,
+    top_n_day: int = 40,
+    top_n_week: int = 100,
+    top_n_month: int = 150,
+) -> Dict:
+    """执行采集流程
+
+    参数:
+        db: Database 实例（可选，传入时自动写入数据库）
+        top_n_day: 日排名查询前多少个用户
+        top_n_week: 周排名查询前多少个用户
+        top_n_month: 月排名查询前多少个用户
+    """
     today = date.today().isoformat()
+    print(f"=== 热门跟单账号追踪 数据采集 [{today}] ===")
+    print(f"    日排名前 {top_n_day}  → 周排名前 {top_n_week}  → 月排名前 {top_n_month}")
 
-    if db is None:
-        db = Database()
+    # ── 1. 分别查日/周/月排行榜 ──
+    all_candidates: Dict[str, Dict] = {}  # proxy_wallet -> entry
 
-    # ── 1. 采集 weekly 和 monthly 排行榜 ──
-    print(f"\n[1/4] 采集 weekly 排行榜前 {top_n_week} 人...")
-    week_items = _fetch_top_n("week", top_n_week)
-    print(f"  → 获取到 {len(week_items)} 条")
+    for period, label, top_n in [
+        ("day", "日排名", top_n_day),
+        ("week", "星期排名", top_n_week),
+        ("month", "月排名", top_n_month),
+    ]:
+        print(f"\n[1/3] 查询 {label}（前 {top_n} 人）...")
+        raw = _fetch_top_n(period, top_n)
+        print(f"  → API 返回 {len(raw)} 条原始数据")
 
-    print(f"\n[2/4] 采集 monthly 排行榜前 {top_n_day} 人...")
-    month_items = _fetch_top_n("month", top_n_day)
-    print(f"  → 获取到 {len(month_items)} 条")
+        valid = _filter_valid(raw)
+        print(f"  → 过滤后（pnl>=0 且 ROI>={MIN_ROI*100:.0f}%）: {len(valid)} 人")
 
-    # ── 2. 按比率筛选 ──
-    week_filtered = _filter_by_ratio(week_items)
-    month_filtered = _filter_by_ratio(month_items)
-
-    # ── 3. 取并集 ──
-    seen_wallets: Set[str] = set()
-    candidate_users: List[Dict] = []
-
-    for item in week_filtered + month_filtered:
-        wallet = item.get("proxyWallet", "")
-        if not wallet or wallet in seen_wallets:
-            continue
-        seen_wallets.add(wallet)
-        # 收集周数据和月数据
-        entry = {
-            "proxy_wallet": wallet,
-            "user_name": item.get("userName", ""),
-            "x_username": item.get("xUsername", ""),
-            "verified_badge": 1 if item.get("verifiedBadge") else 0,
-            "profile_image": item.get("profileImage", ""),
-            "week_vol": 0.0,
-            "week_pnl": 0.0,
-            "week_ratio": 0.0,
-            "month_vol": 0.0,
-            "month_pnl": 0.0,
-            "month_ratio": 0.0,
-            "all_vol": 0.0,
-            "all_pnl": 0.0,
-            "all_ratio": 0.0,
-            "data_date": today,
-        }
-        candidate_users.append(entry)
-
-    print(f"\n  → 去重并集后候选用户: {len(candidate_users)} 人")
-
-    # ── 4. 查每个用户的全量数据 ──
-    print(f"\n[3/4] 查询 {len(candidate_users)} 个用户在全部时间的排行数据...")
-    final_users = []
-    for i, entry in enumerate(candidate_users):
-        uname = entry["user_name"]
-        print(f"  [{i+1}/{len(candidate_users)}] {uname}...", end=" ")
-        all_data = _fetch_user_all(uname)
-        if all_data:
-            all_ratio = _calc_ratio(all_data)
-            entry["all_vol"] = float(all_data.get("vol", 0) or 0)
-            entry["all_pnl"] = float(all_data.get("pnl", 0) or 0)
-            entry["all_ratio"] = all_ratio
-            print(f"vol={entry['all_vol']:.0f} pnl={entry['all_pnl']:.0f} ratio={all_ratio*100:.2f}%")
-
-            # 全量再排除比率 < x 的
-            if all_ratio >= MIN_total_RATIO:
-                final_users.append(entry)
-                print(f"    ✓ 保留")
+        for item in valid:
+            wallet = item.get("proxyWallet", "")
+            if wallet in all_candidates:
+                # 已存在，合并该周期数据
+                _merge_entry(all_candidates[wallet], item, period)
             else:
-                print(f"    ✗ 全量比率 < {MIN_total_RATIO*100:.0f}%，排除")
+                entry = _build_entry(item, period)
+                # 初始化其他周期为 0
+                for p in ["day", "week", "month", "all"]:
+                    if p != period:
+                        entry[f"{p}_vol"] = 0.0
+                        entry[f"{p}_pnl"] = 0.0
+                        entry[f"{p}_roi"] = 0.0
+                all_candidates[wallet] = entry
+
+    print(f"\n  → 去重后候选用户: {len(all_candidates)} 人")
+
+    # ── 2. 补全各周期数据 ──
+    print(f"\n[2/3] 补全各周期数据...")
+    for i, (wallet, entry) in enumerate(all_candidates.items()):
+        uname = entry.get("user_name", wallet[:10])
+        # 检查哪些周期缺失（vol=0 表示缺失）
+        missing_periods = [p for p in ["day", "week", "month", "all"]
+                           if entry.get(f"{p}_vol", 0) == 0]
+        if missing_periods:
+            print(f"  [{i+1}/{len(all_candidates)}] {uname}: 补全 {missing_periods}...", end=" ")
+            for period in missing_periods:
+                data = _fetch_user_by_wallet(period, wallet)
+                if data:
+                    _merge_entry(entry, data, period)
+                    print(f"{period}OK ", end=" ")
+                else:
+                    print(f"{period}无数据 ", end=" ")
+            print()
         else:
-            # 找不到全量数据也保留（用已有的周/月数据）
-            print(f"无全量数据，保留周/月数据")
-            final_users.append(entry)
+            print(f"  [{i+1}/{len(all_candidates)}] {uname}: 数据完整")
 
-    # 补全周/月的 pnl 和 ratio
+    # ── 3. 标记数据日期 ──
+    final_users = list(all_candidates.values())
     for entry in final_users:
-        # 从 weekly 数据中找
-        for item in week_filtered:
-            if item.get("proxyWallet", "") == entry["proxy_wallet"]:
-                entry["week_vol"] = float(item.get("vol", 0) or 0)
-                entry["week_pnl"] = float(item.get("pnl", 0) or 0)
-                entry["week_ratio"] = _calc_ratio(item)
-                break
-        # 从 monthly 数据中找
-        for item in month_filtered:
-            if item.get("proxyWallet", "") == entry["proxy_wallet"]:
-                entry["month_vol"] = float(item.get("vol", 0) or 0)
-                entry["month_pnl"] = float(item.get("pnl", 0) or 0)
-                entry["month_ratio"] = _calc_ratio(item)
-                break
+        entry["data_date"] = today
 
-    print(f"\n[4/4] 拉取持仓统计 & 个人资料 & 写入数据库...")
-
-    # 为每个入选用户拉取持仓统计（总预测/生效持仓/最高盈利）+ 个人资料（加入时间/浏览量）
+    # ── 4. 拉取持仓统计 & 个人资料 & 写入数据库 ──
+    print(f"\n[3/3] 拉取持仓统计 & 个人资料 & 写入数据库...")
     for entry in final_users:
-        stats = _compute_position_stats(entry["proxy_wallet"])
-        # 总预测数通过 traded 接口获取（更准确）
-        entry["total_predictions"] = _fetch_traded_count(entry["proxy_wallet"])
-        entry["active_positions"] = stats["active_positions"]
-        # 总盈利直接使用 leaderboard API 返回的 pnl 字段（更准确）
+        wallet = entry["proxy_wallet"]
+        # 总预测数（traded 接口）
+        entry["total_predictions"] = _fetch_traded_count(wallet)
+        # 生效持仓（API 原生过滤，limit=50）
+        entry["active_positions"] = _compute_active_positions(wallet)
+        # 历史单笔最高盈利（全量拉取含已结算）
+        entry["max_profit"] = _compute_max_profit(wallet)
+        # 总盈利使用全部 PNL
         entry["total_profit"] = entry.get("all_pnl", 0)
-        entry["max_profit"] = stats["max_profit"]
-        # 拉取个人资料
-        profile = _fetch_user_profile(entry["proxy_wallet"])
+        # 个人资料
+        profile = _fetch_user_profile(wallet)
         entry["join_time"] = profile["join_time"]
         entry["profile_views"] = profile["profile_views"]
-        print(f"  {entry['user_name'] or entry['proxy_wallet'][:10]}: "
-              f"预测数={entry['total_predictions']} 持仓数={stats['active_positions']} "
-              f"最高盈利={stats['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
-              f"加入时间={profile['join_time']} 浏览量={profile['profile_views']}")
+        print(f"  {entry['user_name'] or wallet[:10]}: "
+              f"预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
+              f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
+              f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "
+              f"月ROI={entry['month_roi']*100:.2f}% 全部ROI={entry['all_roi']*100:.2f}% "
+              f"加入时间={profile['join_time'][:10] if profile['join_time'] else '-'}")
 
-    print(f"  最终入选用户: {len(final_users)} 人")
-
-    # 先删除当天数据
-    deleted = db.delete_leaderboard_trackers_by_date(today)
-    print(f"  已删除当天({today})旧数据: {deleted}")
-
-    # 批量写入
-    if final_users:
-        ok = db.insert_leaderboard_trackers(final_users)
-        print(f"  写入数据库: {'成功' if ok else '失败'}")
-    else:
-        print("  无数据写入")
-        ok = True
+    # 写入数据库
+    inserted = 0
+    if db:
+        # 先删除当天数据
+        db.delete_leaderboard_trackers_by_date(today)
+        # 写入
+        db.insert_leaderboard_trackers(final_users)
+        inserted = len(final_users)
+        print(f"\n  ✅ 数据库写入完成，共 {inserted} 条")
 
     result = {
-        "total_candidates": len(candidate_users),
-        "inserted": len(final_users),
+        "total_candidates": len(final_users),
+        "inserted": inserted,
         "data_date": today,
-        "success": ok,
+        "success": True,
     }
-    print(f"\n✓ 采集完成: {result}")
-    print("=" * 60)
+    print(f"\n=== 采集完成: {result} ===")
     return result
 
 
 if __name__ == "__main__":
-    import argparse
-    parser = argparse.ArgumentParser(description="Polymarket 跟单账号追踪采集")
-    parser.add_argument("--top-n-day", type=int, default=40, help="日排名查询前多少个用户（默认 40）")
-    parser.add_argument("--top-n-week", type=int, default=100, help="星期排名查询前多少个用户（默认 100）")
-    parser.add_argument("--top-n-all", type=int, default=150, help="全部排名查询前多少个用户（默认 150）")
+    parser = argparse.ArgumentParser(description="Polymarket 跟单账号追踪数据采集")
+    parser.add_argument("--top-n-day", type=int, default=40, help="日排名查询前多少个用户")
+    parser.add_argument("--top-n-week", type=int, default=100, help="星期排名查询前多少个用户")
+    parser.add_argument("--top-n-month", type=int, default=150, help="月排名查询前多少个用户")
     args = parser.parse_args()
-    run_collect(top_n_day=args.top_n_day, top_n_week=args.top_n_week, top_n_all=args.top_n_all)
+
+    from src.utils.database import Database
+
+    db = Database()
+    run_collect(
+        db=db,
+        top_n_day=args.top_n_day,
+        top_n_week=args.top_n_week,
+        top_n_month=args.top_n_month,
+    )

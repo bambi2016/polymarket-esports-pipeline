@@ -49,10 +49,19 @@ async def leaderboard_tracker_page(request: Request):
 @router.get("/api/leaderboard-tracker/list", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_list(
     data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，为空则返回最新日期"),
-    sort_by: str = Query(default="all_ratio", description="排序字段: week_ratio/month_ratio/all_ratio"),
+    sort_by: str = Query(default="all_roi", description="排序字段: day_roi/week_roi/month_roi/all_roi"),
     sort_dir: str = Query(default="desc", description="排序方向: asc/desc"),
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    pred_min: Optional[int] = Query(default=None, ge=0, description="总预测数最小值"),
+    pred_max: Optional[int] = Query(default=None, ge=0, description="总预测数最大值"),
+    pos_min: Optional[int] = Query(default=None, ge=0, description="生效持仓最小值"),
+    pos_max: Optional[int] = Query(default=None, ge=0, description="生效持仓最大值"),
+    min_day_roi: float = Query(default=0, ge=0, description="日ROI最小值，小数如 0.03"),
+    min_week_roi: float = Query(default=0, ge=0, description="周ROI最小值"),
+    min_month_roi: float = Query(default=0, ge=0, description="月ROI最小值"),
+    min_all_roi: float = Query(default=0, ge=0, description="全部ROI最小值"),
+    join_after: str = Query(default="", description="加入时间下限，如 2026-01-01"),
 ):
     """获取跟单账号列表"""
     try:
@@ -62,6 +71,15 @@ async def leaderboard_tracker_list(
             sort_dir=sort_dir,
             limit=limit,
             offset=offset,
+            pred_min=pred_min,
+            pred_max=pred_max,
+            pos_min=pos_min,
+            pos_max=pos_max,
+            min_day_roi=min_day_roi,
+            min_week_roi=min_week_roi,
+            min_month_roi=min_month_roi,
+            min_all_roi=min_all_roi,
+            join_after=join_after,
         )
         return {"code": 0, "data": data}
     except Exception as e:
@@ -84,7 +102,7 @@ async def leaderboard_tracker_dates():
 async def leaderboard_tracker_refresh(
     top_n_day: int = Query(default=40, ge=1, le=500, description="日排名查询前多少个用户"),
     top_n_week: int = Query(default=100, ge=1, le=500, description="星期排名查询前多少个用户"),
-    top_n_all: int = Query(default=150, ge=1, le=500, description="全部排名查询前多少个用户"),
+    top_n_month: int = Query(default=150, ge=1, le=500, description="月排名查询前多少个用户"),
 ):
     """提交后台刷新任务（异步，立即返回）"""
     global _refresh_task
@@ -109,7 +127,7 @@ async def leaderboard_tracker_refresh(
     # 启动后台线程
     t = threading.Thread(
         target=_run_refresh_task,
-        args=(top_n_day, top_n_week, top_n_all),
+        args=(top_n_day, top_n_week, top_n_month),
         daemon=True,
     )
     t.start()
@@ -138,7 +156,7 @@ async def leaderboard_tracker_refresh_status():
     return {"code": 0, "data": _refresh_task}
 
 
-def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_all: int):
+def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int):
     """后台执行刷新任务"""
     global _refresh_task
     try:
@@ -150,7 +168,7 @@ def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_all: int):
             db=db,
             top_n_day=top_n_day,
             top_n_week=top_n_week,
-            top_n_all=top_n_all,
+            top_n_month=top_n_month,
         )
         _refresh_task["status"] = "done"
         _refresh_task["result"] = result

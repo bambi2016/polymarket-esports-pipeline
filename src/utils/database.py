@@ -239,6 +239,18 @@ class Database:
                 active_positions INTEGER DEFAULT 0,
                 max_profit REAL DEFAULT 0,
                 total_profit REAL DEFAULT 0,
+                day_vol REAL DEFAULT 0,
+                day_pnl REAL DEFAULT 0,
+                day_roi REAL DEFAULT 0,
+                week_vol REAL DEFAULT 0,
+                week_pnl REAL DEFAULT 0,
+                week_roi REAL DEFAULT 0,
+                month_vol REAL DEFAULT 0,
+                month_pnl REAL DEFAULT 0,
+                month_roi REAL DEFAULT 0,
+                all_vol REAL DEFAULT 0,
+                all_pnl REAL DEFAULT 0,
+                all_roi REAL DEFAULT 0,
                 join_time TEXT DEFAULT '',
                 profile_views INTEGER DEFAULT 0,
                 data_date TEXT NOT NULL,
@@ -252,9 +264,13 @@ class Database:
         try:
             cursor.execute("PRAGMA table_info(leaderboard_trackers)")
             track_cols = {r[1] for r in cursor.fetchall()}
-            for tcol in ["total_predictions", "active_positions", "max_profit", "total_profit"]:
+            for tcol in ["total_predictions", "active_positions", "max_profit", "total_profit",
+                         "day_vol", "day_pnl", "day_roi",
+                         "week_vol", "week_pnl", "week_roi",
+                         "month_vol", "month_pnl", "month_roi",
+                         "all_vol", "all_pnl", "all_roi"]:
                 if tcol not in track_cols:
-                    ttype = "INTEGER DEFAULT 0" if tcol in ("total_predictions", "active_positions") else "REAL DEFAULT 0"
+                    ttype = "INTEGER DEFAULT 0" if tcol in ("total_predictions", "active_positions", "profile_views") else "REAL DEFAULT 0"
                     cursor.execute(f"ALTER TABLE leaderboard_trackers ADD COLUMN {tcol} {ttype}")
             for tcol in ["join_time", "profile_views"]:
                 if tcol not in track_cols:
@@ -655,24 +671,31 @@ class Database:
         """
         if not items:
             return False
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        for item in items:
+            item.setdefault("created_at", now_str)
         conn = self._get_conn()
         cursor = conn.cursor()
         try:
             cursor.executemany("""
                 INSERT OR REPLACE INTO leaderboard_trackers (
                     proxy_wallet, user_name, x_username, verified_badge,
-                    week_vol, week_pnl, week_ratio,
-                    month_vol, month_pnl, month_ratio,
-                    all_vol, all_pnl, all_ratio,
+                    day_vol, day_pnl, day_roi,
+                    week_vol, week_pnl, week_roi,
+                    month_vol, month_pnl, month_roi,
+                    all_vol, all_pnl, all_roi,
                     profile_image, total_predictions, active_positions,
-                    max_profit, total_profit, join_time, profile_views, data_date
+                    max_profit, total_profit, join_time, profile_views,
+                    data_date, created_at
                 ) VALUES (
                     :proxy_wallet, :user_name, :x_username, :verified_badge,
-                    :week_vol, :week_pnl, :week_ratio,
-                    :month_vol, :month_pnl, :month_ratio,
-                    :all_vol, :all_pnl, :all_ratio,
+                    :day_vol, :day_pnl, :day_roi,
+                    :week_vol, :week_pnl, :week_roi,
+                    :month_vol, :month_pnl, :month_roi,
+                    :all_vol, :all_pnl, :all_roi,
                     :profile_image, :total_predictions, :active_positions,
-                    :max_profit, :total_profit, :join_time, :profile_views, :data_date
+                    :max_profit, :total_profit, :join_time, :profile_views,
+                    :data_date, :created_at
                 )
             """, items)
             conn.commit()

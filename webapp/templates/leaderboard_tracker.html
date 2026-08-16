@@ -9,7 +9,7 @@
         padding: 0.2em 0.5em;
         border-radius: 0.4rem;
         display: inline-block;
-        min-width: 3.5rem;
+        min-width: 4rem;
         text-align: center;
     }
     .ratio-high { background: #d4edda; color: #155724; }
@@ -46,6 +46,18 @@
     }
     .stat-summary .value { font-size: 1.25rem; font-weight: 700; color: #212529; }
     .stat-summary .label { font-size: 0.8rem; color: #6c757d; }
+    .roi-header { font-size: 0.75rem; white-space: nowrap; }
+    .filter-bar {
+        background: #f8f9fa;
+        border: 1px solid #e9ecef;
+        border-radius: 0.5rem;
+        padding: 0.75rem 1rem;
+        margin-bottom: 1rem;
+    }
+    .filter-bar .form-label { font-size: 0.75rem; color: #6c757d; margin-bottom: 0.15rem; }
+    .filter-bar .form-control { font-size: 0.8rem; }
+    .filter-range { display: flex; align-items: center; gap: 0.25rem; }
+    .filter-range span { color: #adb5bd; font-size: 0.75rem; }
 </style>
 {% endblock %}
 
@@ -69,12 +81,59 @@
         </div>
     </div>
     <div class="card-body">
+        <!-- 筛选栏 -->
+        <div class="filter-bar">
+            <div class="row g-2 align-items-end">
+                <div class="col-6 col-md-2">
+                    <label class="form-label">总预测数</label>
+                    <div class="filter-range">
+                        <input type="number" class="form-control form-control-sm" id="predMin" min="0" placeholder="最小">
+                        <span>-</span>
+                        <input type="number" class="form-control form-control-sm" id="predMax" min="0" placeholder="最大">
+                    </div>
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">生效持仓</label>
+                    <div class="filter-range">
+                        <input type="number" class="form-control form-control-sm" id="posMin" min="0" placeholder="最小">
+                        <span>-</span>
+                        <input type="number" class="form-control form-control-sm" id="posMax" min="0" placeholder="最大">
+                    </div>
+                </div>
+                <div class="col-6 col-md-1">
+                    <label class="form-label">日ROI ≥</label>
+                    <input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" value="0" placeholder="0">
+                </div>
+                <div class="col-6 col-md-1">
+                    <label class="form-label">周ROI ≥</label>
+                    <input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" value="0" placeholder="0">
+                </div>
+                <div class="col-6 col-md-1">
+                    <label class="form-label">月ROI ≥</label>
+                    <input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" value="0" placeholder="0">
+                </div>
+                <div class="col-6 col-md-1">
+                    <label class="form-label">全部ROI ≥</label>
+                    <input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" value="0" placeholder="0">
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">加入时间 ≥</label>
+                    <input type="date" class="form-control form-control-sm" id="joinAfter">
+                </div>
+                <div class="col-6 col-md-2 d-flex gap-1">
+                    <button class="btn btn-sm btn-primary flex-grow-1" onclick="loadEvents()">筛选</button>
+                    <button class="btn btn-sm btn-outline-secondary" onclick="resetFilters()">重置</button>
+                </div>
+            </div>
+            <div class="text-muted mt-1" style="font-size:0.7rem;">ROI 填写小数，如 0.03 表示 3%；加入时间筛选该日期及之后注册的账号</div>
+        </div>
+
         <!-- 统计摘要 -->
         <div class="stat-summary mb-3" id="statSummary"></div>
 
         <!-- 表格 -->
         <div class="table-responsive">
-            <table class="table table-hover align-middle" style="font-size:0.9rem;">
+            <table class="table table-hover align-middle" style="font-size:0.85rem;">
                 <thead class="table-light">
                     <tr>
                         <th>#</th>
@@ -91,14 +150,17 @@
                         <th class="sortable" onclick="sortBy('total_profit')">
                             总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
                         </th>
-                        <th class="sortable" onclick="sortBy('week_ratio')">
-                            周比率 <i class="bi bi-arrow-down-up" id="sortIcon-week_ratio"></i>
+                        <th class="sortable roi-header" onclick="sortBy('day_roi')">
+                            日ROI <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
                         </th>
-                        <th class="sortable" onclick="sortBy('month_ratio')">
-                            月比率 <i class="bi bi-arrow-down-up" id="sortIcon-month_ratio"></i>
+                        <th class="sortable roi-header" onclick="sortBy('week_roi')">
+                            周ROI <i class="bi bi-arrow-down-up" id="sortIcon-week_roi"></i>
                         </th>
-                        <th class="sortable" onclick="sortBy('all_ratio')" style="background:#e8f4f8;">
-                            全部比率 <i class="bi bi-arrow-down-up" id="sortIcon-all_ratio"></i>
+                        <th class="sortable roi-header" onclick="sortBy('month_roi')">
+                            月ROI <i class="bi bi-arrow-down-up" id="sortIcon-month_roi"></i>
+                        </th>
+                        <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
+                            全部ROI <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
                         </th>
                         <th class="sortable" onclick="sortBy('join_time')">
                             加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
@@ -106,19 +168,10 @@
                         <th class="sortable" onclick="sortBy('profile_views')">
                             浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
                         </th>
-                        <th class="sortable" onclick="sortBy('week_vol')">
-                            周交易量 <i class="bi bi-arrow-down-up" id="sortIcon-week_vol"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('month_vol')">
-                            月交易量 <i class="bi bi-arrow-down-up" id="sortIcon-month_vol"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('all_vol')">
-                            全部交易量 <i class="bi bi-arrow-down-up" id="sortIcon-all_vol"></i>
-                        </th>
                     </tr>
                 </thead>
                 <tbody id="tableBody">
-                    <tr><td colspan="14" class="text-center text-muted py-4">加载中...</td></tr>
+                    <tr><td colspan="12" class="text-center text-muted py-4">加载中...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -156,8 +209,8 @@
                     </div>
                     <div class="col-12">
                         <div class="input-group input-group-sm">
-                            <span class="input-group-text">全部排名</span>
-                            <input type="number" class="form-control" id="topNAll" min="1" max="500" value="150">
+                            <span class="input-group-text">月排名</span>
+                            <input type="number" class="form-control" id="topNMonth" min="1" max="500" value="150">
                             <span class="input-group-text">个</span>
                         </div>
                     </div>
@@ -175,7 +228,7 @@
 {% block extra_scripts %}
 <script>
 // ── 状态 ──
-let currentSort = { by: 'all_ratio', dir: 'desc' };
+let currentSort = { by: 'all_roi', dir: 'desc' };
 
 // ── 工具函数 ──
 function fmtAddr(addr) {
@@ -185,8 +238,7 @@ function fmtAddr(addr) {
 
 function fmtJoinTime(t) {
     if (!t) return '-';
-    // joinedAt 格式示例: "2023-10-15T08:30:00Z" 或 "2023-10-15"
-    let d = t.slice(0, 10); // 只取日期部分 YYYY-MM-DD
+    let d = t.slice(0, 10);
     return d;
 }
 
@@ -194,6 +246,14 @@ function fmtInt(n) {
     if (n == null || n === undefined) return '-';
     n = parseInt(n, 10);
     if (isNaN(n)) return '-';
+    return n.toLocaleString();
+}
+
+function fmtPositions(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseInt(n, 10);
+    if (isNaN(n)) return '-';
+    if (n >= 50) return '>50';
     return n.toLocaleString();
 }
 
@@ -213,6 +273,21 @@ function profitClass(n) {
     return parseFloat(n) >= 0 ? 'profit-pos' : 'profit-neg';
 }
 
+function fmtROI(r) {
+    if (r == null || r === undefined) return '-';
+    r = parseFloat(r);
+    if (isNaN(r)) return '-';
+    return (r * 100).toFixed(2) + '%';
+}
+
+function roiClass(r) {
+    if (r == null) return '';
+    r = parseFloat(r);
+    if (r >= 0.10) return 'ratio-high';
+    if (r >= 0.05) return 'ratio-mid';
+    return 'ratio-low';
+}
+
 function fmtNum(n) {
     if (n == null || n === undefined) return '-';
     n = parseFloat(n);
@@ -222,19 +297,58 @@ function fmtNum(n) {
     return n.toFixed(2);
 }
 
-function fmtRatio(r) {
-    if (r == null || r === undefined) return '-';
-    r = parseFloat(r);
-    if (isNaN(r)) return '-';
-    return (r * 100).toFixed(2) + '%';
+function fmtUpdatedAt(t) {
+    if (!t) return '-';
+    // 兼容 ISO 或 "YYYY-MM-DD HH:MM:SS"
+    const d = new Date(t.replace(' ', 'T'));
+    if (isNaN(d.getTime())) return t.length >= 19 ? t.slice(0, 19).replace('T', ' ') : t;
+    const pad = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
 }
 
-function ratioClass(r) {
-    if (r == null) return '';
-    r = parseFloat(r);
-    if (r >= 0.10) return 'ratio-high';
-    if (r >= 0.05) return 'ratio-mid';
-    return 'ratio-low';
+function parseOptionalInt(id) {
+    const v = document.getElementById(id).value;
+    if (v === '' || v == null) return null;
+    const n = parseInt(v, 10);
+    return isNaN(n) ? null : n;
+}
+
+function parseRoiMin(id) {
+    const v = document.getElementById(id).value;
+    if (v === '' || v == null) return 0;
+    const n = parseFloat(v);
+    return isNaN(n) || n < 0 ? 0 : n;
+}
+
+function collectFilters() {
+    const filters = {};
+    const predMin = parseOptionalInt('predMin');
+    const predMax = parseOptionalInt('predMax');
+    const posMin = parseOptionalInt('posMin');
+    const posMax = parseOptionalInt('posMax');
+    if (predMin != null) filters.pred_min = predMin;
+    if (predMax != null) filters.pred_max = predMax;
+    if (posMin != null) filters.pos_min = posMin;
+    if (posMax != null) filters.pos_max = posMax;
+    const dayRoi = parseRoiMin('minDayRoi');
+    const weekRoi = parseRoiMin('minWeekRoi');
+    const monthRoi = parseRoiMin('minMonthRoi');
+    const allRoi = parseRoiMin('minAllRoi');
+    if (dayRoi > 0) filters.min_day_roi = dayRoi;
+    if (weekRoi > 0) filters.min_week_roi = weekRoi;
+    if (monthRoi > 0) filters.min_month_roi = monthRoi;
+    if (allRoi > 0) filters.min_all_roi = allRoi;
+    const joinAfter = document.getElementById('joinAfter').value;
+    if (joinAfter) filters.join_after = joinAfter;
+    return filters;
+}
+
+function resetFilters() {
+    ['predMin', 'predMax', 'posMin', 'posMax'].forEach(id => document.getElementById(id).value = '');
+    ['minDayRoi', 'minWeekRoi', 'minMonthRoi', 'minAllRoi'].forEach(id => document.getElementById(id).value = '0');
+    document.getElementById('joinAfter').value = '';
+    loadEvents();
 }
 
 // ── 加载日期列表 ──
@@ -267,6 +381,8 @@ async function loadEvents() {
         offset: 0,
     });
     if (dateFilter) params.set('data_date', dateFilter);
+    const filters = collectFilters();
+    Object.keys(filters).forEach(k => params.set(k, filters[k]));
 
     try {
         const resp = await fetch('/api/leaderboard-tracker/list?' + params.toString());
@@ -277,13 +393,14 @@ async function loadEvents() {
         const items = data.items || [];
         const total = data.total || 0;
         const dataDate = data.data_date || '';
+        const updatedAt = fmtUpdatedAt(data.updated_at || '');
 
-        document.getElementById('dataDate').textContent = dataDate ? '数据日期: ' + dataDate : '';
+        document.getElementById('dataDate').textContent = updatedAt !== '-' ? '数据更新时间: ' + updatedAt : '';
 
         // 统计摘要
         const statsHtml = `
             <div class="item"><div class="value">${total}</div><div class="label">跟单账号</div></div>
-            <div class="item"><div class="value">${dataDate}</div><div class="label">数据日期</div></div>
+            <div class="item"><div class="value" style="font-size:1rem;">${updatedAt}</div><div class="label">数据更新时间</div></div>
         `;
         document.getElementById('statSummary').innerHTML = statsHtml;
 
@@ -307,24 +424,22 @@ async function loadEvents() {
                     </a>
                 </td>
                 <td>${fmtInt(item.total_predictions)}</td>
-                <td>${fmtInt(item.active_positions)}</td>
+                <td>${fmtPositions(item.active_positions)}</td>
                 <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
                 <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
-                <td><span class="ratio-badge ${ratioClass(item.week_ratio)}">${fmtRatio(item.week_ratio)}</span></td>
-                <td><span class="ratio-badge ${ratioClass(item.month_ratio)}">${fmtRatio(item.month_ratio)}</span></td>
-                <td><span class="ratio-badge ${ratioClass(item.all_ratio)}" style="font-weight:600;">${fmtRatio(item.all_ratio)}</span></td>
+                <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
+                <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
+                <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
+                <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
                 <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
                 <td>${fmtInt(item.profile_views)}</td>
-                <td>${fmtNum(item.week_vol)}</td>
-                <td>${fmtNum(item.month_vol)}</td>
-                <td>${fmtNum(item.all_vol)}</td>
             </tr>`;
         });
         tbody.innerHTML = html;
     } catch (e) {
         console.error('加载数据失败', e);
         document.getElementById('tableBody').innerHTML =
-            '<tr><td colspan="14" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
+            '<tr><td colspan="12" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
 }
 
@@ -359,12 +474,12 @@ function confirmRefresh() {
     // 读取用户输入
     const topNDay = parseInt(document.getElementById('topNDay').value, 10) || 40;
     const topNWeek = parseInt(document.getElementById('topNWeek').value, 10) || 100;
-    const topNAll = parseInt(document.getElementById('topNAll').value, 10) || 150;
-    refreshData(topNDay, topNWeek, topNAll);
+    const topNMonth = parseInt(document.getElementById('topNMonth').value, 10) || 150;
+    refreshData(topNDay, topNWeek, topNMonth);
 }
 
 // ── 刷新数据（异步提交 + 轮询，不清空列表） ──
-async function refreshData(topNDay, topNWeek, topNAll) {
+async function refreshData(topNDay, topNWeek, topNMonth) {
     const btn = document.getElementById('refreshBtn');
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>采集中...';
@@ -386,7 +501,7 @@ async function refreshData(topNDay, topNWeek, topNAll) {
         const params = new URLSearchParams({
             top_n_day: topNDay || 40,
             top_n_week: topNWeek || 100,
-            top_n_all: topNAll || 150,
+            top_n_month: topNMonth || 150,
         });
         const resp = await fetch('/api/leaderboard-tracker/refresh?' + params.toString(), { method: 'POST' });
         const result = await resp.json();
@@ -402,13 +517,12 @@ async function refreshData(topNDay, topNWeek, topNAll) {
         // 2. 轮询任务状态
         let finished = false;
         while (!finished) {
-            await new Promise(r => setTimeout(r, 3000)); // 每 3 秒轮询一次
+            await new Promise(r => setTimeout(r, 3000));
             const statusResp = await fetch('/api/leaderboard-tracker/refresh-status');
             const statusData = await statusResp.json();
             const task = statusData.data;
 
             if (task.status === 'done') {
-                // 任务完成，重新加载数据
                 statusEl.className = 'alert alert-success mt-2 mb-0 py-2';
                 statusEl.innerHTML = '✅ 采集完成！共 ' + (task.result?.inserted || 0) + ' 条数据';
                 await loadDates();
@@ -419,7 +533,6 @@ async function refreshData(topNDay, topNWeek, topNAll) {
                 statusEl.innerHTML = '❌ 采集失败: ' + (task.error_msg || '未知错误');
                 finished = true;
             } else {
-                // 仍在运行
                 statusEl.innerHTML = '⏳ 采集中，已耗时 ' + Math.floor((Date.now() - new Date(task.started_at).getTime()) / 1000) + ' 秒...';
             }
         }
@@ -430,7 +543,6 @@ async function refreshData(topNDay, topNWeek, topNAll) {
     } finally {
         btn.disabled = false;
         btn.innerHTML = '获取今日最新数据';
-        // 5 分钟后自动隐藏状态提示
         setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 300000);
     }
 }
