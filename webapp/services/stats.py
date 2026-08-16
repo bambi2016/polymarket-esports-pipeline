@@ -363,3 +363,77 @@ class StatsService:
             (match_id,),
         )
         return rows[0] if rows else None
+
+    # ── Leaderboard 跟单账号追踪 ────────────────────────────────────
+
+    def get_leaderboard_trackers(
+        self,
+        data_date: str = "",
+        sort_by: str = "all_ratio",
+        sort_dir: str = "desc",
+        limit: int = 200,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """获取跟单账号列表"""
+        conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        conn.row_factory = sqlite3.Row
+        try:
+            # 确定日期
+            if not data_date:
+                row = conn.execute(
+                    "SELECT data_date FROM leaderboard_trackers ORDER BY data_date DESC LIMIT 1"
+                ).fetchone()
+                data_date = row["data_date"] if row else ""
+
+            # 排序字段白名单
+            allowed_sort = {"week_ratio", "month_ratio", "all_ratio",
+                            "week_vol", "month_vol", "all_vol",
+                            "week_pnl", "month_pnl", "all_pnl",
+                            "total_predictions", "active_positions",
+                            "max_profit", "total_profit",
+                            "join_time", "profile_views",
+                            "user_name", "proxy_wallet"}
+            if sort_by not in allowed_sort:
+                sort_by = "all_ratio"
+            dir_sql = "DESC" if sort_dir == "desc" else "ASC"
+
+            # 总条数
+            if data_date:
+                count_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt FROM leaderboard_trackers WHERE data_date = ?",
+                    (data_date,)
+                ).fetchone()
+                total = count_row["cnt"] if count_row else 0
+                items = conn.execute(
+                    f"""SELECT * FROM leaderboard_trackers
+                        WHERE data_date = ?
+                        ORDER BY {sort_by} {dir_sql}
+                        LIMIT ? OFFSET ?""",
+                    (data_date, limit, offset)
+                ).fetchall()
+            else:
+                total = 0
+                items = []
+
+            return {
+                "items": [dict(r) for r in items],
+                "total": total,
+                "data_date": data_date,
+            }
+        finally:
+            conn.close()
+
+    def get_leaderboard_tracker_dates(self) -> List[str]:
+        """获取所有有数据的采集日期"""
+        rows = self._query(
+            "SELECT DISTINCT data_date FROM leaderboard_trackers ORDER BY data_date DESC"
+        )
+        return [r["data_date"] for r in rows]
+
+    def refresh_leaderboard_trackers(self, top_n_day: int = 40, top_n_week: int = 100, top_n_all: int = 150) -> Dict[str, Any]:
+        """手动刷新数据"""
+        from scripts.collect_leaderboard import run_collect
+        from src.utils.database import Database
+        db = Database()
+        result = run_collect(db=db, top_n_day=top_n_day, top_n_week=top_n_week, top_n_all=top_n_all)
+        return result

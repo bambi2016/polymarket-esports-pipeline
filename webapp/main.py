@@ -33,7 +33,7 @@ from webapp.services.admin_store import AdminStore
 from webapp.jobs.collector import Collector
 
 # ── 路由 ────────────────────────────────────────────────────────────────
-from webapp.routers import dashboard, collect, hotdata, pm_sync
+from webapp.routers import dashboard, collect, hotdata, pm_sync, leaderboard_tracker
 
 
 # ── Jinja2 模板引擎 ─────────────────────────────────────────────────────
@@ -82,6 +82,7 @@ async def lifespan(app: FastAPI):
     )
     hotdata.init(container.templates, container.stats_service)
     pm_sync.init(container.templates, container.stats_service)
+    leaderboard_tracker.init(container.templates, container.stats_service)
 
     yield
     # ── 关闭时 ──
@@ -103,7 +104,7 @@ def _auto_discover_db() -> str:
 
 # ── FastAPI 应用 ────────────────────────────────────────────────────────
 app = FastAPI(
-    title="Polymarket 电竞数据后台",
+    title="Polymarket 数据后台",
     description="采集任务管理 & 数据统计仪表盘",
     version="1.0.0",
     lifespan=lifespan,
@@ -138,6 +139,7 @@ app.include_router(dashboard.router)
 app.include_router(collect.router)
 app.include_router(hotdata.router)
 app.include_router(pm_sync.router)
+app.include_router(leaderboard_tracker.router)
 
 
 # ── 请求体校验异常处理器（捕获 422/400 校验失败）────────────────────

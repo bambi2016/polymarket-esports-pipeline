@@ -1,0 +1,444 @@
+{% extends "base.html" %}
+{% block title %}热门跟单账号追踪 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}热门跟单账号追踪{% endblock %}
+
+{% block extra_head %}
+<style>
+    .ratio-badge {
+        font-size: 0.8rem;
+        padding: 0.2em 0.5em;
+        border-radius: 0.4rem;
+        display: inline-block;
+        min-width: 3.5rem;
+        text-align: center;
+    }
+    .ratio-high { background: #d4edda; color: #155724; }
+    .ratio-mid { background: #fff3cd; color: #856404; }
+    .ratio-low { background: #f8d7da; color: #721c24; }
+    .user-link {
+        font-size: 0.9rem;
+        max-width: 140px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: inline-block;
+        vertical-align: middle;
+    }
+    .name-col { max-width: 160px; overflow: hidden; }
+    .profit-pos { color: #155724; font-weight: 600; }
+    .profit-neg { color: #721c24; }
+    .sortable {
+        cursor: pointer;
+        user-select: none;
+    }
+    .sortable:hover { background: #f0f0f0; }
+    .sortable i { margin-left: 0.25rem; font-size: 0.75rem; }
+    .refresh-btn:disabled { opacity: 0.6; }
+    .refresh-spinner { display: none; }
+    .refresh-btn:disabled .refresh-spinner { display: inline-block; }
+    .refresh-btn:disabled .refresh-text { display: none; }
+    .stat-summary {
+        display: flex; gap: 1.5rem; flex-wrap: wrap;
+    }
+    .stat-summary .item {
+        background: #fff; border-radius: 0.5rem; padding: 0.75rem 1.25rem;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+    }
+    .stat-summary .value { font-size: 1.25rem; font-weight: 700; color: #212529; }
+    .stat-summary .label { font-size: 0.8rem; color: #6c757d; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <div class="d-flex align-items-center gap-3">
+            <span><i class="bi bi-trophy-fill text-warning me-1"></i> 跟单账号追踪</span>
+            <span class="text-muted" style="font-size:0.85rem;" id="dataDate"></span>
+        </div>
+        <div class="d-flex align-items-center gap-2">
+            <select class="form-select form-select-sm" id="dateFilter" style="width:auto;" onchange="loadEvents()">
+                <option value="">最新日期</option>
+            </select>
+            <button class="btn btn-sm btn-outline-primary refresh-btn" id="refreshBtn" onclick="openRefreshModal()">
+                <span class="refresh-spinner">
+                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                </span>
+                <span class="refresh-text"><i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据</span>
+            </button>
+        </div>
+    </div>
+    <div class="card-body">
+        <!-- 统计摘要 -->
+        <div class="stat-summary mb-3" id="statSummary"></div>
+
+        <!-- 表格 -->
+        <div class="table-responsive">
+            <table class="table table-hover align-middle" style="font-size:0.9rem;">
+                <thead class="table-light">
+                    <tr>
+                        <th>#</th>
+                        <th class="name-col">用户名</th>
+                        <th class="sortable" onclick="sortBy('total_predictions')">
+                            总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-total_predictions"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('active_positions')">
+                            生效持仓 <i class="bi bi-arrow-down-up" id="sortIcon-active_positions"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('max_profit')">
+                            最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('total_profit')">
+                            总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('week_ratio')">
+                            周比率 <i class="bi bi-arrow-down-up" id="sortIcon-week_ratio"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('month_ratio')">
+                            月比率 <i class="bi bi-arrow-down-up" id="sortIcon-month_ratio"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('all_ratio')" style="background:#e8f4f8;">
+                            全部比率 <i class="bi bi-arrow-down-up" id="sortIcon-all_ratio"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('join_time')">
+                            加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('profile_views')">
+                            浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('week_vol')">
+                            周交易量 <i class="bi bi-arrow-down-up" id="sortIcon-week_vol"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('month_vol')">
+                            月交易量 <i class="bi bi-arrow-down-up" id="sortIcon-month_vol"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('all_vol')">
+                            全部交易量 <i class="bi bi-arrow-down-up" id="sortIcon-all_vol"></i>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody id="tableBody">
+                    <tr><td colspan="14" class="text-center text-muted py-4">加载中...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- 确认执行弹窗 -->
+<div class="modal fade" id="refreshModal" tabindex="-1" aria-labelledby="refreshModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="refreshModalLabel">确认获取最新数据</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    这个过程可能要消耗数分钟，确定执行吗？
+                </div>
+                <label class="form-label mt-3">请选择查询前多少个用户：</label>
+                <div class="row g-2">
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">日排名</span>
+                            <input type="number" class="form-control" id="topNDay" min="1" max="500" value="40">
+                            <span class="input-group-text">个</span>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">星期排名</span>
+                            <input type="number" class="form-control" id="topNWeek" min="1" max="500" value="100">
+                            <span class="input-group-text">个</span>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">全部排名</span>
+                            <input type="number" class="form-control" id="topNAll" min="1" max="500" value="150">
+                            <span class="input-group-text">个</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="confirmRefreshBtn" onclick="confirmRefresh()">确定执行</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// ── 状态 ──
+let currentSort = { by: 'all_ratio', dir: 'desc' };
+
+// ── 工具函数 ──
+function fmtAddr(addr) {
+    if (!addr) return '-';
+    return addr.slice(0, 6) + '...' + addr.slice(-4);
+}
+
+function fmtJoinTime(t) {
+    if (!t) return '-';
+    // joinedAt 格式示例: "2023-10-15T08:30:00Z" 或 "2023-10-15"
+    let d = t.slice(0, 10); // 只取日期部分 YYYY-MM-DD
+    return d;
+}
+
+function fmtInt(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseInt(n, 10);
+    if (isNaN(n)) return '-';
+    return n.toLocaleString();
+}
+
+function fmtMoney(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    let sign = n < 0 ? '-' : '';
+    let abs = Math.abs(n);
+    if (abs >= 1e6) return sign + (abs / 1e6).toFixed(2) + 'M';
+    if (abs >= 1e3) return sign + (abs / 1e3).toFixed(1) + 'K';
+    return sign + n.toFixed(0);
+}
+
+function profitClass(n) {
+    if (n == null) return '';
+    return parseFloat(n) >= 0 ? 'profit-pos' : 'profit-neg';
+}
+
+function fmtNum(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return n.toFixed(2);
+}
+
+function fmtRatio(r) {
+    if (r == null || r === undefined) return '-';
+    r = parseFloat(r);
+    if (isNaN(r)) return '-';
+    return (r * 100).toFixed(2) + '%';
+}
+
+function ratioClass(r) {
+    if (r == null) return '';
+    r = parseFloat(r);
+    if (r >= 0.10) return 'ratio-high';
+    if (r >= 0.05) return 'ratio-mid';
+    return 'ratio-low';
+}
+
+// ── 加载日期列表 ──
+async function loadDates() {
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/dates');
+        const data = await resp.json();
+        const sel = document.getElementById('dateFilter');
+        if (data.code === 0 && data.data && data.data.length > 0) {
+            sel.innerHTML = '<option value="">最新日期</option>';
+            data.data.forEach(d => {
+                const opt = document.createElement('option');
+                opt.value = d;
+                opt.textContent = d;
+                sel.appendChild(opt);
+            });
+        }
+    } catch (e) {
+        console.error('加载日期失败', e);
+    }
+}
+
+// ── 加载数据 ──
+async function loadEvents() {
+    const dateFilter = document.getElementById('dateFilter').value;
+    const params = new URLSearchParams({
+        sort_by: currentSort.by,
+        sort_dir: currentSort.dir,
+        limit: 200,
+        offset: 0,
+    });
+    if (dateFilter) params.set('data_date', dateFilter);
+
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/list?' + params.toString());
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg);
+
+        const data = result.data;
+        const items = data.items || [];
+        const total = data.total || 0;
+        const dataDate = data.data_date || '';
+
+        document.getElementById('dataDate').textContent = dataDate ? '数据日期: ' + dataDate : '';
+
+        // 统计摘要
+        const statsHtml = `
+            <div class="item"><div class="value">${total}</div><div class="label">跟单账号</div></div>
+            <div class="item"><div class="value">${dataDate}</div><div class="label">数据日期</div></div>
+        `;
+        document.getElementById('statSummary').innerHTML = statsHtml;
+
+        // 表格
+        const tbody = document.getElementById('tableBody');
+        if (items.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="12" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+            return;
+        }
+
+        let html = '';
+        items.forEach((item, idx) => {
+            const polyUrl = `https://polymarket.com/profile/${item.proxy_wallet}`;
+            const displayName = item.user_name || fmtAddr(item.proxy_wallet);
+            html += `<tr>
+                <td>${idx + 1}</td>
+                <td class="name-col">
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="link-primary text-decoration-none" title="${displayName}（点击在 Polymarket 打开）">
+                        <span class="user-link">${displayName}</span>
+                        <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                    </a>
+                </td>
+                <td>${fmtInt(item.total_predictions)}</td>
+                <td>${fmtInt(item.active_positions)}</td>
+                <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
+                <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+                <td><span class="ratio-badge ${ratioClass(item.week_ratio)}">${fmtRatio(item.week_ratio)}</span></td>
+                <td><span class="ratio-badge ${ratioClass(item.month_ratio)}">${fmtRatio(item.month_ratio)}</span></td>
+                <td><span class="ratio-badge ${ratioClass(item.all_ratio)}" style="font-weight:600;">${fmtRatio(item.all_ratio)}</span></td>
+                <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
+                <td>${fmtInt(item.profile_views)}</td>
+                <td>${fmtNum(item.week_vol)}</td>
+                <td>${fmtNum(item.month_vol)}</td>
+                <td>${fmtNum(item.all_vol)}</td>
+            </tr>`;
+        });
+        tbody.innerHTML = html;
+    } catch (e) {
+        console.error('加载数据失败', e);
+        document.getElementById('tableBody').innerHTML =
+            '<tr><td colspan="14" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
+    }
+}
+
+// ── 排序 ──
+function sortBy(field) {
+    if (currentSort.by === field) {
+        currentSort.dir = currentSort.dir === 'desc' ? 'asc' : 'desc';
+    } else {
+        currentSort.by = field;
+        currentSort.dir = 'desc';
+    }
+    // 更新图标
+    document.querySelectorAll('.sortable i').forEach(i => i.className = 'bi bi-arrow-down-up');
+    const icon = document.getElementById('sortIcon-' + field);
+    if (icon) {
+        icon.className = currentSort.dir === 'desc' ? 'bi bi-arrow-down' : 'bi bi-arrow-up';
+    }
+    loadEvents();
+}
+
+// ── 打开确认弹窗 ──
+function openRefreshModal() {
+    const modal = new bootstrap.Modal(document.getElementById('refreshModal'));
+    modal.show();
+}
+
+// ── 确认执行 ──
+function confirmRefresh() {
+    // 关闭弹窗
+    const modalEl = document.getElementById('refreshModal');
+    bootstrap.Modal.getInstance(modalEl)?.hide();
+    // 读取用户输入
+    const topNDay = parseInt(document.getElementById('topNDay').value, 10) || 40;
+    const topNWeek = parseInt(document.getElementById('topNWeek').value, 10) || 100;
+    const topNAll = parseInt(document.getElementById('topNAll').value, 10) || 150;
+    refreshData(topNDay, topNWeek, topNAll);
+}
+
+// ── 刷新数据（异步提交 + 轮询，不清空列表） ──
+async function refreshData(topNDay, topNWeek, topNAll) {
+    const btn = document.getElementById('refreshBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>采集中...';
+
+    // 在统计摘要区显示任务状态
+    const statSummary = document.getElementById('statSummary');
+    let statusEl = document.getElementById('refreshStatus');
+    if (!statusEl) {
+        statusEl = document.createElement('div');
+        statusEl.id = 'refreshStatus';
+        statusEl.className = 'alert alert-info mt-2 mb-0 py-2';
+        statSummary.parentNode.insertBefore(statusEl, statSummary.nextSibling);
+    }
+    statusEl.style.display = 'block';
+    statusEl.innerHTML = '📡 任务已提交，正在后台采集数据（可能需数分钟）...';
+
+    try {
+        // 1. 提交任务
+        const params = new URLSearchParams({
+            top_n_day: topNDay || 40,
+            top_n_week: topNWeek || 100,
+            top_n_all: topNAll || 150,
+        });
+        const resp = await fetch('/api/leaderboard-tracker/refresh?' + params.toString(), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) {
+            // 任务互斥冲突
+            statusEl.className = 'alert alert-warning mt-2 mb-0 py-2';
+            statusEl.innerHTML = '⚠️ ' + result.msg;
+            btn.disabled = false;
+            btn.innerHTML = '获取今日最新数据';
+            return;
+        }
+
+        // 2. 轮询任务状态
+        let finished = false;
+        while (!finished) {
+            await new Promise(r => setTimeout(r, 3000)); // 每 3 秒轮询一次
+            const statusResp = await fetch('/api/leaderboard-tracker/refresh-status');
+            const statusData = await statusResp.json();
+            const task = statusData.data;
+
+            if (task.status === 'done') {
+                // 任务完成，重新加载数据
+                statusEl.className = 'alert alert-success mt-2 mb-0 py-2';
+                statusEl.innerHTML = '✅ 采集完成！共 ' + (task.result?.inserted || 0) + ' 条数据';
+                await loadDates();
+                await loadEvents();
+                finished = true;
+            } else if (task.status === 'error') {
+                statusEl.className = 'alert alert-danger mt-2 mb-0 py-2';
+                statusEl.innerHTML = '❌ 采集失败: ' + (task.error_msg || '未知错误');
+                finished = true;
+            } else {
+                // 仍在运行
+                statusEl.innerHTML = '⏳ 采集中，已耗时 ' + Math.floor((Date.now() - new Date(task.started_at).getTime()) / 1000) + ' 秒...';
+            }
+        }
+    } catch (e) {
+        console.error('刷新失败', e);
+        statusEl.className = 'alert alert-danger mt-2 mb-0 py-2';
+        statusEl.innerHTML = '❌ 刷新失败: ' + e.message;
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '获取今日最新数据';
+        // 5 分钟后自动隐藏状态提示
+        setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 300000);
+    }
+}
+
+// ── 初始化 ──
+document.addEventListener('DOMContentLoaded', () => {
+    loadDates();
+    loadEvents();
+});
+</script>
+{% endblock %}

@@ -217,6 +217,52 @@ class Database:
             if col not in event_cols:
                 cursor.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
 
+        # ── leaderboard_trackers 表（Polymarket 排行榜追踪）────────────────
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_trackers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                proxy_wallet TEXT NOT NULL UNIQUE,
+                user_name TEXT,
+                x_username TEXT DEFAULT '',
+                verified_badge INTEGER DEFAULT 0,
+                week_vol REAL DEFAULT 0,
+                week_pnl REAL DEFAULT 0,
+                week_ratio REAL DEFAULT 0,
+                month_vol REAL DEFAULT 0,
+                month_pnl REAL DEFAULT 0,
+                month_ratio REAL DEFAULT 0,
+                all_vol REAL DEFAULT 0,
+                all_pnl REAL DEFAULT 0,
+                all_ratio REAL DEFAULT 0,
+                profile_image TEXT DEFAULT '',
+                total_predictions INTEGER DEFAULT 0,
+                active_positions INTEGER DEFAULT 0,
+                max_profit REAL DEFAULT 0,
+                total_profit REAL DEFAULT 0,
+                join_time TEXT DEFAULT '',
+                profile_views INTEGER DEFAULT 0,
+                data_date TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now')),
+                UNIQUE(proxy_wallet, data_date)
+            )
+        """)
+
+        # 兼容旧库：为 leaderboard_trackers 补充新增的热度字段列
+        # 该表可能已存在（早期版本），需补列
+        try:
+            cursor.execute("PRAGMA table_info(leaderboard_trackers)")
+            track_cols = {r[1] for r in cursor.fetchall()}
+            for tcol in ["total_predictions", "active_positions", "max_profit", "total_profit"]:
+                if tcol not in track_cols:
+                    ttype = "INTEGER DEFAULT 0" if tcol in ("total_predictions", "active_positions") else "REAL DEFAULT 0"
+                    cursor.execute(f"ALTER TABLE leaderboard_trackers ADD COLUMN {tcol} {ttype}")
+            for tcol in ["join_time", "profile_views"]:
+                if tcol not in track_cols:
+                    ttype = "TEXT DEFAULT ''" if tcol == "join_time" else "INTEGER DEFAULT 0"
+                    cursor.execute(f"ALTER TABLE leaderboard_trackers ADD COLUMN {tcol} {ttype}")
+        except Exception:
+            pass
+
         conn.commit()
         conn.close()
 
@@ -598,6 +644,59 @@ class Database:
             """, (confidence_min,))
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def insert_leaderboard_trackers(self, items: list) -> bool:
+        """批量插入排行榜追踪数据
+
+        每条 item 为包含 proxy_wallet, week_vol 等字段的字典。
+        使用 INSERT OR REPLACE，当 (proxy_wallet, data_date) 冲突时覆盖旧记录。
+        """
+        if not items:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.executemany("""
+                INSERT OR REPLACE INTO leaderboard_trackers (
+                    proxy_wallet, user_name, x_username, verified_badge,
+                    week_vol, week_pnl, week_ratio,
+                    month_vol, month_pnl, month_ratio,
+                    all_vol, all_pnl, all_ratio,
+                    profile_image, total_predictions, active_positions,
+                    max_profit, total_profit, join_time, profile_views, data_date
+                ) VALUES (
+                    :proxy_wallet, :user_name, :x_username, :verified_badge,
+                    :week_vol, :week_pnl, :week_ratio,
+                    :month_vol, :month_pnl, :month_ratio,
+                    :all_vol, :all_pnl, :all_ratio,
+                    :profile_image, :total_predictions, :active_positions,
+                    :max_profit, :total_profit, :join_time, :profile_views, :data_date
+                )
+            """, items)
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Insert leaderboard trackers error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def delete_leaderboard_trackers_by_date(self, data_date: str) -> bool:
+        """按采集日期删除排行榜数据"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM leaderboard_trackers WHERE data_date = ?",
+                (data_date,)
+            )
+            conn.commit()
+            return cursor.rowcount >= 0
+        except Exception as e:
+            print(f"Delete leaderboard trackers error: {e}")
+            return False
         finally:
             conn.close()
 
