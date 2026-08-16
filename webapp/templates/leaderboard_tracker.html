@@ -4,6 +4,138 @@
 
 {% block extra_head %}
 <style>
+    .tracker-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .tracker-top {
+        display: grid;
+        grid-template-columns: minmax(220px, 1fr) auto minmax(520px, 1.5fr);
+        gap: 1rem;
+        align-items: center;
+        padding: 1rem 1.25rem;
+        border-bottom: 1px solid #e9ecef;
+    }
+    .tracker-title-line {
+        display: flex;
+        align-items: baseline;
+        gap: 0.65rem;
+        flex-wrap: wrap;
+        min-width: 0;
+    }
+    .tracker-title {
+        color: #1f2937;
+        font-size: 1.18rem;
+        font-weight: 700;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+    .tracker-updated {
+        color: #6c757d;
+        font-size: 0.78rem;
+        white-space: nowrap;
+    }
+    .tracker-actions {
+        display: flex;
+        justify-content: center;
+        gap: 0.5rem;
+    }
+    .tracker-actions .btn {
+        min-width: 96px;
+        font-weight: 600;
+    }
+    .tracker-search {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
+    }
+    .account-search-group {
+        flex: 1 1 360px;
+        max-width: 430px;
+    }
+    .account-search-group .form-control {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        font-size: 0.75rem;
+    }
+    .date-select {
+        flex: 0 0 120px;
+    }
+    .today-refresh {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+    .tracker-status-area {
+        padding: 0 1.25rem;
+    }
+    .tracker-status-message {
+        margin: 0.75rem 0 0;
+    }
+    .tracker-table-wrap {
+        overflow-x: auto;
+    }
+    .tracker-table {
+        min-width: 1720px;
+        margin-bottom: 0;
+        font-size: 0.84rem;
+        border-color: #e7eaf0;
+    }
+    .tracker-table col.col-rank { width: 56px; }
+    .tracker-table col.col-name { width: 165px; }
+    .tracker-table col.col-number { width: 112px; }
+    .tracker-table col.col-money { width: 122px; }
+    .tracker-table col.col-roi { width: 104px; }
+    .tracker-table col.col-date { width: 132px; }
+    .tracker-table col.col-views { width: 120px; }
+    .tracker-table th,
+    .tracker-table td {
+        padding: 0.62rem 0.55rem;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .filter-row th {
+        background: #fff;
+        border-bottom: 1px solid #dfe5ee;
+        padding: 0.55rem 0.4rem 0.65rem;
+        vertical-align: bottom;
+    }
+    .header-row th {
+        background: #f8fafc;
+        color: #4b5563;
+        border-bottom: 1px solid #dfe5ee;
+        font-weight: 600;
+    }
+    .result-count {
+        display: inline-flex;
+        align-items: center;
+        min-height: 60px;
+        color: #1f2937;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    .range-filter {
+        display: grid;
+        grid-template-rows: 28px 28px;
+        gap: 0.25rem;
+    }
+    .range-filter .form-select,
+    .single-filter .form-control {
+        min-height: 28px;
+        padding: 0.2rem 0.42rem;
+        border-radius: 6px;
+        font-size: 0.72rem;
+    }
+    .single-filter .filter-label {
+        display: block;
+        color: #6c757d;
+        font-size: 0.7rem;
+        font-weight: 500;
+        margin-bottom: 0.25rem;
+    }
     .ratio-badge {
         font-size: 0.8rem;
         padding: 0.2em 0.5em;
@@ -37,46 +169,45 @@
     .refresh-spinner { display: none; }
     .refresh-btn:disabled .refresh-spinner { display: inline-block; }
     .refresh-btn:disabled .refresh-text { display: none; }
-    .stat-summary {
-        display: flex; gap: 1.5rem; flex-wrap: wrap;
-    }
-    .stat-summary .item {
-        background: #fff; border-radius: 0.5rem; padding: 0.75rem 1.25rem;
-        box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-    }
-    .stat-summary .value { font-size: 1.25rem; font-weight: 700; color: #212529; }
-    .stat-summary .label { font-size: 0.8rem; color: #6c757d; }
     .roi-header { font-size: 0.75rem; white-space: nowrap; }
-    .filter-bar {
-        background: #f8f9fa;
-        border: 1px solid #e9ecef;
-        border-radius: 0.5rem;
-        padding: 0.75rem 1rem;
-        margin-bottom: 1rem;
+    @media (max-width: 1200px) {
+        .tracker-top {
+            grid-template-columns: 1fr;
+        }
+        .tracker-actions {
+            justify-content: flex-start;
+        }
+        .tracker-search {
+            justify-content: flex-start;
+            flex-wrap: wrap;
+        }
+        .account-search-group {
+            max-width: none;
+        }
     }
-    .filter-bar .form-label { font-size: 0.75rem; color: #6c757d; margin-bottom: 0.15rem; }
-    .filter-bar .form-control { font-size: 0.8rem; }
-    .filter-range { display: flex; align-items: center; gap: 0.25rem; }
-    .filter-range span { color: #adb5bd; font-size: 0.75rem; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="card">
-    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-        <div class="d-flex align-items-center gap-3">
-            <span><i class="bi bi-trophy-fill text-warning me-1"></i> 跟单账号追踪</span>
-            <span class="text-muted" style="font-size:0.85rem;" id="dataDate"></span>
+<div class="tracker-panel">
+    <div class="tracker-top">
+        <div class="tracker-title-line">
+            <span class="tracker-title">🏆跟单账号追踪</span>
+            <span class="tracker-updated" id="dataDate">数据更新时间：2026-08-16 21:51:42</span>
         </div>
-        <div class="d-flex align-items-center gap-2">
-            <div class="input-group input-group-sm me-2" style="width:300px;">
-                <input type="text" class="form-control" id="accountSearch" placeholder="请输入如 0x9d84ce0306f8551e02efef1680475fc0f1dc1344" style="font-family:monospace;font-size:0.75rem;">
+        <div class="tracker-actions">
+            <button class="btn btn-sm btn-primary" type="button" onclick="loadEvents()">筛选</button>
+            <button class="btn btn-sm btn-secondary" type="button" onclick="resetFilters()">重置</button>
+        </div>
+        <div class="tracker-search">
+            <div class="input-group input-group-sm account-search-group">
+                <input type="text" class="form-control" id="accountSearch" placeholder="请输入如 0x9d84ce0306f8551e02efef1">
                 <button class="btn btn-outline-primary" type="button" onclick="queryAccount()" id="queryBtn">查询</button>
             </div>
-            <select class="form-select form-select-sm" id="dateFilter" style="width:auto;" onchange="loadEvents()">
+            <select class="form-select form-select-sm date-select" id="dateFilter" onchange="loadEvents()">
                 <option value="">最新日期</option>
             </select>
-            <button class="btn btn-sm btn-outline-primary refresh-btn" id="refreshBtn" onclick="openRefreshModal()">
+            <button class="btn btn-sm btn-primary refresh-btn today-refresh" id="refreshBtn" onclick="openRefreshModal()">
                 <span class="refresh-spinner">
                     <span class="spinner-border spinner-border-sm me-1" role="status"></span>
                 </span>
@@ -84,115 +215,342 @@
             </button>
         </div>
     </div>
-    <div class="card-body">
-        <!-- 筛选栏 -->
-        <div class="filter-bar">
-            <div class="row g-2 align-items-end">
-                <div class="col-6 col-md-2">
-                    <label class="form-label">总预测数</label>
-                    <div class="filter-range">
-                        <input type="number" class="form-control form-control-sm" id="predMin" min="0" placeholder="最小" step="3000">
-                        <span>-</span>
-                        <input type="number" class="form-control form-control-sm" id="predMax" min="0" placeholder="最大" step="3000">
-                    </div>
-                </div>
-                <div class="col-6 col-md-2">
-                    <label class="form-label">生效持仓</label>
-                    <div class="filter-range">
-                        <input type="number" class="form-control form-control-sm" id="posMin" min="0" placeholder="最小" step="10">
-                        <span>-</span>
-                        <input type="number" class="form-control form-control-sm" id="posMax" min="0" placeholder="最大" step="10">
-                    </div>
-                </div>
-                <div class="col-6 col-md-1">
-                    <label class="form-label">日ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" value="" placeholder="0">
-                </div>
-                <div class="col-6 col-md-1">
-                    <label class="form-label">周ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" value="" placeholder="0">
-                </div>
-                <div class="col-6 col-md-1">
-                    <label class="form-label">月ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" value="" placeholder="0">
-                </div>
-                <div class="col-6 col-md-1">
-                    <label class="form-label">全部ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" value="" placeholder="0">
-                </div>
-                <div class="col-6 col-md-2">
-                    <label class="form-label">总盈利 ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minTotalProfit" min="0" step="100000" value="" placeholder="如 10000">
-                </div>
-                <div class="col-6 col-md-2">
-                    <label class="form-label">加入时间 ≥</label>
-                    <input type="date" class="form-control form-control-sm" id="joinAfter">
-                </div>
-                <div class="col-6 col-md-2">
-                    <label class="form-label">浏览量 ≤</label>
-                    <input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" value="" placeholder="如 20000">
-                </div>
-                <div class="col-6 col-md-2 d-flex gap-1">
-                    <button class="btn btn-sm btn-primary flex-grow-1" onclick="loadEvents()">筛选</button>
-                    <button class="btn btn-sm btn-outline-secondary" onclick="resetFilters()">重置</button>
-                </div>
-            </div>
-            <div class="text-muted mt-1" style="font-size:0.7rem;">ROI 填写小数，如 0.03 表示 3%；加入时间筛选该日期及之后注册的账号</div>
-        </div>
 
-        <!-- 统计摘要 -->
-        <div class="stat-summary mb-3" id="statSummary"></div>
+    <div class="tracker-status-area" id="trackerStatusArea"></div>
 
-        <!-- 表格 -->
-        <div class="table-responsive">
-            <table class="table table-hover align-middle" style="font-size:0.85rem;">
-                <thead class="table-light">
-                    <tr>
-                        <th>#</th>
-                        <th class="name-col">用户名</th>
-                        <th class="sortable" onclick="sortBy('total_predictions')">
-                            总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-total_predictions"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('active_positions')">
-                            生效持仓 <i class="bi bi-arrow-down-up" id="sortIcon-active_positions"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('total_profit')">
-                            总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('max_profit')">
-                            最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
-                        </th>
-                        <th class="sortable roi-header" onclick="sortBy('day_roi')">
-                            日ROI <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
-                        </th>
-                        <th class="sortable roi-header" onclick="sortBy('week_roi')">
-                            周ROI <i class="bi bi-arrow-down-up" id="sortIcon-week_roi"></i>
-                        </th>
-                        <th class="sortable roi-header" onclick="sortBy('month_roi')">
-                            月ROI <i class="bi bi-arrow-down-up" id="sortIcon-month_roi"></i>
-                        </th>
-                        <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
-                            全部ROI <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('join_time')">
-                            加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('profile_views')">
-                            浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('max_trade_amount')">
-                            近100单笔最大额 <i class="bi bi-arrow-down-up" id="sortIcon-max_trade_amount"></i>
-                        </th>
-                        <th class="sortable" onclick="sortBy('core_median_amount')">
-                            核心中位金额 <i class="bi bi-arrow-down-up" id="sortIcon-core_median_amount"></i>
-                        </th>
-                    </tr>
-                </thead>
-                <tbody id="tableBody">
-                    <tr><td colspan="14" class="text-center text-muted py-4">加载中...</td></tr>
-                </tbody>
-            </table>
-        </div>
+    <div class="tracker-table-wrap">
+        <table class="table table-hover align-middle tracker-table">
+            <colgroup>
+                <col class="col-rank">
+                <col class="col-name">
+                <col class="col-number">
+                <col class="col-number">
+                <col class="col-money">
+                <col class="col-money">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-money">
+                <col class="col-money">
+                <col class="col-date">
+                <col class="col-views">
+            </colgroup>
+            <thead>
+                <tr class="filter-row">
+                    <th colspan="2">
+                        <span class="result-count" id="queryResultCount">查询结果：5</span>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="predMax">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="3000">3,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">10,000</option>
+                                <option value="30000">30,000</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="predMin">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="3000">3,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">10,000</option>
+                                <option value="30000">30,000</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="posMax">
+                                <option value="">最大值</option>
+                                <option value="1">1</option>
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="50">50</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="posMin">
+                                <option value="">最小值</option>
+                                <option value="1">1</option>
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="50">50</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxTotalProfit">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minTotalProfit">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxMaxProfit">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minMaxProfit">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxDayRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minDayRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxWeekRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minWeekRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxMonthRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minMonthRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxAllRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minAllRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxMaxTradeAmount">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minMaxTradeAmount">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxCoreMedianAmount">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minCoreMedianAmount">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="single-filter">
+                            <label class="filter-label" for="joinAfter">加入时间范围</label>
+                            <input type="text" class="form-control form-control-sm" id="joinAfter" placeholder="年 / 月 / 日">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="single-filter">
+                            <label class="filter-label" for="viewsMax">浏览量范围</label>
+                            <input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" placeholder="如 20000">
+                        </div>
+                    </th>
+                </tr>
+                <tr class="header-row">
+                    <th>#</th>
+                    <th class="name-col">用户名</th>
+                    <th class="sortable" onclick="sortBy('total_predictions')">
+                        总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-total_predictions"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('active_positions')">
+                        生效持仓 <i class="bi bi-arrow-down-up" id="sortIcon-active_positions"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('total_profit')">
+                        总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('max_profit')">
+                        最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('day_roi')">
+                        日ROI <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('week_roi')">
+                        周ROI <i class="bi bi-arrow-down-up" id="sortIcon-week_roi"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('month_roi')">
+                        月ROI <i class="bi bi-arrow-down-up" id="sortIcon-month_roi"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
+                        全部ROI <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('max_trade_amount')">
+                        近100单笔最大额 <i class="bi bi-arrow-down-up" id="sortIcon-max_trade_amount"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('core_median_amount')">
+                        核心中位金额 <i class="bi bi-arrow-down-up" id="sortIcon-core_median_amount"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('join_time')">
+                        加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('profile_views')">
+                        浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
+                    </th>
+                </tr>
+            </thead>
+            <tbody id="tableBody">
+                <tr><td colspan="14" class="text-center text-muted py-4">加载中...</td></tr>
+            </tbody>
+        </table>
     </div>
 </div>
 
@@ -349,34 +707,56 @@ function parseOptionalInt(id) {
     return isNaN(n) ? null : n;
 }
 
-function parseRoiMin(id) {
+function parseOptionalNumber(id) {
     const v = document.getElementById(id).value;
     if (v === '' || v == null) return null;
     const n = parseFloat(v);
     return isNaN(n) || n < 0 ? null : n;
 }
 
+function normalizeDateValue(v) {
+    v = (v || '').trim();
+    if (!v) return '';
+    v = v.replace(/\s+/g, '')
+        .replace(/[./]/g, '-')
+        .replace('年', '-')
+        .replace('月', '-')
+        .replace('日', '');
+    const m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!m) return v;
+    return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+}
+
 function collectFilters() {
     const filters = {};
-    const predMin = parseOptionalInt('predMin');
-    const predMax = parseOptionalInt('predMax');
-    const posMin = parseOptionalInt('posMin');
-    const posMax = parseOptionalInt('posMax');
-    if (predMin != null) filters.pred_min = predMin;
-    if (predMax != null) filters.pred_max = predMax;
-    if (posMin != null) filters.pos_min = posMin;
-    if (posMax != null) filters.pos_max = posMax;
-    const dayRoi = parseRoiMin('minDayRoi');
-    const weekRoi = parseRoiMin('minWeekRoi');
-    const monthRoi = parseRoiMin('minMonthRoi');
-    const allRoi = parseRoiMin('minAllRoi');
-    if (dayRoi != null && dayRoi > 0) filters.min_day_roi = dayRoi;
-    if (weekRoi != null && weekRoi > 0) filters.min_week_roi = weekRoi;
-    if (monthRoi != null && monthRoi > 0) filters.min_month_roi = monthRoi;
-    if (allRoi != null && allRoi > 0) filters.min_all_roi = allRoi;
-    const minTotalProfit = parseOptionalInt('minTotalProfit');
-    if (minTotalProfit != null && minTotalProfit > 0) filters.min_total_profit = minTotalProfit;
-    const joinAfter = document.getElementById('joinAfter').value;
+
+    [
+        ['predMin', 'pred_min', parseOptionalInt],
+        ['predMax', 'pred_max', parseOptionalInt],
+        ['posMin', 'pos_min', parseOptionalInt],
+        ['posMax', 'pos_max', parseOptionalInt],
+        ['minTotalProfit', 'min_total_profit', parseOptionalNumber],
+        ['maxTotalProfit', 'max_total_profit', parseOptionalNumber],
+        ['minMaxProfit', 'min_max_profit', parseOptionalNumber],
+        ['maxMaxProfit', 'max_max_profit', parseOptionalNumber],
+        ['minDayRoi', 'min_day_roi', parseOptionalNumber],
+        ['maxDayRoi', 'max_day_roi', parseOptionalNumber],
+        ['minWeekRoi', 'min_week_roi', parseOptionalNumber],
+        ['maxWeekRoi', 'max_week_roi', parseOptionalNumber],
+        ['minMonthRoi', 'min_month_roi', parseOptionalNumber],
+        ['maxMonthRoi', 'max_month_roi', parseOptionalNumber],
+        ['minAllRoi', 'min_all_roi', parseOptionalNumber],
+        ['maxAllRoi', 'max_all_roi', parseOptionalNumber],
+        ['minMaxTradeAmount', 'min_max_trade_amount', parseOptionalNumber],
+        ['maxMaxTradeAmount', 'max_max_trade_amount', parseOptionalNumber],
+        ['minCoreMedianAmount', 'min_core_median_amount', parseOptionalNumber],
+        ['maxCoreMedianAmount', 'max_core_median_amount', parseOptionalNumber],
+    ].forEach(([id, key, parser]) => {
+        const value = parser(id);
+        if (value != null) filters[key] = value;
+    });
+
+    const joinAfter = normalizeDateValue(document.getElementById('joinAfter').value);
     if (joinAfter) filters.join_after = joinAfter;
     const viewsMax = parseOptionalInt('viewsMax');
     if (viewsMax != null) filters.views_max = viewsMax;
@@ -384,9 +764,15 @@ function collectFilters() {
 }
 
 function resetFilters() {
-    ['predMin', 'predMax', 'posMin', 'posMax', 'minTotalProfit', 'viewsMax'].forEach(id => document.getElementById(id).value = '');
-    ['minDayRoi', 'minWeekRoi', 'minMonthRoi', 'minAllRoi'].forEach(id => document.getElementById(id).value = '');
-    document.getElementById('joinAfter').value = '';
+    [
+        'predMin', 'predMax', 'posMin', 'posMax',
+        'minTotalProfit', 'maxTotalProfit', 'minMaxProfit', 'maxMaxProfit',
+        'minDayRoi', 'maxDayRoi', 'minWeekRoi', 'maxWeekRoi',
+        'minMonthRoi', 'maxMonthRoi', 'minAllRoi', 'maxAllRoi',
+        'minMaxTradeAmount', 'maxMaxTradeAmount',
+        'minCoreMedianAmount', 'maxCoreMedianAmount',
+        'joinAfter', 'viewsMax',
+    ].forEach(id => document.getElementById(id).value = '');
     loadEvents();
 }
 
@@ -431,17 +817,12 @@ async function loadEvents() {
         const data = result.data;
         const items = data.items || [];
         const total = data.total || 0;
-        const dataDate = data.data_date || '';
         const updatedAt = fmtUpdatedAt(data.updated_at || '');
 
-        document.getElementById('dataDate').textContent = updatedAt !== '-' ? '数据更新时间: ' + updatedAt : '';
-
-        // 统计摘要
-        const statsHtml = `
-            <div class="item"><div class="value">${total}</div><div class="label">跟单账号</div></div>
-            <div class="item"><div class="value" style="font-size:1rem;">${updatedAt}</div><div class="label">数据更新时间</div></div>
-        `;
-        document.getElementById('statSummary').innerHTML = statsHtml;
+        document.getElementById('queryResultCount').textContent = '查询结果：' + total;
+        document.getElementById('dataDate').textContent = updatedAt !== '-'
+            ? '数据更新时间：' + updatedAt
+            : '数据更新时间：--';
 
         // 表格
         const tbody = document.getElementById('tableBody');
@@ -470,15 +851,16 @@ async function loadEvents() {
                 <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
                 <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
                 <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
-                <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
-                <td>${fmtInt(item.profile_views)}</td>
                 <td>${fmtMoney(item.max_trade_amount)}</td>
                 <td>${fmtMoney(item.core_median_amount)}</td>
+                <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
+                <td>${fmtInt(item.profile_views)}</td>
             </tr>`;
         });
         tbody.innerHTML = html;
     } catch (e) {
         console.error('加载数据失败', e);
+        document.getElementById('queryResultCount').textContent = '查询结果：0';
         document.getElementById('tableBody').innerHTML =
             '<tr><td colspan="14" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
@@ -525,15 +907,15 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>采集中...';
 
-    // 在统计摘要区显示任务状态
-    const statSummary = document.getElementById('statSummary');
+    // 在顶部下方显示任务状态
+    const statusArea = document.getElementById('trackerStatusArea');
     let statusEl = document.getElementById('refreshStatus');
     if (!statusEl) {
         statusEl = document.createElement('div');
         statusEl.id = 'refreshStatus';
-        statusEl.className = 'alert alert-info mt-2 mb-0 py-2';
-        statSummary.parentNode.insertBefore(statusEl, statSummary.nextSibling);
+        statusArea.appendChild(statusEl);
     }
+    statusEl.className = 'alert alert-info tracker-status-message py-2';
     statusEl.style.display = 'block';
     statusEl.innerHTML = '📡 任务已提交，正在后台采集数据（可能需数分钟）...';
 
@@ -548,10 +930,10 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
         const result = await resp.json();
         if (result.code !== 0) {
             // 任务互斥冲突
-            statusEl.className = 'alert alert-warning mt-2 mb-0 py-2';
+            statusEl.className = 'alert alert-warning tracker-status-message py-2';
             statusEl.innerHTML = '⚠️ ' + result.msg;
             btn.disabled = false;
-            btn.innerHTML = '获取今日最新数据';
+            btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据';
             return;
         }
 
@@ -564,13 +946,13 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
             const task = statusData.data;
 
             if (task.status === 'done') {
-                statusEl.className = 'alert alert-success mt-2 mb-0 py-2';
+                statusEl.className = 'alert alert-success tracker-status-message py-2';
                 statusEl.innerHTML = '✅ 采集完成！共 ' + (task.result?.inserted || 0) + ' 条数据';
                 await loadDates();
                 await loadEvents();
                 finished = true;
             } else if (task.status === 'error') {
-                statusEl.className = 'alert alert-danger mt-2 mb-0 py-2';
+                statusEl.className = 'alert alert-danger tracker-status-message py-2';
                 statusEl.innerHTML = '❌ 采集失败: ' + (task.error_msg || '未知错误');
                 finished = true;
             } else {
@@ -579,11 +961,11 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
         }
     } catch (e) {
         console.error('刷新失败', e);
-        statusEl.className = 'alert alert-danger mt-2 mb-0 py-2';
+        statusEl.className = 'alert alert-danger tracker-status-message py-2';
         statusEl.innerHTML = '❌ 刷新失败: ' + e.message;
     } finally {
         btn.disabled = false;
-        btn.innerHTML = '获取今日最新数据';
+        btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据';
         setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 300000);
     }
 }

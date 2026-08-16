@@ -378,12 +378,23 @@ class StatsService:
         pos_min: Optional[int] = None,
         pos_max: Optional[int] = None,
         min_day_roi: float = 0.0,
+        max_day_roi: Optional[float] = None,
         min_week_roi: float = 0.0,
+        max_week_roi: Optional[float] = None,
         min_month_roi: float = 0.0,
+        max_month_roi: Optional[float] = None,
         min_all_roi: float = 0.0,
+        max_all_roi: Optional[float] = None,
         min_total_profit: Optional[float] = None,
+        max_total_profit: Optional[float] = None,
+        min_max_profit: Optional[float] = None,
+        max_max_profit: Optional[float] = None,
         join_after: str = "",
         views_max: Optional[int] = None,
+        min_max_trade_amount: Optional[float] = None,
+        max_max_trade_amount: Optional[float] = None,
+        min_core_median_amount: Optional[float] = None,
+        max_core_median_amount: Optional[float] = None,
     ) -> Dict[str, Any]:
         """获取跟单账号列表（支持范围/最小值/加入时间/浏览量上限筛选）"""
         conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
@@ -435,18 +446,39 @@ class StatsService:
             if min_day_roi and min_day_roi > 0:
                 conditions.append("day_roi >= ?")
                 params.append(min_day_roi)
+            if max_day_roi is not None:
+                conditions.append("day_roi <= ?")
+                params.append(max_day_roi)
             if min_week_roi and min_week_roi > 0:
                 conditions.append("week_roi >= ?")
                 params.append(min_week_roi)
+            if max_week_roi is not None:
+                conditions.append("week_roi <= ?")
+                params.append(max_week_roi)
             if min_month_roi and min_month_roi > 0:
                 conditions.append("month_roi >= ?")
                 params.append(min_month_roi)
+            if max_month_roi is not None:
+                conditions.append("month_roi <= ?")
+                params.append(max_month_roi)
             if min_all_roi and min_all_roi > 0:
                 conditions.append("all_roi >= ?")
                 params.append(min_all_roi)
+            if max_all_roi is not None:
+                conditions.append("all_roi <= ?")
+                params.append(max_all_roi)
             if min_total_profit is not None and min_total_profit > 0:
                 conditions.append("total_profit >= ?")
                 params.append(min_total_profit)
+            if max_total_profit is not None:
+                conditions.append("total_profit <= ?")
+                params.append(max_total_profit)
+            if min_max_profit is not None:
+                conditions.append("max_profit >= ?")
+                params.append(min_max_profit)
+            if max_max_profit is not None:
+                conditions.append("max_profit <= ?")
+                params.append(max_max_profit)
             if join_after:
                 # join_time 为 ISO 字符串，按前缀比较即可
                 conditions.append("join_time >= ?")
@@ -454,6 +486,18 @@ class StatsService:
             if views_max is not None:
                 conditions.append("profile_views <= ?")
                 params.append(views_max)
+            if min_max_trade_amount is not None:
+                conditions.append("max_trade_amount >= ?")
+                params.append(min_max_trade_amount)
+            if max_max_trade_amount is not None:
+                conditions.append("max_trade_amount <= ?")
+                params.append(max_max_trade_amount)
+            if min_core_median_amount is not None:
+                conditions.append("core_median_amount >= ?")
+                params.append(min_core_median_amount)
+            if max_core_median_amount is not None:
+                conditions.append("core_median_amount <= ?")
+                params.append(max_core_median_amount)
 
             where_sql = " AND ".join(conditions)
 
