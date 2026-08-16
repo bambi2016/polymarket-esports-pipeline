@@ -87,34 +87,38 @@
                 <div class="col-6 col-md-2">
                     <label class="form-label">总预测数</label>
                     <div class="filter-range">
-                        <input type="number" class="form-control form-control-sm" id="predMin" min="0" placeholder="最小">
+                        <input type="number" class="form-control form-control-sm" id="predMin" min="0" placeholder="最小" step="3000">
                         <span>-</span>
-                        <input type="number" class="form-control form-control-sm" id="predMax" min="0" placeholder="最大">
+                        <input type="number" class="form-control form-control-sm" id="predMax" min="0" placeholder="最大" step="3000">
                     </div>
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label">生效持仓</label>
                     <div class="filter-range">
-                        <input type="number" class="form-control form-control-sm" id="posMin" min="0" placeholder="最小">
+                        <input type="number" class="form-control form-control-sm" id="posMin" min="0" placeholder="最小" step="10">
                         <span>-</span>
-                        <input type="number" class="form-control form-control-sm" id="posMax" min="0" placeholder="最大">
+                        <input type="number" class="form-control form-control-sm" id="posMax" min="0" placeholder="最大" step="10">
                     </div>
                 </div>
                 <div class="col-6 col-md-1">
                     <label class="form-label">日ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" value="0" placeholder="0">
+                    <input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" value="" placeholder="0">
                 </div>
                 <div class="col-6 col-md-1">
                     <label class="form-label">周ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" value="0" placeholder="0">
+                    <input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" value="" placeholder="0">
                 </div>
                 <div class="col-6 col-md-1">
                     <label class="form-label">月ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" value="0" placeholder="0">
+                    <input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" value="" placeholder="0">
                 </div>
                 <div class="col-6 col-md-1">
                     <label class="form-label">全部ROI ≥</label>
-                    <input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" value="0" placeholder="0">
+                    <input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" value="" placeholder="0">
+                </div>
+                <div class="col-6 col-md-2">
+                    <label class="form-label">总盈利 ≥</label>
+                    <input type="number" class="form-control form-control-sm" id="minTotalProfit" min="0" step="100000" value="" placeholder="如 10000">
                 </div>
                 <div class="col-6 col-md-2">
                     <label class="form-label">加入时间 ≥</label>
@@ -144,9 +148,6 @@
                         <th class="sortable" onclick="sortBy('active_positions')">
                             生效持仓 <i class="bi bi-arrow-down-up" id="sortIcon-active_positions"></i>
                         </th>
-                        <th class="sortable" onclick="sortBy('max_profit')">
-                            最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
-                        </th>
                         <th class="sortable" onclick="sortBy('total_profit')">
                             总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
                         </th>
@@ -168,10 +169,16 @@
                         <th class="sortable" onclick="sortBy('profile_views')">
                             浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
                         </th>
+                        <th class="sortable" onclick="sortBy('max_trade_amount')">
+                            近100单笔最大额 <i class="bi bi-arrow-down-up" id="sortIcon-max_trade_amount"></i>
+                        </th>
+                        <th class="sortable" onclick="sortBy('core_median_amount')">
+                            核心中位金额 <i class="bi bi-arrow-down-up" id="sortIcon-core_median_amount"></i>
+                        </th>
                     </tr>
                 </thead>
                 <tbody id="tableBody">
-                    <tr><td colspan="12" class="text-center text-muted py-4">加载中...</td></tr>
+                    <tr><td colspan="13" class="text-center text-muted py-4">加载中...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -263,9 +270,8 @@ function fmtMoney(n) {
     if (isNaN(n)) return '-';
     let sign = n < 0 ? '-' : '';
     let abs = Math.abs(n);
-    if (abs >= 1e6) return sign + (abs / 1e6).toFixed(2) + 'M';
-    if (abs >= 1e3) return sign + (abs / 1e3).toFixed(1) + 'K';
-    return sign + n.toFixed(0);
+    if (abs >= 10000) return sign + (abs / 10000).toFixed(2) + '万';
+    return sign + abs.toFixed(2);
 }
 
 function profitClass(n) {
@@ -316,9 +322,9 @@ function parseOptionalInt(id) {
 
 function parseRoiMin(id) {
     const v = document.getElementById(id).value;
-    if (v === '' || v == null) return 0;
+    if (v === '' || v == null) return null;
     const n = parseFloat(v);
-    return isNaN(n) || n < 0 ? 0 : n;
+    return isNaN(n) || n < 0 ? null : n;
 }
 
 function collectFilters() {
@@ -335,18 +341,20 @@ function collectFilters() {
     const weekRoi = parseRoiMin('minWeekRoi');
     const monthRoi = parseRoiMin('minMonthRoi');
     const allRoi = parseRoiMin('minAllRoi');
-    if (dayRoi > 0) filters.min_day_roi = dayRoi;
-    if (weekRoi > 0) filters.min_week_roi = weekRoi;
-    if (monthRoi > 0) filters.min_month_roi = monthRoi;
-    if (allRoi > 0) filters.min_all_roi = allRoi;
+    if (dayRoi != null && dayRoi > 0) filters.min_day_roi = dayRoi;
+    if (weekRoi != null && weekRoi > 0) filters.min_week_roi = weekRoi;
+    if (monthRoi != null && monthRoi > 0) filters.min_month_roi = monthRoi;
+    if (allRoi != null && allRoi > 0) filters.min_all_roi = allRoi;
+    const minTotalProfit = parseOptionalInt('minTotalProfit');
+    if (minTotalProfit != null && minTotalProfit > 0) filters.min_total_profit = minTotalProfit;
     const joinAfter = document.getElementById('joinAfter').value;
     if (joinAfter) filters.join_after = joinAfter;
     return filters;
 }
 
 function resetFilters() {
-    ['predMin', 'predMax', 'posMin', 'posMax'].forEach(id => document.getElementById(id).value = '');
-    ['minDayRoi', 'minWeekRoi', 'minMonthRoi', 'minAllRoi'].forEach(id => document.getElementById(id).value = '0');
+    ['predMin', 'predMax', 'posMin', 'posMax', 'minTotalProfit'].forEach(id => document.getElementById(id).value = '');
+    ['minDayRoi', 'minWeekRoi', 'minMonthRoi', 'minAllRoi'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('joinAfter').value = '';
     loadEvents();
 }
@@ -407,7 +415,7 @@ async function loadEvents() {
         // 表格
         const tbody = document.getElementById('tableBody');
         if (items.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="12" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="13" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
             return;
         }
 
@@ -425,7 +433,6 @@ async function loadEvents() {
                 </td>
                 <td>${fmtInt(item.total_predictions)}</td>
                 <td>${fmtPositions(item.active_positions)}</td>
-                <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
                 <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
                 <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
                 <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
@@ -433,13 +440,15 @@ async function loadEvents() {
                 <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
                 <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
                 <td>${fmtInt(item.profile_views)}</td>
+                <td>${fmtMoney(item.max_trade_amount)}</td>
+                <td>${fmtMoney(item.core_median_amount)}</td>
             </tr>`;
         });
         tbody.innerHTML = html;
     } catch (e) {
         console.error('加载数据失败', e);
         document.getElementById('tableBody').innerHTML =
-            '<tr><td colspan="12" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
+            '<tr><td colspan="13" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
 }
 

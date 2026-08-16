@@ -381,6 +381,7 @@ class StatsService:
         min_week_roi: float = 0.0,
         min_month_roi: float = 0.0,
         min_all_roi: float = 0.0,
+        min_total_profit: Optional[float] = None,
         join_after: str = "",
     ) -> Dict[str, Any]:
         """获取跟单账号列表（支持范围/最小值/加入时间筛选）"""
@@ -396,12 +397,13 @@ class StatsService:
 
             # 排序字段白名单
             allowed_sort = {"day_roi", "week_roi", "month_roi", "all_roi",
-                            "day_vol", "week_vol", "month_vol", "all_vol",
-                            "day_pnl", "week_pnl", "month_pnl", "all_pnl",
-                            "total_predictions", "active_positions",
-                            "max_profit", "total_profit",
-                            "join_time", "profile_views",
-                            "user_name", "proxy_wallet"}
+                "day_vol", "week_vol", "month_vol", "all_vol",
+                "day_pnl", "week_pnl", "month_pnl", "all_pnl",
+                "total_predictions", "active_positions",
+                "max_profit", "total_profit",
+                "join_time", "profile_views",
+                "user_name", "proxy_wallet",
+                "max_trade_amount", "core_median_amount"}
             if sort_by not in allowed_sort:
                 sort_by = "all_roi"
             dir_sql = "DESC" if sort_dir == "desc" else "ASC"
@@ -441,6 +443,9 @@ class StatsService:
             if min_all_roi and min_all_roi > 0:
                 conditions.append("all_roi >= ?")
                 params.append(min_all_roi)
+            if min_total_profit is not None and min_total_profit > 0:
+                conditions.append("total_profit >= ?")
+                params.append(min_total_profit)
             if join_after:
                 # join_time 为 ISO 字符串，按前缀比较即可
                 conditions.append("join_time >= ?")

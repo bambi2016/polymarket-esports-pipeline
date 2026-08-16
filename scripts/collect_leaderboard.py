@@ -28,6 +28,7 @@ REQUESTS_TIMEOUT = 30
 PAGE_SIZE = 20
 MIN_ROI = 0.03  # 最小 ROI 3%
 ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
+ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交易记录）
 
 
 # ── 基础 API 调用 ────────────────────────────────────────────────
@@ -245,6 +246,88 @@ def _fetch_user_profile(proxy_wallet: str, retries: int = 2) -> Dict:
     return {"join_time": "", "profile_views": 0}
 
 
+def _fetch_activity_data(proxy_wallet: str, retries: int = 2) -> List[Dict]:
+    """获取用户最近 100 笔 BUY 交易活动数据"""
+    for attempt in range(1, retries + 1):
+        try:
+            resp = requests.get(
+                ACTIVITY_API,
+                params={
+                    "user": proxy_wallet,
+                    "type": "TRADE",
+                    "side": "BUY",
+                    "limit": 100,
+                    "offset": 0,
+                    "sortBy": "TIMESTAMP",
+                    "sortDirection": "DESC",
+                },
+                timeout=REQUESTS_TIMEOUT,
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, list):
+                return data
+            return []
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(1.0 * attempt)
+                continue
+            print(f"  [ERROR] 拉取活动数据失败 {proxy_wallet}: {e}")
+            return []
+    return []
+
+
+def _compute_max_trade_amount(activities: List[Dict]) -> float:
+    """从活动数据中计算最近 100 笔 BUY 交易的最大 usdcSize"""
+    amounts = [float(a.get("usdcSize", 0) or 0) for a in activities
+               if a.get("side", "").upper() == "BUY"]
+    if not amounts:
+        return 0.0
+    return max(amounts)
+
+
+def _compute_core_median_amount(activities: List[Dict]) -> float:
+    """计算核心中位数金额
+
+    算法：
+    1. 取活动的 usdcSize 列表（仅 BUY），从大到小排序
+    2. 累加至覆盖总金额的 80%
+    3. 若不足 10 笔则取前 10 笔（总金额不足 10 笔则全量）
+    4. 取该列表的中位数
+    """
+    amounts = [float(a.get("usdcSize", 0) or 0) for a in activities
+               if a.get("side", "").upper() == "BUY"]
+    if not amounts:
+        return 0.0
+
+    sorted_amounts = sorted(amounts, reverse=True)
+    total = sum(sorted_amounts)
+    cumulative = 0.0
+    core_list = []
+
+    for amt in sorted_amounts:
+        core_list.append(amt)
+        cumulative += amt
+        if cumulative >= total * 0.8:
+            break
+
+    # 至少取 10 笔
+    if len(core_list) < 10 and len(sorted_amounts) >= 10:
+        core_list = sorted_amounts[:10]
+    elif len(core_list) < 10 and len(sorted_amounts) < 10:
+        core_list = sorted_amounts
+
+    # 计算中位数
+    n = len(core_list)
+    if n == 0:
+        return 0.0
+    mid = n // 2
+    if n % 2 == 1:
+        return core_list[mid]
+    else:
+        return (core_list[mid - 1] + core_list[mid]) / 2.0
+
+
 # ── 主流程 ────────────────────────────────────────────────────────
 
 def run_collect(
@@ -317,6 +400,16 @@ def run_collect(
         else:
             print(f"  [{i+1}/{len(all_candidates)}] {uname}: 数据完整")
 
+    # ── 2.5 剔除总盈利 < 0 的用户 ──
+    before_filter = len(all_candidates)
+    all_candidates = {
+        wallet: entry
+        for wallet, entry in all_candidates.items()
+        if entry.get("all_pnl", 0) >= 0
+    }
+    after_filter = len(all_candidates)
+    print(f"\n  → 剔除 total_profit < 0 的用户: {before_filter} → {after_filter} 人（剔除 {before_filter - after_filter} 人）")
+
     # ── 3. 标记数据日期 ──
     final_users = list(all_candidates.values())
     for entry in final_users:
@@ -338,9 +431,14 @@ def run_collect(
         profile = _fetch_user_profile(wallet)
         entry["join_time"] = profile["join_time"]
         entry["profile_views"] = profile["profile_views"]
+        # 活动数据（最近 100 笔 BUY 交易）
+        activities = _fetch_activity_data(wallet)
+        entry["max_trade_amount"] = _compute_max_trade_amount(activities)
+        entry["core_median_amount"] = _compute_core_median_amount(activities)
         print(f"  {entry['user_name'] or wallet[:10]}: "
               f"预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
               f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
+              f"最大单笔={entry['max_trade_amount']:.2f} 核心中位={entry['core_median_amount']:.2f} "
               f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "
               f"月ROI={entry['month_roi']*100:.2f}% 全部ROI={entry['all_roi']*100:.2f}% "
               f"加入时间={profile['join_time'][:10] if profile['join_time'] else '-'}")

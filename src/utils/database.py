@@ -253,6 +253,8 @@ class Database:
                 all_roi REAL DEFAULT 0,
                 join_time TEXT DEFAULT '',
                 profile_views INTEGER DEFAULT 0,
+                max_trade_amount REAL DEFAULT 0,
+                core_median_amount REAL DEFAULT 0,
                 data_date TEXT NOT NULL,
                 created_at TEXT DEFAULT (datetime('now')),
                 UNIQUE(proxy_wallet, data_date)
@@ -268,7 +270,8 @@ class Database:
                          "day_vol", "day_pnl", "day_roi",
                          "week_vol", "week_pnl", "week_roi",
                          "month_vol", "month_pnl", "month_roi",
-                         "all_vol", "all_pnl", "all_roi"]:
+                         "all_vol", "all_pnl", "all_roi",
+                         "max_trade_amount", "core_median_amount"]:
                 if tcol not in track_cols:
                     ttype = "INTEGER DEFAULT 0" if tcol in ("total_predictions", "active_positions", "profile_views") else "REAL DEFAULT 0"
                     cursor.execute(f"ALTER TABLE leaderboard_trackers ADD COLUMN {tcol} {ttype}")
@@ -686,6 +689,7 @@ class Database:
                     all_vol, all_pnl, all_roi,
                     profile_image, total_predictions, active_positions,
                     max_profit, total_profit, join_time, profile_views,
+                    max_trade_amount, core_median_amount,
                     data_date, created_at
                 ) VALUES (
                     :proxy_wallet, :user_name, :x_username, :verified_badge,
@@ -695,6 +699,7 @@ class Database:
                     :all_vol, :all_pnl, :all_roi,
                     :profile_image, :total_predictions, :active_positions,
                     :max_profit, :total_profit, :join_time, :profile_views,
+                    :max_trade_amount, :core_median_amount,
                     :data_date, :created_at
                 )
             """, items)
