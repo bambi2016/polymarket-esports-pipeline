@@ -728,6 +728,36 @@ class Database:
         finally:
             conn.close()
 
+    def get_leaderboard_tracker(self, proxy_wallet: str,
+                                 data_date: str = "") -> Optional[Dict]:
+        """查询某个账号的排行榜追踪数据
+
+        若 data_date 为空，则返回该账号最新日期的记录。
+        """
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            if data_date:
+                cursor.execute(
+                    "SELECT * FROM leaderboard_trackers "
+                    "WHERE proxy_wallet = ? AND data_date = ?",
+                    (proxy_wallet.lower(), data_date)
+                )
+            else:
+                cursor.execute(
+                    "SELECT * FROM leaderboard_trackers "
+                    "WHERE proxy_wallet = ? "
+                    "ORDER BY data_date DESC LIMIT 1",
+                    (proxy_wallet.lower(),)
+                )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        except Exception as e:
+            print(f"Get leaderboard tracker error: {e}")
+            return None
+        finally:
+            conn.close()
+
     def get_mapping_by_external(self, external_match_id: str) -> Optional[Dict]:
         """按外部比赛 ID 查映射（用于 live 阶段反查 PM 事件）"""
         conn = self._get_conn()

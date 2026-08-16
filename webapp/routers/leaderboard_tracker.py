@@ -182,3 +182,100 @@ def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int):
         _refresh_task["status"] = "error"
         _refresh_task["error_msg"] = str(e)
         _refresh_task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _fmt_leaderboard_record(record: Dict) -> Dict:
+    """格式化单条排行榜追踪记录，确保数值类型正确"""
+    def to_float(v):
+        if v is None:
+            return 0.0
+        try:
+            return float(v)
+        except (ValueError, TypeError):
+            return 0.0
+    def to_int(v):
+        if v is None:
+            return 0
+        try:
+            return int(v)
+        except (ValueError, TypeError):
+            return 0
+    return {
+        "id": to_int(record.get("id")),
+        "proxy_wallet": record.get("proxy_wallet", ""),
+        "user_name": record.get("user_name", ""),
+        "x_username": record.get("x_username", ""),
+        "verified_badge": to_int(record.get("verified_badge", 0)),
+        "profile_image": record.get("profile_image", ""),
+        "day_vol": to_float(record.get("day_vol")),
+        "day_pnl": to_float(record.get("day_pnl")),
+        "day_roi": to_float(record.get("day_roi")),
+        "week_vol": to_float(record.get("week_vol")),
+        "week_pnl": to_float(record.get("week_pnl")),
+        "week_roi": to_float(record.get("week_roi")),
+        "month_vol": to_float(record.get("month_vol")),
+        "month_pnl": to_float(record.get("month_pnl")),
+        "month_roi": to_float(record.get("month_roi")),
+        "all_vol": to_float(record.get("all_vol")),
+        "all_pnl": to_float(record.get("all_pnl")),
+        "all_roi": to_float(record.get("all_roi")),
+        "total_predictions": to_int(record.get("total_predictions")),
+        "active_positions": to_int(record.get("active_positions")),
+        "max_profit": to_float(record.get("max_profit")),
+        "total_profit": to_float(record.get("total_profit")),
+        "join_time": record.get("join_time", ""),
+        "profile_views": to_int(record.get("profile_views")),
+        "max_trade_amount": to_float(record.get("max_trade_amount")),
+        "core_median_amount": to_float(record.get("core_median_amount")),
+        "data_date": record.get("data_date", ""),
+        "created_at": record.get("created_at", ""),
+    }
+
+
+@router.post("/api/leaderboard-tracker/query-account", tags=["leaderboard_tracker"])
+async def leaderboard_tracker_query_account(
+    wallet: str = Query(..., description="钱包地址 0x..."),
+    data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，为空则查最新"),
+):
+    """查询单个账号的最新数据
+
+    数据库中不存在该账号时，自动调用采集接口获取数据并保存到数据库。
+    """
+    try:
+        from scripts.collect_leaderboard import collect_single_account
+        from src.utils.database import Database
+
+        db = Database()
+        wallet = (wallet or "").strip().lower()
+
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={
+                "code": 1, "msg": "钱包地址格式无效，应以 0x 开头",
+            })
+
+        # 1. 先查数据库
+        record = db.get_leaderboard_tracker(wallet, data_date)
+        if record:
+            return {"code": 0, "data": _fmt_leaderboard_record(record), "source": "db"}
+
+        # 2. 不存在则采集
+        entry = collect_single_account(wallet)
+        if entry is None:
+            return JSONResponse(status_code=500, content={
+                "code": 1, "msg": "采集数据失败，请检查网络连接",
+            })
+
+        # 3. 写入数据库
+        db.insert_leaderboard_trackers([entry])
+
+        # 4. 从数据库重新查询（确保返回格式一致）
+        today = date.today().isoformat()
+        record = db.get_leaderboard_tracker(wallet, today)
+        if record:
+            return {"code": 0, "data": _fmt_leaderboard_record(record), "source": "api"}
+        # 兜底返回 entry
+        entry["data_date"] = today
+        return {"code": 0, "data": entry, "source": "api"}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})

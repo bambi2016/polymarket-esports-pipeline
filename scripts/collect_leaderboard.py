@@ -366,6 +366,71 @@ def _compute_core_median_amount(activities: List[Dict]) -> float:
 
 # ── 主流程 ────────────────────────────────────────────────────────
 
+def collect_single_account(wallet: str) -> Optional[Dict]:
+    """查询单个账号的完整数据（数据库中不存在时调用）
+
+    流程：拉取日/周/月/全部四个周期的排行数据 → user-stats → 生效持仓 → 活动数据
+
+    返回：完整的 entry 字典（含 data_date），失败返回 None
+    """
+    wallet = (wallet or "").strip().lower()
+    if not wallet.startswith("0x"):
+        return None
+
+    today = date.today().isoformat()
+    print(f"=== 单账号查询采集 [{wallet}] ===")
+
+    # 1. 拉取四个周期的排行数据
+    entry: Dict = {
+        "proxy_wallet": wallet,
+        "user_name": "",
+        "x_username": "",
+        "verified_badge": False,
+        "profile_image": "",
+    }
+    for p in ["day", "week", "month", "all"]:
+        entry[f"{p}_vol"] = 0.0
+        entry[f"{p}_pnl"] = 0.0
+        entry[f"{p}_roi"] = 0.0
+
+    found_any = False
+    for period in ["day", "week", "month", "all"]:
+        data = _fetch_user_by_wallet(period, wallet)
+        if data:
+            _merge_entry(entry, data, period)
+            found_any = True
+            print(f"  {period}: vol={entry[f'{period}_vol']:.2f} pnl={entry[f'{period}_pnl']:.2f}")
+        else:
+            print(f"  {period}: 无数据")
+
+    entry["data_date"] = today
+
+    # 2. 用户统计（user-stats）
+    stats = _fetch_user_stats(wallet)
+    entry["total_predictions"] = stats["trades"]
+    entry["max_profit"] = stats["largest_win"]
+    entry["profile_views"] = stats["profile_views"]
+    entry["join_time"] = stats["join_time"]
+
+    # 3. 生效持仓
+    entry["active_positions"] = _compute_active_positions(wallet)
+
+    # 4. 总盈利 = 全部 PNL
+    entry["total_profit"] = entry.get("all_pnl", 0)
+
+    # 5. 活动数据（最近 100 笔 BUY 交易）
+    activities = _fetch_activity_data(wallet)
+    entry["max_trade_amount"] = _compute_max_trade_amount(activities)
+    entry["core_median_amount"] = _compute_core_median_amount(activities)
+
+    print(f"  完成: 预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
+          f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
+          f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "
+          f"月ROI={entry['month_roi']*100:.2f}% 全部ROI={entry['all_roi']*100:.2f}% "
+          f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}")
+    return entry
+
+
 def run_collect(
     db=None,
     top_n_day: int = 40,

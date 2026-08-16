@@ -69,6 +69,10 @@
             <span class="text-muted" style="font-size:0.85rem;" id="dataDate"></span>
         </div>
         <div class="d-flex align-items-center gap-2">
+            <div class="input-group input-group-sm me-2" style="width:300px;">
+                <input type="text" class="form-control" id="accountSearch" placeholder="请输入如 0x9d84ce0306f8551e02efef1680475fc0f1dc1344" style="font-family:monospace;font-size:0.75rem;">
+                <button class="btn btn-outline-primary" type="button" onclick="queryAccount()" id="queryBtn">查询</button>
+            </div>
             <select class="form-select form-select-sm" id="dateFilter" style="width:auto;" onchange="loadEvents()">
                 <option value="">最新日期</option>
             </select>
@@ -233,6 +237,24 @@
             <div class="modal-footer">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
                 <button type="button" class="btn btn-primary" id="confirmRefreshBtn" onclick="confirmRefresh()">确定执行</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 账号查询结果弹窗 -->
+<div class="modal fade" id="accountResultModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">账号查询结果</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="accountResultBody">
+                <!-- 动态填充 -->
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">关闭</button>
             </div>
         </div>
     </div>
@@ -566,10 +588,144 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
     }
 }
 
+// ── 账号查询 ──
+function isValidWallet(w) {
+    return /^0x[0-9a-fA-F]{40}$/.test(w);
+}
+
+async function queryAccount() {
+    const input = document.getElementById('accountSearch');
+    const btn = document.getElementById('queryBtn');
+    const wallet = (input.value || '').trim();
+
+    // 校验格式
+    if (!wallet) {
+        input.classList.add('is-invalid');
+        input.focus();
+        return;
+    }
+    if (!isValidWallet(wallet)) {
+        alert('钱包地址格式无效，应为 0x 开头的 42 位十六进制地址');
+        input.classList.add('is-invalid');
+        input.focus();
+        return;
+    }
+    input.classList.remove('is-invalid');
+
+    // 打开弹窗并显示加载
+    const modalEl = document.getElementById('accountResultModal');
+    const modal = new bootstrap.Modal(modalEl);
+    const body = document.getElementById('accountResultBody');
+    body.innerHTML = '<div class="text-center py-4"><span class="spinner-border spinner-border-sm me-2" role="status"></span>正在查询账号，若数据库不存在将自动采集（可能需要数秒）...</div>';
+    modal.show();
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>查询中';
+
+    // 带上当前选中的日期
+    const dateFilter = document.getElementById('dateFilter').value;
+    const params = new URLSearchParams({ wallet: wallet });
+    if (dateFilter) params.set('data_date', dateFilter);
+
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/query-account?' + params.toString(), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询失败');
+
+        const d = result.data;
+        const fromDb = result.source === 'db';
+        const polyUrl = `https://polymarket.com/profile/${d.proxy_wallet}`;
+        const displayName = d.user_name || fmtAddr(d.proxy_wallet);
+
+        body.innerHTML = `
+            <div class="mb-3">
+                <span class="badge ${fromDb ? 'bg-secondary' : 'bg-warning text-dark'} me-2">${fromDb ? '数据库已有数据' : '新采集并已保存'}</span>
+                <span class="badge bg-light text-dark border">数据日期: ${fmtJoinTime(d.data_date)}</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered align-middle mb-0">
+                    <tbody>
+                        <tr>
+                            <th class="bg-light" style="width:120px;">用户名</th>
+                            <td>
+                                <a href="${polyUrl}" target="_blank" rel="noopener" class="link-primary text-decoration-none">
+                                    ${displayName} <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                                </a>
+                                <span class="text-muted ms-2" style="font-size:0.75rem;font-family:monospace;">${fmtAddr(d.proxy_wallet)}</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">总预测数</th>
+                            <td>${fmtInt(d.total_predictions)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">生效持仓</th>
+                            <td>${fmtPositions(d.active_positions)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">总盈利</th>
+                            <td class="${profitClass(d.total_profit)}">${fmtMoney(d.total_profit)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">最高盈利</th>
+                            <td class="${profitClass(d.max_profit)}">${fmtMoney(d.max_profit)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">日ROI</th>
+                            <td><span class="ratio-badge ${roiClass(d.day_roi)}">${fmtROI(d.day_roi)}</span></td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">周ROI</th>
+                            <td><span class="ratio-badge ${roiClass(d.week_roi)}">${fmtROI(d.week_roi)}</span></td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">月ROI</th>
+                            <td><span class="ratio-badge ${roiClass(d.month_roi)}">${fmtROI(d.month_roi)}</span></td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">全部ROI</th>
+                            <td><span class="ratio-badge ${roiClass(d.all_roi)}" style="font-weight:600;">${fmtROI(d.all_roi)}</span></td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">加入时间</th>
+                            <td>${fmtJoinTime(d.join_time)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">浏览量</th>
+                            <td>${fmtInt(d.profile_views)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">近100单笔最大额</th>
+                            <td>${fmtMoney(d.max_trade_amount)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">核心中位金额</th>
+                            <td>${fmtMoney(d.core_median_amount)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>`;
+
+        // 刷新日期下拉框与列表（新采集数据后可能出现新日期）
+        await loadDates();
+        await loadEvents();
+    } catch (e) {
+        console.error('查询账号失败', e);
+        body.innerHTML = '<div class="alert alert-danger mb-0">查询失败: ' + e.message + '</div>';
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '查询';
+    }
+}
+
 // ── 初始化 ──
 document.addEventListener('DOMContentLoaded', () => {
     loadDates();
     loadEvents();
+    // 回车触发查询
+    document.getElementById('accountSearch').addEventListener('keydown', e => {
+        if (e.key === 'Enter') queryAccount();
+    });
 });
 </script>
 {% endblock %}
