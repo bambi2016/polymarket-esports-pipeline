@@ -937,28 +937,11 @@ async function toggleAccountStatus(wallet, status, event) {
     }
 }
 
-async function refreshFollowedAccount(wallet, event) {
+function refreshFollowedAccount(wallet, event) {
     if (event) event.stopPropagation();
-    const btn = event?.target?.closest('button');
-    const oldText = btn ? btn.textContent : '';
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = '刷新中...';
-    }
-    try {
-        const resp = await fetch('/api/followed-accounts/refresh?wallet=' + encodeURIComponent(wallet), { method: 'POST' });
-        const result = await resp.json();
-        if (result.code !== 0) throw new Error(result.msg || '刷新失败');
-        showStatus('账号已刷新');
-        await loadFollowedAccounts();
-    } catch (e) {
-        showStatus('刷新失败: ' + e.message, 'danger');
-    } finally {
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = oldText || '刷新';
-        }
-    }
+    fetch('/api/followed-accounts/refresh?wallet=' + encodeURIComponent(wallet), {
+        method: 'POST',
+    }).catch(() => {});
 }
 
 function updateSortIcons() {

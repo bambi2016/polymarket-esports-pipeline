@@ -21,6 +21,8 @@ _refresh_lock = threading.Lock()
 _refresh_task: Optional[Dict[str, Any]] = None
 _position_refresh_lock = threading.Lock()
 _position_refresh_task: Optional[Dict[str, Any]] = None
+_followed_account_refresh_lock = threading.Lock()
+_followed_account_refresh_wallets = set()
 """后台任务状态:
 {
     "status": "running" | "done" | "error",
@@ -666,6 +668,7 @@ async def followed_accounts_status(
 @router.post("/api/followed-accounts/refresh", tags=["followed_accounts"])
 async def followed_accounts_refresh(wallet: str = Query(..., description="钱包地址 0x...")):
     """刷新单个关注账号的完整跟单追踪指标。"""
+    lock_acquired = False
     try:
         from scripts.collect_leaderboard import _fetch_position_value, collect_single_account
         from src.utils.database import Database
@@ -674,6 +677,13 @@ async def followed_accounts_refresh(wallet: str = Query(..., description="钱包
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+
+        with _followed_account_refresh_lock:
+            if wallet in _followed_account_refresh_wallets:
+                return {"code": 0, "msg": "该账号正在刷新，已忽略重复请求", "data": {"wallet": wallet, "ignored": True}}
+            _followed_account_refresh_wallets.add(wallet)
+            lock_acquired = True
+
         followed = db.get_followed_account(wallet)
         if not followed:
             return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该关注账号"})
@@ -708,6 +718,10 @@ async def followed_accounts_refresh(wallet: str = Query(..., description="钱包
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+    finally:
+        if lock_acquired:
+            with _followed_account_refresh_lock:
+                _followed_account_refresh_wallets.discard(wallet)
 
 
 @router.post("/api/leaderboard-tracker/query-account", tags=["leaderboard_tracker"])
