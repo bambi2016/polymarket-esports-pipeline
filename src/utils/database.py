@@ -1004,6 +1004,27 @@ class Database:
         finally:
             conn.close()
 
+    def update_followed_account_note(self, proxy_wallet: str, note: str = "") -> bool:
+        """更新关注账号备注。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE followed_accounts
+                SET note = ?, updated_at = datetime('now')
+                WHERE proxy_wallet = ?
+            """, (note or "", wallet))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Update followed account note error: {e}")
+            return False
+        finally:
+            conn.close()
+
     def update_followed_account_refresh_info(self, proxy_wallet: str,
                                              user_name: str = "",
                                              x_username: str = "",

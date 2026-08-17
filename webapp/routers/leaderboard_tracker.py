@@ -671,6 +671,26 @@ async def followed_accounts_status(
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
+@router.post("/api/followed-accounts/note", tags=["followed_accounts"])
+async def followed_accounts_note(payload: Dict[str, Any] = Body(...)):
+    try:
+        from src.utils.database import Database
+
+        wallet = str(payload.get("wallet", "")).strip().lower()
+        note = str(payload.get("note", "")).strip()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+
+        db = Database()
+        ok = db.update_followed_account_note(wallet, note)
+        if not ok:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该关注账号"})
+        return {"code": 0, "msg": "备注已更新", "data": {"wallet": wallet, "note": note}}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
 @router.post("/api/followed-accounts/refresh", tags=["followed_accounts"])
 async def followed_accounts_refresh(wallet: str = Query(..., description="钱包地址 0x...")):
     """刷新单个关注账号的完整跟单追踪指标。"""

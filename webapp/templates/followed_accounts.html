@@ -258,6 +258,35 @@
         max-width: 126px;
         color: #475569;
     }
+    .note-cell-editor {
+        display: flex;
+        align-items: center;
+        gap: 0.28rem;
+        min-width: 0;
+    }
+    .note-cell-editor .note-view {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: none;
+    }
+    .note-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 26px;
+        padding: 0.12rem 0.3rem;
+        font-size: 0.72rem;
+    }
+    .note-edit-btn {
+        flex: 0 0 auto;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        font-size: 0.72rem;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
     .name-col { min-width: 198px; }
     .ratio-badge,
     .status-badge,
@@ -483,6 +512,7 @@
 let currentFollowedItems = [];
 let currentSort = { by: 'position_value', dir: 'desc' };
 let namePrivacyEnabled = false;
+let activeNoteEditCell = null;
 
 function fmtAddr(addr) {
     if (!addr) return '-';
@@ -509,6 +539,111 @@ function maskAccountName(name) {
 
 function displayAccountName(name) {
     return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function setNoteEditingState(cell, editing) {
+    if (!cell) return;
+    const view = cell.querySelector('.note-view');
+    const input = cell.querySelector('.note-input');
+    const button = cell.querySelector('.note-edit-btn');
+    if (!view || !input || !button) return;
+    cell.classList.toggle('editing', editing);
+    view.classList.toggle('d-none', editing);
+    input.classList.toggle('d-none', !editing);
+    button.innerHTML = editing ? '<i class="bi bi-check-lg"></i>' : '<i class="bi bi-pencil-square"></i>';
+    button.title = editing ? '确定' : '编辑';
+    button.setAttribute('aria-label', editing ? '确定' : '编辑');
+    button.classList.toggle('btn-outline-primary', !editing);
+    button.classList.toggle('btn-primary', editing);
+    if (editing) {
+        input.value = cell.dataset.originalNote || '';
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        activeNoteEditCell = cell;
+    } else if (activeNoteEditCell === cell) {
+        activeNoteEditCell = null;
+    }
+}
+
+function updateNoteView(cell, note) {
+    const view = cell.querySelector('.note-view');
+    const input = cell.querySelector('.note-input');
+    const text = String(note || '');
+    const display = text || '-';
+    if (view) {
+        view.textContent = display;
+        view.title = display;
+    }
+    if (input) input.value = text;
+}
+
+document.addEventListener('pointerdown', (event) => {
+    if (!activeNoteEditCell) return;
+    if (activeNoteEditCell.contains(event.target)) return;
+    setNoteEditingState(activeNoteEditCell, false);
+}, true);
+
+function handleNoteInputKeydown(input, event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const cell = input.closest('.note-cell-editor');
+        const button = cell ? cell.querySelector('.note-edit-btn') : null;
+        if (button) toggleNoteEdit(button, event);
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        const cell = input.closest('.note-cell-editor');
+        if (cell) setNoteEditingState(cell, false);
+    }
+}
+
+function toggleNoteEdit(button, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const cell = button.closest('.note-cell-editor');
+    if (!cell) return;
+    const editing = cell.classList.contains('editing');
+    if (!editing) {
+        setNoteEditingState(cell, true);
+        return;
+    }
+    saveNoteEdit(cell, button);
+}
+
+async function saveNoteEdit(cell, button) {
+    const wallet = String(cell?.dataset?.wallet || '').trim();
+    const input = cell.querySelector('.note-input');
+    const original = String(cell?.dataset?.originalNote || '').trim();
+    const next = String(input?.value || '').trim();
+    if (!wallet) return;
+    if (next === original) {
+        setNoteEditingState(cell, false);
+        return;
+    }
+
+    const oldHtml = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        const resp = await fetch('/api/followed-accounts/note', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ wallet, note: next }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '备注更新失败');
+        cell.dataset.originalNote = next;
+        updateNoteView(cell, next);
+        button.disabled = false;
+        setNoteEditingState(cell, false);
+        showStatus(result.msg || '备注已更新');
+        loadFollowedAccounts().catch(() => {});
+    } catch (e) {
+        button.disabled = false;
+        button.innerHTML = oldHtml || '<i class="bi bi-pencil-square"></i>';
+        showStatus('备注更新失败: ' + e.message, 'danger');
+    }
 }
 
 function toggleNamePrivacy() {
@@ -635,6 +770,20 @@ function fmtSource(source) {
     return '<span class="source-badge source-tracker">跟单追踪</span>';
 }
 
+function renderNoteCell(wallet, note) {
+    const noteText = String(note || '');
+    const safeWallet = safeText(wallet || '');
+    const safeNoteValue = safeText(noteText);
+    const safeNoteDisplay = safeText(noteText || '-');
+    return `<td>
+        <div class="note-cell-editor" data-wallet="${safeWallet}" data-original-note="${safeNoteValue}">
+            <span class="note-view note-text" title="${safeNoteDisplay}">${safeNoteDisplay}</span>
+            <input type="text" class="form-control form-control-sm note-input d-none" value="${safeNoteValue}" placeholder="备注" onkeydown="handleNoteInputKeydown(this, event)">
+            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn" title="编辑" aria-label="编辑" onclick="toggleNoteEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
+        </div>
+    </td>`;
+}
+
 function parseOptionalInt(id) {
     const v = document.getElementById(id).value;
     if (v === '' || v == null) return null;
@@ -759,7 +908,6 @@ function renderFollowedRows(items) {
         const accountName = String(item.user_name || '').replace(/^@+/, '');
         const safeName = safeText(displayAccountName(name));
         const safeAccountName = safeText(accountName);
-        const safeNote = safeText(item.note || '-');
         const polyUrl = 'https://polymarket.com/profile/' + encodeURIComponent(wallet);
         const avatar = item.profile_image
             ? `<img class="follow-avatar" src="${safeText(item.profile_image)}" alt="">`
@@ -795,7 +943,7 @@ function renderFollowedRows(items) {
                 </span>
             </td>
             <td>${fmtSource(item.source)}</td>
-            <td><span class="note-text" title="${safeNote}">${safeNote}</span></td>
+            ${renderNoteCell(wallet, item.note)}
             <td>${fmtDateTime(item.followed_at)}</td>
             <td>${fmtDateTime(item.refresh_at)}</td>
             <td>${fmtInt(item.total_predictions)}</td>
