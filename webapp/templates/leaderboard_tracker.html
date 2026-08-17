@@ -80,13 +80,13 @@
         overflow-x: auto;
     }
     .tracker-table {
-        min-width: 1768px;
+        min-width: 1730px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
     }
     .tracker-table col.col-rank { width: 46px; }
-    .tracker-table col.col-name { width: 258px; }
+    .tracker-table col.col-name { width: 220px; }
     .tracker-table col.col-number { width: 96px; }
     .tracker-table col.col-money { width: 106px; }
     .tracker-table col.col-roi { width: 88px; }
@@ -258,6 +258,9 @@
     }
     .user-link {
         font-size: 0.8rem;
+        max-width: 15ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
         white-space: nowrap;
         display: inline-block;
         vertical-align: middle;
@@ -281,7 +284,7 @@
         border-color: #00317c;
         color: #fff;
     }
-    .name-col { min-width: 230px; }
+    .name-col { min-width: 198px; }
     .profit-pos { color: #155724; font-weight: 600; }
     .profit-neg { color: #721c24; }
     .sortable {

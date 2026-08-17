@@ -52,14 +52,14 @@
         overflow-x: auto;
     }
     .follow-table {
-        min-width: 2106px;
+        min-width: 2068px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
     }
     .follow-table col.col-rank { width: 46px; }
     .follow-table col.col-status { width: 76px; }
-    .follow-table col.col-name { width: 258px; }
+    .follow-table col.col-name { width: 220px; }
     .follow-table col.col-source { width: 96px; }
     .follow-table col.col-note { width: 138px; }
     .follow-table col.col-date { width: 116px; }
@@ -209,6 +209,9 @@
     }
     .follow-name {
         font-size: 0.8rem;
+        max-width: 15ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
         white-space: nowrap;
         display: inline-block;
         vertical-align: middle;
@@ -236,7 +239,7 @@
         max-width: 126px;
         color: #475569;
     }
-    .name-col { min-width: 230px; }
+    .name-col { min-width: 198px; }
     .ratio-badge,
     .status-badge,
     .source-badge {

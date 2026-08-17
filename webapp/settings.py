@@ -30,7 +30,7 @@ SCHEDULED_COLLECT_GAMES = ["lol", "dota2", "cs2"]
 ENABLE_FOLLOWED_POSITION_MONITOR = True
 FOLLOWED_POSITION_MONITOR_INTERVAL_MINS = 30
 # 触发阈值：abs(本次持仓价值 - 上次持仓价值) >= max_profit * 0.1
-FOLLOWED_POSITION_ALERT_RATIO = 0.0000001
+FOLLOWED_POSITION_ALERT_RATIO = 0.1
 
 # 邮箱配置：也可通过环境变量覆盖，多个收件人用英文逗号分隔
 EMAIL_SMTP_HOST = os.getenv("POLY_EMAIL_SMTP_HOST", "smtp.qq.com")
