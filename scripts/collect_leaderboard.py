@@ -18,11 +18,12 @@ import html
 import re
 import smtplib
 import time
-from datetime import date, datetime
+from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
+from zoneinfo import ZoneInfo
 
 import requests
 
@@ -39,6 +40,12 @@ USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"  # 用户统计
 PERIOD_TAG_LABELS = {"day": "日排行", "week": "周排行", "month": "月排行"}
 PROFILE_PAGE_BASE = "https://polymarket.com/zh/@{}"
 LATEST_INSERT_ALERT_SUBJECT = "polymarket跟单追踪最新插入账号符合条件，请跟进"
+BEIJING_TZ = ZoneInfo("Asia/Shanghai")
+
+
+def beijing_today() -> str:
+    """返回严格按北京时间计算的日期 YYYY-MM-DD。"""
+    return datetime.now(BEIJING_TZ).date().isoformat()
 
 
 # ── 基础 API 调用 ────────────────────────────────────────────────
@@ -558,7 +565,7 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     if not wallet.startswith("0x"):
         return None
 
-    today = date.today().isoformat()
+    today = beijing_today()
     print(f"=== 单账号查询采集 [{wallet}] ===")
 
     # 1. 拉取四个周期的排行数据
@@ -628,7 +635,7 @@ def run_collect(
         top_n_week: 周排名查询前多少个用户
         top_n_month: 月排名查询前多少个用户
     """
-    today = date.today().isoformat()
+    today = beijing_today()
     print(f"=== 热门跟单账号追踪 数据采集 [{today}] ===")
     print(f"    日排名前 {top_n_day}  → 周排名前 {top_n_week}  → 月排名前 {top_n_month}")
 

@@ -6,7 +6,7 @@
 
 import threading
 import traceback
-from datetime import date, datetime
+from datetime import datetime
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
@@ -63,6 +63,7 @@ async def followed_accounts_page(request: Request):
 @router.get("/api/leaderboard-tracker/list", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_list(
     data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，为空则返回最新日期"),
+    user_name: str = Query(default="", description="用户名关键词"),
     sort_by: str = Query(default="day_roi", description="排序字段: day_roi/week_roi/month_roi/all_roi"),
     sort_dir: str = Query(default="desc", description="排序方向: asc/desc"),
     limit: int = Query(default=200, ge=1, le=500),
@@ -97,8 +98,10 @@ async def leaderboard_tracker_list(
 ):
     """获取跟单账号列表"""
     try:
+        user_name = (user_name or "").strip().lstrip("@")
         data = stats_service.get_leaderboard_trackers(
             data_date=data_date,
+            user_name=user_name,
             sort_by=sort_by,
             sort_dir=sort_dir,
             limit=limit,
@@ -467,6 +470,7 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
                                  offset: int = Query(default=0, ge=0),
                                  sort_by: str = Query(default="position_value", description="排序字段"),
                                  sort_dir: str = Query(default="desc", description="排序方向 asc/desc"),
+                                 user_name: str = Query(default="", description="用户名关键词"),
                                  status: str = Query(default="", description="状态 enabled/disabled"),
                                  source: str = Query(default="", description="关注来源"),
                                  note: str = Query(default="", description="备注关键词"),
@@ -503,11 +507,13 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
     try:
         from src.utils.database import Database
         db = Database()
+        user_name = (user_name or "").strip().lstrip("@")
         data = db.list_followed_accounts(
             limit=limit,
             offset=offset,
             sort_by=sort_by,
             sort_dir=sort_dir,
+            user_name=user_name,
             status=status,
             source=source,
             note=note,
@@ -734,7 +740,7 @@ async def leaderboard_tracker_query_account(
     数据库中不存在该账号时，自动调用采集接口获取数据并保存到数据库。
     """
     try:
-        from scripts.collect_leaderboard import collect_single_account
+        from scripts.collect_leaderboard import beijing_today, collect_single_account
         from src.utils.database import Database
 
         db = Database()
@@ -761,7 +767,7 @@ async def leaderboard_tracker_query_account(
         db.insert_leaderboard_trackers([entry])
 
         # 4. 从数据库重新查询（确保返回格式一致）
-        today = date.today().isoformat()
+        today = beijing_today()
         record = db.get_leaderboard_tracker(wallet, today)
         if record:
             return {"code": 0, "data": _fmt_leaderboard_record(record), "source": "api"}

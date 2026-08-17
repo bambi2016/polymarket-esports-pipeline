@@ -369,6 +369,7 @@ class StatsService:
     def get_leaderboard_trackers(
         self,
         data_date: str = "",
+        user_name: str = "",
         sort_by: str = "day_roi",
         sort_dir: str = "desc",
         limit: int = 200,
@@ -436,6 +437,9 @@ class StatsService:
             conditions = ["data_date = ?"]
             params: list = [data_date]
 
+            if user_name:
+                conditions.append("user_name LIKE ?")
+                params.append(f"%{user_name}%")
             if pred_min is not None:
                 conditions.append("total_predictions >= ?")
                 params.append(pred_min)

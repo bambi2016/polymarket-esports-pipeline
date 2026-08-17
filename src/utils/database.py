@@ -1143,6 +1143,7 @@ class Database:
 
     def list_followed_accounts(self, limit: int = 200, offset: int = 0,
                                sort_by: str = "position_value", sort_dir: str = "desc",
+                               user_name: str = "",
                                status: str = "", source: str = "", note: str = "",
                                followed_after: str = "", followed_before: str = "",
                                refresh_after: str = "", refresh_before: str = "",
@@ -1168,6 +1169,9 @@ class Database:
         try:
             conditions = []
             params: list = []
+            if user_name:
+                conditions.append("COALESCE(NULLIF(lt.user_name, ''), fa.user_name, '') LIKE ?")
+                params.append(f"%{user_name}%")
             if status in ("enabled", "disabled"):
                 conditions.append("fa.status = ?")
                 params.append(status)

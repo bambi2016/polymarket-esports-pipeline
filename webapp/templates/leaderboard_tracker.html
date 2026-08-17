@@ -126,6 +126,13 @@
         gap: 0.5rem;
         min-height: 50px;
     }
+    .name-filter-cell .form-control {
+        min-width: 0;
+        min-height: 24px;
+        padding: 0.12rem 0.3rem;
+        border-radius: 6px;
+        font-size: 0.68rem;
+    }
     .name-privacy-toggle {
         min-width: 52px;
         padding: 0.14rem 0.42rem;
@@ -395,12 +402,13 @@
             </colgroup>
             <thead>
                 <tr class="filter-row">
-                    <th colspan="2">
+                    <th>
+                        <span class="result-count" id="queryResultCount">查询结果：5</span>
+                    </th>
+                    <th>
                         <div class="name-filter-cell">
-                            <span class="result-count" id="queryResultCount">查询结果：5</span>
-                            <button class="btn btn-sm btn-outline-secondary name-privacy-toggle" type="button" id="trackerNamePrivacyBtn" onclick="toggleNamePrivacy()">
-                                加密
-                            </button>
+                            <input type="text" class="form-control form-control-sm" id="trackerUserNameFilter" placeholder="用户名" onkeydown="if(event.key==='Enter') loadEvents()">
+                            <button class="btn btn-sm btn-outline-secondary name-privacy-toggle" type="button" id="trackerNamePrivacyBtn" onclick="toggleNamePrivacy()">加密</button>
                         </div>
                     </th>
                     <th>
@@ -1094,6 +1102,8 @@ function collectFilters() {
     if (viewsMax != null) filters.views_max = viewsMax;
     const trackerTag = document.getElementById('trackerTag').value;
     if (trackerTag) filters.tracker_tag = trackerTag;
+    const userName = (document.getElementById('trackerUserNameFilter').value || '').trim();
+    if (userName) filters.user_name = userName;
     return filters;
 }
 
@@ -1106,7 +1116,7 @@ function resetFilters() {
         'minMonthRoi', 'maxMonthRoi', 'minAllRoi', 'maxAllRoi',
         'minMaxTradeAmount', 'maxMaxTradeAmount',
         'minCoreMedianAmount', 'maxCoreMedianAmount',
-        'joinAfter', 'joinBefore', 'viewsMin', 'viewsMax', 'trackerTag',
+        'joinAfter', 'joinBefore', 'viewsMin', 'viewsMax', 'trackerTag', 'trackerUserNameFilter',
     ].forEach(id => document.getElementById(id).value = '');
     loadEvents();
 }
@@ -1310,7 +1320,7 @@ async function pollPositionRefreshStatus({ button, oldHtml, reload, show }) {
 
 // ── 排序 ──
 function updateSortIcons() {
-    document.querySelectorAll('.sortable i').forEach(i => i.className = 'bi bi-arrow-down-up');
+    document.querySelectorAll('[id^="sortIcon-"]').forEach(i => i.className = 'bi bi-arrow-down-up');
     const icon = document.getElementById('sortIcon-' + currentSort.by);
     if (icon) {
         icon.className = currentSort.dir === 'desc' ? 'bi bi-arrow-down' : 'bi bi-arrow-up';
