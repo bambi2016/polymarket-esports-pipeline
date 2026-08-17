@@ -308,15 +308,15 @@ def _run_position_refresh_task(accounts: list):
 
 @router.post("/api/leaderboard-tracker/refresh", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_refresh(
-    top_n_day: int = Query(default=40, ge=1, le=500, description="日排名查询前多少个用户"),
-    top_n_week: int = Query(default=100, ge=1, le=500, description="星期排名查询前多少个用户"),
-    top_n_month: int = Query(default=150, ge=1, le=500, description="月排名查询前多少个用户"),
+    top_n_day: int = Query(default=80, ge=1, le=500, description="日排名查询前多少个用户"),
+    top_n_week: int = Query(default=20, ge=1, le=500, description="星期排名查询前多少个用户"),
+    top_n_month: int = Query(default=20, ge=1, le=500, description="月排名查询前多少个用户"),
 ):
     """提交后台刷新任务（异步，立即返回）"""
     global _refresh_task
 
     # 检查是否已有任务在运行
-    if _refresh_task is not None and _refresh_task.get("status") == "running":
+    if (_refresh_task is not None and _refresh_task.get("status") == "running") or _refresh_lock.locked():
         return JSONResponse(status_code=409, content={
             "code": 1,
             "msg": "任务正在进行中，请稍后再试",
@@ -368,12 +368,7 @@ def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int):
     """后台执行刷新任务"""
     global _refresh_task
     try:
-        from scripts.collect_leaderboard import run_collect
-        from src.utils.database import Database
-
-        db = Database()
-        result = run_collect(
-            db=db,
+        result = run_leaderboard_tracker_refresh_once(
             top_n_day=top_n_day,
             top_n_week=top_n_week,
             top_n_month=top_n_month,
@@ -386,6 +381,33 @@ def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int):
         _refresh_task["status"] = "error"
         _refresh_task["error_msg"] = str(e)
         _refresh_task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+def run_leaderboard_tracker_refresh_once(
+    top_n_day: int = 80,
+    top_n_week: int = 20,
+    top_n_month: int = 20,
+) -> Dict[str, Any]:
+    """同步执行一次跟单追踪刷新，供接口后台线程和定时任务共用。"""
+    from scripts.collect_leaderboard import run_collect
+    from src.utils.database import Database
+
+    if not _refresh_lock.acquire(blocking=False):
+        return {
+            "status": "busy",
+            "success": False,
+            "msg": "任务正在进行中，请稍后再试",
+        }
+    try:
+        db = Database()
+        return run_collect(
+            db=db,
+            top_n_day=top_n_day,
+            top_n_week=top_n_week,
+            top_n_month=top_n_month,
+        )
+    finally:
+        _refresh_lock.release()
 
 
 def _fmt_leaderboard_record(record: Dict) -> Dict:

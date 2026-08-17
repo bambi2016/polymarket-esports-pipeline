@@ -16,8 +16,11 @@ Polymarket 热门跟单账号追踪 数据采集脚本
 import argparse
 import html
 import re
+import smtplib
 import time
 from datetime import date, datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 from typing import Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
 
@@ -35,6 +38,7 @@ ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交�
 USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"  # 用户统计（总预测数/最大盈利/浏览量/加入时间）
 PERIOD_TAG_LABELS = {"day": "日排行", "week": "周排行", "month": "月排行"}
 PROFILE_PAGE_BASE = "https://polymarket.com/zh/@{}"
+LATEST_INSERT_ALERT_SUBJECT = "polymarket跟单追踪最新插入账号符合条件，请跟进"
 
 
 # ── 基础 API 调用 ────────────────────────────────────────────────
@@ -142,6 +146,99 @@ def _format_tracker_tags(periods: List[str], is_new: bool) -> str:
     if is_new:
         tags.append("最新插入")
     return "，".join(tags)
+
+
+def _is_latest_insert_alert_candidate(entry: Dict) -> bool:
+    tags = str(entry.get("tracker_tags") or "")
+    return (
+        "最新插入" in tags
+        and int(entry.get("active_positions") or 0) < 6
+        and int(entry.get("profile_views") or 0) < 8000
+        and float(entry.get("day_roi") or 0) > 0.05
+        and float(entry.get("week_roi") or 0) > 0.05
+        and float(entry.get("month_roi") or 0) > 0.05
+        and float(entry.get("all_roi") or 0) > 0.05
+        and float(entry.get("position_value") or 0) > 8000
+    )
+
+
+def _send_latest_insert_alert_email(entries: List[Dict]) -> bool:
+    if not entries:
+        return False
+    try:
+        from webapp.settings import (
+            EMAIL_AUTH_CODE,
+            EMAIL_RECIPIENTS,
+            EMAIL_SENDER,
+            EMAIL_SMTP_HOST,
+            EMAIL_SMTP_PORT,
+            EMAIL_USE_SSL,
+        )
+    except Exception as exc:
+        print(f"  [WARN] 邮件配置加载失败，跳过最新插入账号提醒: {exc}")
+        return False
+
+    if not (EMAIL_SMTP_HOST and EMAIL_SENDER and EMAIL_AUTH_CODE and EMAIL_RECIPIENTS):
+        print("  [WARN] 邮件配置不完整，跳过最新插入账号提醒")
+        return False
+
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = LATEST_INSERT_ALERT_SUBJECT
+    msg["From"] = EMAIL_SENDER
+    msg["To"] = ", ".join(EMAIL_RECIPIENTS)
+    msg.attach(MIMEText(_build_latest_insert_alert_html(entries), "html", "utf-8"))
+
+    if EMAIL_USE_SSL:
+        smtp = smtplib.SMTP_SSL(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT, timeout=20)
+    else:
+        smtp = smtplib.SMTP(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT, timeout=20)
+        smtp.starttls()
+    try:
+        smtp.login(EMAIL_SENDER, EMAIL_AUTH_CODE)
+        smtp.sendmail(EMAIL_SENDER, EMAIL_RECIPIENTS, msg.as_string())
+        return True
+    finally:
+        smtp.quit()
+
+
+def _build_latest_insert_alert_html(entries: List[Dict]) -> str:
+    rows = []
+    for entry in entries:
+        user_name = html.escape(str(entry.get("user_name") or ""))
+        wallet = str(entry.get("proxy_wallet") or "").lower()
+        profile_url = html.escape(f"https://polymarket.com/zh/profile/{wallet}")
+        rows.append(
+            "<tr>"
+            f"<td>{user_name}</td>"
+            f"<td>{int(entry.get('active_positions') or 0)}</td>"
+            f"<td>{int(entry.get('profile_views') or 0):,}</td>"
+            f"<td>{_format_email_percent(float(entry.get('day_roi') or 0))}</td>"
+            f"<td>{_format_email_percent(float(entry.get('week_roi') or 0))}</td>"
+            f"<td>{_format_email_percent(float(entry.get('month_roi') or 0))}</td>"
+            f"<td>{_format_email_percent(float(entry.get('all_roi') or 0))}</td>"
+            f"<td>{float(entry.get('position_value') or 0):,.2f}</td>"
+            f'<td><a href="{profile_url}">{profile_url}</a></td>'
+            f"<td>{html.escape(str(entry.get('tracker_tags') or ''))}</td>"
+            "</tr>"
+        )
+    return (
+        "<html><body>"
+        "<p>以下“最新插入”的跟单追踪账号符合关注条件，请跟进：</p>"
+        "<table border='1' cellpadding='6' cellspacing='0' "
+        "style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;'>"
+        "<thead><tr>"
+        "<th>账号名</th><th>生效持仓</th><th>总浏览量</th>"
+        "<th>t收益</th><th>z收益</th><th>y收益</th><th>q收益</th>"
+        "<th>持仓价值</th><th>账号地址</th><th>标签</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody>"
+        "</table>"
+        "</body></html>"
+    )
+
+
+def _format_email_percent(value: float) -> str:
+    return f"{value * 100:.2f}%"
 
 
 def _build_entry(item: Dict, time_period: str) -> Dict:
@@ -643,6 +740,23 @@ def run_collect(
               f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}")
 
     # 写入数据库
+    latest_insert_alert_candidates = [
+        entry for entry in final_users if _is_latest_insert_alert_candidate(entry)
+    ]
+    latest_insert_alert_email_sent = False
+    if latest_insert_alert_candidates:
+        print(
+            "\n  → 最新插入账号提醒候选: "
+            f"{len(latest_insert_alert_candidates)} 人，准备发送邮件..."
+        )
+        try:
+            latest_insert_alert_email_sent = _send_latest_insert_alert_email(
+                latest_insert_alert_candidates
+            )
+            print("  → 最新插入账号提醒邮件: " + ("已发送" if latest_insert_alert_email_sent else "未发送"))
+        except Exception as e:
+            print(f"  [WARN] 最新插入账号提醒邮件发送失败: {e}")
+
     inserted = 0
     updated = 0
     if db:
@@ -656,6 +770,8 @@ def run_collect(
         "inserted": inserted,
         "updated": updated,
         "data_date": today,
+        "latest_insert_alert_candidates": len(latest_insert_alert_candidates),
+        "latest_insert_alert_email_sent": latest_insert_alert_email_sent,
         "success": True,
     }
     print(f"\n=== 采集完成: {result} ===")

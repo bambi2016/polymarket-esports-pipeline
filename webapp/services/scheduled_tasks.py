@@ -36,6 +36,14 @@ class ScheduledTaskManager:
         self._register_defaults()
 
     def _register_defaults(self):
+        self.register(ScheduledTask(
+            id="leaderboard_tracker_refresh",
+            name="热门跟单账号追踪刷新",
+            description="定时执行热门跟单账号追踪刷新，拉取最新榜单数据并在入库前发送最新插入账号提醒。",
+            default_cron="*/30 * * * *",
+            enabled=True,
+            runner=self._run_leaderboard_tracker_refresh,
+        ))
         if self.followed_position_monitor:
             self.register(ScheduledTask(
                 id="followed_position_monitor",
@@ -45,6 +53,21 @@ class ScheduledTaskManager:
                 enabled=bool(self.followed_position_monitor.enabled),
                 runner=self.followed_position_monitor.run_once,
             ))
+
+    @staticmethod
+    def _run_leaderboard_tracker_refresh() -> Dict[str, Any]:
+        from webapp.routers.leaderboard_tracker import run_leaderboard_tracker_refresh_once
+
+        result = run_leaderboard_tracker_refresh_once(
+            top_n_day=80,
+            top_n_week=20,
+            top_n_month=20,
+        )
+        if result.get("status") == "busy":
+            return result
+        output = {**result}
+        output["status"] = "ok" if result.get("success") else "error"
+        return output
 
     def register(self, task: ScheduledTask):
         self._tasks[task.id] = task
