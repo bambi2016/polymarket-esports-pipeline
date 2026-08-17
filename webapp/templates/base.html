@@ -79,6 +79,41 @@
         .badge-status.running { background: #cce5ff; color: #004085; }
         .badge-status.success { background: #d4edda; color: #155724; }
         .badge-status.failed  { background: #f8d7da; color: #721c24; }
+        .btn:not(.btn-close) {
+            transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+        }
+        .btn-primary:not(:disabled):not(.disabled):hover {
+            background-color: #003b95;
+            border-color: #00317c;
+            color: #fff;
+        }
+        .btn-success:not(:disabled):not(.disabled):hover {
+            background-color: #0f5132;
+            border-color: #0a3622;
+            color: #fff;
+        }
+        .btn-secondary:not(:disabled):not(.disabled):hover {
+            background-color: #343a40;
+            border-color: #212529;
+            color: #fff;
+        }
+        .btn-danger:not(:disabled):not(.disabled):hover {
+            background-color: #8f1522;
+            border-color: #78111d;
+            color: #fff;
+        }
+        .btn-outline-primary:not(:disabled):not(.disabled):hover,
+        .btn-outline-secondary:not(:disabled):not(.disabled):hover,
+        .btn-outline-success:not(:disabled):not(.disabled):hover {
+            background-color: #003b95;
+            border-color: #00317c;
+            color: #fff;
+        }
+        .btn-outline-danger:not(:disabled):not(.disabled):hover {
+            background-color: #8f1522;
+            border-color: #78111d;
+            color: #fff;
+        }
         /* ── 响应式 ── */
         @media (max-width: 768px) {
             .sidebar { transform: translateX(-100%); }

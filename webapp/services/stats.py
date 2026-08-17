@@ -526,10 +526,18 @@ class StatsService:
             ).fetchone()
             total = count_row["cnt"] if count_row else 0
 
+            if sort_by == "day_roi" and dir_sql == "DESC":
+                order_sql = (
+                    "CASE WHEN tracker_tags LIKE '%最新插入%' THEN 0 ELSE 1 END ASC, "
+                    "day_roi DESC, all_roi DESC"
+                )
+            else:
+                order_sql = f"{sort_by} {dir_sql}"
+
             items = conn.execute(
                 f"""SELECT * FROM leaderboard_trackers
                     WHERE {where_sql}
-                    ORDER BY {sort_by} {dir_sql}
+                    ORDER BY {order_sql}
                     LIMIT ? OFFSET ?""",
                 tuple(params) + (limit, offset),
             ).fetchall()

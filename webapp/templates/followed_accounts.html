@@ -59,7 +59,7 @@
     }
     .follow-table col.col-rank { width: 46px; }
     .follow-table col.col-status { width: 76px; }
-    .follow-table col.col-name { width: 160px; }
+    .follow-table col.col-name { width: 178px; }
     .follow-table col.col-source { width: 96px; }
     .follow-table col.col-note { width: 138px; }
     .follow-table col.col-date { width: 116px; }
@@ -112,13 +112,16 @@
         cursor: pointer;
     }
     .action-number:hover {
-        border-color: #b6d4fe;
-        background: #eef6ff;
-        color: #0d6efd;
+        border-color: #00317c;
+        background: #003b95;
+        color: #fff;
     }
     .action-number i {
         color: #64748b;
         font-size: 0.6rem;
+    }
+    .action-number:hover i {
+        color: #fff;
     }
     .action-menu {
         position: absolute;
@@ -153,19 +156,25 @@
         color: #dc3545;
     }
     .action-menu button:hover {
-        background: #f3f4f6;
-        color: #0d6efd;
+        background: #003b95;
+        color: #fff;
     }
     .action-menu button.danger:hover {
-        background: #fff1f2;
-        color: #dc3545;
+        background: #8f1522;
+        color: #fff;
     }
     .follow-account {
         display: inline-flex;
         align-items: center;
         gap: 0.35rem;
-        max-width: 150px;
+        max-width: 128px;
         vertical-align: middle;
+    }
+    .account-name-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+        max-width: 172px;
     }
     .follow-avatar {
         width: 22px;
@@ -184,8 +193,27 @@
         vertical-align: middle;
     }
     .follow-name {
-        max-width: 96px;
+        max-width: 62px;
         font-size: 0.8rem;
+    }
+    .copy-profile-btn {
+        width: 20px;
+        height: 20px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #d7e3f3;
+        border-radius: 5px;
+        background: #fff;
+        color: #64748b;
+        padding: 0;
+        font-size: 0.68rem;
+        flex: 0 0 auto;
+    }
+    .copy-profile-btn:hover {
+        background: #003b95;
+        border-color: #00317c;
+        color: #fff;
     }
     .note-text {
         max-width: 126px;
@@ -230,8 +258,9 @@
         font-size: 0.74rem;
     }
     .position-refresh-btn:hover {
-        background: #e7f1ff;
-        border-color: #9ec5fe;
+        background: #003b95;
+        border-color: #00317c;
+        color: #fff;
     }
     .position-refresh-btn:disabled {
         opacity: 0.62;
@@ -257,7 +286,7 @@
             <span class="follow-count" id="followCount">共 0 个账号</span>
         </div>
         <div class="follow-actions">
-            <button class="btn btn-sm btn-primary" type="button" onclick="loadFollowedAccounts()">筛选</button>
+            <button class="btn btn-sm btn-primary" type="button" onclick="loadFollowedAccounts()">查询</button>
             <button class="btn btn-sm btn-secondary" type="button" onclick="resetFilters()">重置</button>
             <button class="btn btn-sm btn-success" type="button" onclick="openAddModal()">
                 <i class="bi bi-plus-lg me-1"></i>新增账号
@@ -428,6 +457,54 @@ function safeText(v) {
         '"': '&quot;',
         "'": '&#39;',
     }[ch]));
+}
+
+async function copyTextToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
+}
+
+async function copyProfileUrl(wallet, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const url = 'https://polymarket.com/zh/profile/' + encodeURIComponent(wallet || '');
+    try {
+        await copyTextToClipboard(url);
+        showStatus('已复制账号地址', 'success', { id: 'copyProfileUrl' });
+    } catch (e) {
+        showStatus('复制失败: ' + e.message, 'danger', { id: 'copyProfileUrl' });
+    }
+}
+
+async function copyAccountName(button, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const accountName = String(button?.dataset?.accountName || '').trim().replace(/^@+/, '');
+    if (!accountName) {
+        showStatus('当前账号没有可复制的账号名', 'warning', { id: 'copyAccountName' });
+        return;
+    }
+    try {
+        await copyTextToClipboard(accountName);
+        showStatus('已复制账号名', 'success', { id: 'copyAccountName' });
+    } catch (e) {
+        showStatus('复制失败: ' + e.message, 'danger', { id: 'copyAccountName' });
+    }
 }
 
 function fmtDate(t) {
@@ -605,7 +682,9 @@ async function loadFollowedAccounts() {
         tbody.innerHTML = items.map((item, idx) => {
             const wallet = item.proxy_wallet || '';
             const name = item.user_name || fmtAddr(wallet);
+            const accountName = String(item.user_name || '').replace(/^@+/, '');
             const safeName = safeText(name);
+            const safeAccountName = safeText(accountName);
             const safeNote = safeText(item.note || '-');
             const polyUrl = 'https://polymarket.com/profile/' + encodeURIComponent(wallet);
             const avatar = item.profile_image
@@ -626,11 +705,19 @@ async function loadFollowedAccounts() {
                 </td>
                 <td>${fmtStatus(item.status)}</td>
                 <td class="name-col">
-                    <a href="${polyUrl}" target="_blank" rel="noopener" class="follow-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
-                        ${avatar}
-                        <span class="follow-name">${safeName}</span>
-                        <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
-                    </a>
+                    <span class="account-name-wrap">
+                        <a href="${polyUrl}" target="_blank" rel="noopener" class="follow-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
+                            ${avatar}
+                            <span class="follow-name">${safeName}</span>
+                            <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                        </a>
+                        <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${wallet}', event)">
+                            <i class="bi bi-copy"></i>
+                        </button>
+                        <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="copyAccountName(this, event)">
+                            <i class="bi bi-at"></i>
+                        </button>
+                    </span>
                 </td>
                 <td>${fmtSource(item.source)}</td>
                 <td><span class="note-text" title="${safeNote}">${safeNote}</span></td>
