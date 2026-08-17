@@ -130,7 +130,7 @@ class FollowedPositionMonitor:
         alert_required = (
             previous_value is not None
             and threshold > 0
-            and abs(delta_value) >= threshold
+            and delta_value >= threshold
         )
         history_id = db.insert_followed_position_history({
             "proxy_wallet": wallet,
