@@ -390,13 +390,15 @@ class StatsService:
         min_max_profit: Optional[float] = None,
         max_max_profit: Optional[float] = None,
         join_after: str = "",
+        join_before: str = "",
+        views_min: Optional[int] = None,
         views_max: Optional[int] = None,
         min_max_trade_amount: Optional[float] = None,
         max_max_trade_amount: Optional[float] = None,
         min_core_median_amount: Optional[float] = None,
         max_core_median_amount: Optional[float] = None,
     ) -> Dict[str, Any]:
-        """获取跟单账号列表（支持范围/最小值/加入时间/浏览量上限筛选）"""
+        """获取跟单账号列表（支持数值、加入时间、浏览量范围筛选）"""
         conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         try:
@@ -480,9 +482,14 @@ class StatsService:
                 conditions.append("max_profit <= ?")
                 params.append(max_max_profit)
             if join_after:
-                # join_time 为 ISO 字符串，按前缀比较即可
-                conditions.append("join_time >= ?")
+                conditions.append("substr(join_time, 1, 10) >= ?")
                 params.append(join_after)
+            if join_before:
+                conditions.append("substr(join_time, 1, 10) <= ?")
+                params.append(join_before)
+            if views_min is not None:
+                conditions.append("profile_views >= ?")
+                params.append(views_min)
             if views_max is not None:
                 conditions.append("profile_views <= ?")
                 params.append(views_max)
