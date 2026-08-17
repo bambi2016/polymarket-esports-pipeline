@@ -10,7 +10,7 @@ Polymarket 热门跟单账号追踪 数据采集脚本
 3. 对每个候选用户，通过带 user 参数的 leaderboard 接口补全其他周期的数据
    - 即：日排名筛选出的用户，补全周/月/全部ROI；周筛选出的补全日/月/全部ROI，等
 4. 拉取用户统计（user-stats 接口：total_predictions/max_profit/views/joinDate）、持仓统计（positions 接口）、活动数据（activity 接口）
-5. 写入数据库，一天执行多次则先删除当天数据再写入
+5. 写入数据库时对已有账号更新、对新增账号插入，并标记入选来源/最新插入标签
 """
 
 import argparse
@@ -30,6 +30,7 @@ MIN_ROI = 0.03  # 最小 ROI 3%
 ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
 ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交易记录）
 USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"  # 用户统计（总预测数/最大盈利/浏览量/加入时间）
+PERIOD_TAG_LABELS = {"day": "日排行", "week": "周排行", "month": "月排行"}
 
 
 # ── 基础 API 调用 ────────────────────────────────────────────────
@@ -110,13 +111,21 @@ def _filter_valid(items: List[Dict]) -> List[Dict]:
     return result
 
 
+def _format_tracker_tags(periods: List[str], is_new: bool) -> str:
+    """生成前端展示的标签：日/周/月入选来源 + 本次最新插入。"""
+    tags = [PERIOD_TAG_LABELS[p] for p in ("day", "week", "month") if p in set(periods)]
+    if is_new:
+        tags.append("最新插入")
+    return "，".join(tags)
+
+
 def _build_entry(item: Dict, time_period: str) -> Dict:
     """从 leaderboard API 条目构建基础 entry 字典"""
     vol = float(item.get("vol", 0) or 0)
     pnl = float(item.get("pnl", 0) or 0)
     roi = _calc_roi(pnl, vol)
     return {
-        "proxy_wallet": item.get("proxyWallet", ""),
+        "proxy_wallet": (item.get("proxyWallet", "") or "").lower(),
         "user_name": item.get("userName", ""),
         "x_username": item.get("xUsername", ""),
         "verified_badge": bool(item.get("verifiedBadge", False)),
@@ -124,6 +133,7 @@ def _build_entry(item: Dict, time_period: str) -> Dict:
         f"{time_period}_vol": vol,
         f"{time_period}_pnl": pnl,
         f"{time_period}_roi": roi,
+        "_source_periods": [time_period],
     }
 
 
@@ -465,10 +475,15 @@ def run_collect(
         print(f"  → 过滤后（pnl>=0 且 ROI>={MIN_ROI*100:.0f}%）: {len(valid)} 人")
 
         for item in valid:
-            wallet = item.get("proxyWallet", "")
+            wallet = (item.get("proxyWallet", "") or "").lower()
+            if not wallet:
+                continue
             if wallet in all_candidates:
                 # 已存在，合并该周期数据
                 _merge_entry(all_candidates[wallet], item, period)
+                source_periods = all_candidates[wallet].setdefault("_source_periods", [])
+                if period not in source_periods:
+                    source_periods.append(period)
             else:
                 entry = _build_entry(item, period)
                 # 初始化其他周期为 0
@@ -512,9 +527,16 @@ def run_collect(
     print(f"\n  → 剔除 total_profit < 0 的用户: {before_filter} → {after_filter} 人（剔除 {before_filter - after_filter} 人）")
 
     # ── 3. 标记数据日期 ──
+    existing_wallets = db.get_leaderboard_tracker_wallets() if db else set()
+    if db:
+        db.clear_latest_insert_tags()
     final_users = list(all_candidates.values())
     for entry in final_users:
         entry["data_date"] = today
+        wallet = (entry.get("proxy_wallet") or "").lower()
+        entry["proxy_wallet"] = wallet
+        source_periods = entry.pop("_source_periods", [])
+        entry["tracker_tags"] = _format_tracker_tags(source_periods, wallet not in existing_wallets)
 
     # ── 4. 拉取持仓统计 & 个人资料 & 写入数据库 ──
     print(f"\n[3/3] 拉取用户统计、持仓、活动数据 & 写入数据库...")
@@ -544,17 +566,17 @@ def run_collect(
 
     # 写入数据库
     inserted = 0
+    updated = 0
     if db:
-        # 先删除当天数据
-        db.delete_leaderboard_trackers_by_date(today)
-        # 写入
-        db.insert_leaderboard_trackers(final_users)
-        inserted = len(final_users)
-        print(f"\n  ✅ 数据库写入完成，共 {inserted} 条")
+        write_result = db.upsert_leaderboard_trackers(final_users)
+        inserted = write_result.get("inserted", 0)
+        updated = write_result.get("updated", 0)
+        print(f"\n  ✅ 数据库写入完成，新增 {inserted} 条，更新 {updated} 条")
 
     result = {
         "total_candidates": len(final_users),
         "inserted": inserted,
+        "updated": updated,
         "data_date": today,
         "success": True,
     }

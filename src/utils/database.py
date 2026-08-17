@@ -225,15 +225,6 @@ class Database:
                 user_name TEXT,
                 x_username TEXT DEFAULT '',
                 verified_badge INTEGER DEFAULT 0,
-                week_vol REAL DEFAULT 0,
-                week_pnl REAL DEFAULT 0,
-                week_ratio REAL DEFAULT 0,
-                month_vol REAL DEFAULT 0,
-                month_pnl REAL DEFAULT 0,
-                month_ratio REAL DEFAULT 0,
-                all_vol REAL DEFAULT 0,
-                all_pnl REAL DEFAULT 0,
-                all_ratio REAL DEFAULT 0,
                 profile_image TEXT DEFAULT '',
                 total_predictions INTEGER DEFAULT 0,
                 active_positions INTEGER DEFAULT 0,
@@ -255,6 +246,7 @@ class Database:
                 profile_views INTEGER DEFAULT 0,
                 max_trade_amount REAL DEFAULT 0,
                 core_median_amount REAL DEFAULT 0,
+                tracker_tags TEXT DEFAULT '',
                 data_date TEXT NOT NULL,
                 created_at TEXT DEFAULT (datetime('now')),
                 UNIQUE(proxy_wallet, data_date)
@@ -279,8 +271,24 @@ class Database:
                 if tcol not in track_cols:
                     ttype = "TEXT DEFAULT ''" if tcol == "join_time" else "INTEGER DEFAULT 0"
                     cursor.execute(f"ALTER TABLE leaderboard_trackers ADD COLUMN {tcol} {ttype}")
+            if "tracker_tags" not in track_cols:
+                cursor.execute("ALTER TABLE leaderboard_trackers ADD COLUMN tracker_tags TEXT DEFAULT ''")
         except Exception:
             pass
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS followed_accounts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                proxy_wallet TEXT NOT NULL UNIQUE,
+                user_name TEXT DEFAULT '',
+                x_username TEXT DEFAULT '',
+                profile_image TEXT DEFAULT '',
+                source TEXT DEFAULT 'leaderboard_tracker',
+                note TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
 
         conn.commit()
         conn.close()
@@ -666,22 +674,83 @@ class Database:
         finally:
             conn.close()
 
-    def insert_leaderboard_trackers(self, items: list) -> bool:
-        """批量插入排行榜追踪数据
+    def get_leaderboard_tracker_wallets(self, data_date: str = "") -> set:
+        """返回已存在的跟单追踪钱包集合。data_date 为空时查询全部日期。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            if data_date:
+                cursor.execute(
+                    "SELECT proxy_wallet FROM leaderboard_trackers WHERE data_date = ?",
+                    (data_date,),
+                )
+            else:
+                cursor.execute("SELECT proxy_wallet FROM leaderboard_trackers")
+            return {str(r["proxy_wallet"]).lower() for r in cursor.fetchall()}
+        finally:
+            conn.close()
 
-        每条 item 为包含 proxy_wallet, week_vol 等字段的字典。
-        使用 INSERT OR REPLACE，当 (proxy_wallet, data_date) 冲突时覆盖旧记录。
-        """
-        if not items:
+    def clear_latest_insert_tags(self) -> bool:
+        """清理上一次采集留下的“最新插入”标签。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE leaderboard_trackers
+                SET tracker_tags = CASE
+                    WHEN tracker_tags = '最新插入' THEN ''
+                    ELSE REPLACE(tracker_tags, '，最新插入', '')
+                END
+                WHERE tracker_tags LIKE '%最新插入%'
+            """)
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Clear latest insert tags error: {e}")
             return False
+        finally:
+            conn.close()
+
+    def upsert_leaderboard_trackers(self, items: list) -> Dict[str, int]:
+        """批量更新/插入排行榜追踪数据，已存在的钱包更新，新增钱包插入。"""
+        if not items:
+            return {"inserted": 0, "updated": 0, "total": 0}
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        existing_wallets = self.get_leaderboard_tracker_wallets()
+        defaults = {
+            "user_name": "",
+            "x_username": "",
+            "verified_badge": 0,
+            "profile_image": "",
+            "total_predictions": 0,
+            "active_positions": 0,
+            "max_profit": 0.0,
+            "total_profit": 0.0,
+            "join_time": "",
+            "profile_views": 0,
+            "max_trade_amount": 0.0,
+            "core_median_amount": 0.0,
+            "tracker_tags": "",
+        }
+        for period in ("day", "week", "month", "all"):
+            defaults[f"{period}_vol"] = 0.0
+            defaults[f"{period}_pnl"] = 0.0
+            defaults[f"{period}_roi"] = 0.0
+
         for item in items:
+            for key, value in defaults.items():
+                item.setdefault(key, value)
             item.setdefault("created_at", now_str)
+            item["proxy_wallet"] = str(item.get("proxy_wallet", "")).lower()
+
+        incoming_wallets = {item["proxy_wallet"] for item in items}
+        inserted = len(incoming_wallets - existing_wallets)
+        updated = len(incoming_wallets & existing_wallets)
         conn = self._get_conn()
         cursor = conn.cursor()
         try:
             cursor.executemany("""
-                INSERT OR REPLACE INTO leaderboard_trackers (
+                INSERT INTO leaderboard_trackers (
                     proxy_wallet, user_name, x_username, verified_badge,
                     day_vol, day_pnl, day_roi,
                     week_vol, week_pnl, week_roi,
@@ -689,7 +758,7 @@ class Database:
                     all_vol, all_pnl, all_roi,
                     profile_image, total_predictions, active_positions,
                     max_profit, total_profit, join_time, profile_views,
-                    max_trade_amount, core_median_amount,
+                    max_trade_amount, core_median_amount, tracker_tags,
                     data_date, created_at
                 ) VALUES (
                     :proxy_wallet, :user_name, :x_username, :verified_badge,
@@ -699,17 +768,50 @@ class Database:
                     :all_vol, :all_pnl, :all_roi,
                     :profile_image, :total_predictions, :active_positions,
                     :max_profit, :total_profit, :join_time, :profile_views,
-                    :max_trade_amount, :core_median_amount,
+                    :max_trade_amount, :core_median_amount, :tracker_tags,
                     :data_date, :created_at
                 )
+                ON CONFLICT(proxy_wallet) DO UPDATE SET
+                    user_name=excluded.user_name,
+                    x_username=excluded.x_username,
+                    verified_badge=excluded.verified_badge,
+                    day_vol=excluded.day_vol,
+                    day_pnl=excluded.day_pnl,
+                    day_roi=excluded.day_roi,
+                    week_vol=excluded.week_vol,
+                    week_pnl=excluded.week_pnl,
+                    week_roi=excluded.week_roi,
+                    month_vol=excluded.month_vol,
+                    month_pnl=excluded.month_pnl,
+                    month_roi=excluded.month_roi,
+                    all_vol=excluded.all_vol,
+                    all_pnl=excluded.all_pnl,
+                    all_roi=excluded.all_roi,
+                    profile_image=excluded.profile_image,
+                    total_predictions=excluded.total_predictions,
+                    active_positions=excluded.active_positions,
+                    max_profit=excluded.max_profit,
+                    total_profit=excluded.total_profit,
+                    join_time=excluded.join_time,
+                    profile_views=excluded.profile_views,
+                    max_trade_amount=excluded.max_trade_amount,
+                    core_median_amount=excluded.core_median_amount,
+                    tracker_tags=excluded.tracker_tags,
+                    data_date=excluded.data_date,
+                    created_at=excluded.created_at
             """, items)
             conn.commit()
-            return True
+            return {"inserted": inserted, "updated": updated, "total": len(items)}
         except Exception as e:
-            print(f"Insert leaderboard trackers error: {e}")
-            return False
+            print(f"Upsert leaderboard trackers error: {e}")
+            return {"inserted": 0, "updated": 0, "total": 0}
         finally:
             conn.close()
+
+    def insert_leaderboard_trackers(self, items: list) -> bool:
+        """兼容旧调用：执行 upsert，不再删除或替换整行。"""
+        result = self.upsert_leaderboard_trackers(items)
+        return result["total"] > 0
 
     def delete_leaderboard_trackers_by_date(self, data_date: str) -> bool:
         """按采集日期删除排行榜数据"""
@@ -755,6 +857,65 @@ class Database:
         except Exception as e:
             print(f"Get leaderboard tracker error: {e}")
             return None
+        finally:
+            conn.close()
+
+    def add_followed_account(self, account: Dict[str, Any]) -> bool:
+        """新增或更新关注账号。"""
+        wallet = str(account.get("proxy_wallet", "")).strip().lower()
+        if not wallet:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO followed_accounts (
+                    proxy_wallet, user_name, x_username, profile_image, source, note
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(proxy_wallet) DO UPDATE SET
+                    user_name=excluded.user_name,
+                    x_username=excluded.x_username,
+                    profile_image=excluded.profile_image,
+                    source=excluded.source,
+                    note=excluded.note,
+                    updated_at=datetime('now')
+            """, (
+                wallet,
+                account.get("user_name", "") or "",
+                account.get("x_username", "") or "",
+                account.get("profile_image", "") or "",
+                account.get("source", "leaderboard_tracker") or "leaderboard_tracker",
+                account.get("note", "") or "",
+            ))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Add followed account error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def list_followed_accounts(self, limit: int = 200, offset: int = 0) -> Dict[str, Any]:
+        """分页查询关注账号列表。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT COUNT(*) AS cnt FROM followed_accounts")
+            row = cursor.fetchone()
+            total = int(row["cnt"] if row else 0)
+            cursor.execute("""
+                SELECT *
+                FROM followed_accounts
+                ORDER BY created_at DESC, id DESC
+                LIMIT ? OFFSET ?
+            """, (limit, offset))
+            return {
+                "items": [dict(r) for r in cursor.fetchall()],
+                "total": total,
+            }
+        except Exception as e:
+            print(f"List followed accounts error: {e}")
+            return {"items": [], "total": 0}
         finally:
             conn.close()
 

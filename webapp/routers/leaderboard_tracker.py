@@ -46,6 +46,16 @@ async def leaderboard_tracker_page(request: Request):
     )
 
 
+@router.get("/followed-accounts", tags=["followed_accounts"])
+async def followed_accounts_page(request: Request):
+    """关注账号页面"""
+    return templates.TemplateResponse(
+        request=request,
+        name="followed_accounts.html",
+        context={"active_page": "followed_accounts"},
+    )
+
+
 @router.get("/api/leaderboard-tracker/list", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_list(
     data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，为空则返回最新日期"),
@@ -253,9 +263,52 @@ def _fmt_leaderboard_record(record: Dict) -> Dict:
         "profile_views": to_int(record.get("profile_views")),
         "max_trade_amount": to_float(record.get("max_trade_amount")),
         "core_median_amount": to_float(record.get("core_median_amount")),
+        "tracker_tags": record.get("tracker_tags", ""),
         "data_date": record.get("data_date", ""),
         "created_at": record.get("created_at", ""),
     }
+
+
+@router.get("/api/followed-accounts/list", tags=["followed_accounts"])
+async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
+                                 offset: int = Query(default=0, ge=0)):
+    try:
+        from src.utils.database import Database
+        db = Database()
+        data = db.list_followed_accounts(limit=limit, offset=offset)
+        return {"code": 0, "data": data}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.post("/api/followed-accounts/add", tags=["followed_accounts"])
+async def followed_accounts_add(
+    wallet: str = Query(..., description="钱包地址 0x..."),
+    data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，可选"),
+):
+    try:
+        from src.utils.database import Database
+        db = Database()
+        wallet = (wallet or "").strip().lower()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        record = db.get_leaderboard_tracker(wallet, data_date)
+        if not record:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该账号的追踪数据"})
+        ok = db.add_followed_account({
+            "proxy_wallet": wallet,
+            "user_name": record.get("user_name", ""),
+            "x_username": record.get("x_username", ""),
+            "profile_image": record.get("profile_image", ""),
+            "note": "from leaderboard tracker",
+        })
+        if not ok:
+            return JSONResponse(status_code=500, content={"code": 1, "msg": "加入关注账号失败"})
+        return {"code": 0, "msg": "已加入关注账号"}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
 @router.post("/api/leaderboard-tracker/query-account", tags=["leaderboard_tracker"])

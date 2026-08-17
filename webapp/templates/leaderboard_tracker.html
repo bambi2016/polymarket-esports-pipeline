@@ -80,7 +80,7 @@
         overflow-x: auto;
     }
     .tracker-table {
-        min-width: 1500px;
+        min-width: 1580px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
@@ -90,6 +90,7 @@
     .tracker-table col.col-number { width: 96px; }
     .tracker-table col.col-money { width: 106px; }
     .tracker-table col.col-roi { width: 88px; }
+    .tracker-table col.col-tags { width: 132px; }
     .tracker-table col.col-date { width: 116px; }
     .tracker-table col.col-views { width: 96px; }
     .tracker-table th,
@@ -152,6 +153,59 @@
     .ratio-high { background: #d4edda; color: #155724; }
     .ratio-mid { background: #fff3cd; color: #856404; }
     .ratio-low { background: #f8d7da; color: #721c24; }
+    .tracker-tag {
+        display: inline-block;
+        margin: 0 0.12rem 0.12rem 0;
+        padding: 0.12rem 0.34rem;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #3730a3;
+        font-size: 0.68rem;
+        font-weight: 600;
+        line-height: 1.2;
+    }
+    .tracker-tag.is-new {
+        background: #fff7ed;
+        color: #c2410c;
+    }
+    .action-number {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        min-width: 3.8rem;
+        cursor: default;
+    }
+    .action-menu {
+        position: absolute;
+        display: none;
+        top: 100%;
+        left: 0;
+        z-index: 30;
+        min-width: 118px;
+        padding: 0.25rem;
+        background: #fff;
+        border: 1px solid #dfe5ee;
+        border-radius: 6px;
+        box-shadow: 0 8px 18px rgba(15, 23, 42, 0.14);
+    }
+    .action-number:hover .action-menu {
+        display: block;
+    }
+    .action-menu button {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: #1f2937;
+        padding: 0.28rem 0.42rem;
+        border-radius: 4px;
+        text-align: left;
+        font-size: 0.72rem;
+        white-space: nowrap;
+    }
+    .action-menu button:hover {
+        background: #f3f4f6;
+        color: #0d6efd;
+    }
     .user-link {
         font-size: 0.8rem;
         max-width: 118px;
@@ -237,6 +291,7 @@
                 <col class="col-roi">
                 <col class="col-roi">
                 <col class="col-roi">
+                <col class="col-tags">
                 <col class="col-date">
                 <col class="col-money">
                 <col class="col-money">
@@ -460,6 +515,7 @@
                             </select>
                         </div>
                     </th>
+                    <th></th>
                     <th>
                         <div class="range-filter">
                             <input type="date" class="form-control form-control-sm" id="joinBefore" title="加入时间最大值">
@@ -549,6 +605,7 @@
                     <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
                         q收益 <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
                     </th>
+                    <th>标签</th>
                     <th class="sortable" onclick="sortBy('join_time')">
                         加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
                     </th>
@@ -561,7 +618,7 @@
                 </tr>
             </thead>
             <tbody id="tableBody">
-                <tr><td colspan="14" class="text-center text-muted py-4">加载中...</td></tr>
+                <tr><td colspan="15" class="text-center text-muted py-4">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -692,6 +749,16 @@ function roiClass(r) {
     if (r > 0.03) return 'ratio-high';
     if (r >= 0) return 'ratio-mid';
     return 'ratio-low';
+}
+
+function fmtTrackerTags(tags) {
+    tags = (tags || '').trim();
+    if (!tags) return '-';
+    return tags.split(/[，,]/)
+        .map(t => t.trim())
+        .filter(Boolean)
+        .map(t => `<span class="tracker-tag ${t === '最新插入' ? 'is-new' : ''}">${t}</span>`)
+        .join('');
 }
 
 function fmtNum(n) {
@@ -877,7 +944,7 @@ async function loadEvents() {
         // 表格
         const tbody = document.getElementById('tableBody');
         if (items.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="14" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="15" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
             return;
         }
 
@@ -893,7 +960,14 @@ async function loadEvents() {
                         <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
                     </a>
                 </td>
-                <td>${fmtInt(item.total_predictions)}</td>
+                <td>
+                    <span class="action-number">
+                        <span>${fmtInt(item.total_predictions)}</span>
+                        <span class="action-menu">
+                            <button type="button" onclick="addFollowAccount('${item.proxy_wallet}', event)">加入关注账号</button>
+                        </span>
+                    </span>
+                </td>
                 <td>${fmtInt(item.profile_views)}</td>
                 <td>${fmtPositions(item.active_positions)}</td>
                 <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
@@ -902,6 +976,7 @@ async function loadEvents() {
                 <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
                 <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
                 <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
+                <td>${fmtTrackerTags(item.tracker_tags)}</td>
                 <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
                 <td>${fmtMoney(item.max_trade_amount)}</td>
                 <td>${fmtMoney(item.core_median_amount)}</td>
@@ -912,7 +987,7 @@ async function loadEvents() {
         console.error('加载数据失败', e);
         document.getElementById('queryResultCount').textContent = '查询结果：0';
         document.getElementById('tableBody').innerHTML =
-            '<tr><td colspan="14" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
+            '<tr><td colspan="15" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
 }
 
@@ -997,7 +1072,8 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
 
             if (task.status === 'done') {
                 statusEl.className = 'alert alert-success tracker-status-message py-2';
-                statusEl.innerHTML = '✅ 采集完成！共 ' + (task.result?.inserted || 0) + ' 条数据';
+                statusEl.innerHTML = '✅ 采集完成！新增 ' + (task.result?.inserted || 0)
+                    + ' 条，更新 ' + (task.result?.updated || 0) + ' 条';
                 await loadDates();
                 await loadEvents();
                 finished = true;
@@ -1023,6 +1099,33 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
 // ── 账号查询 ──
 function isValidWallet(w) {
     return /^0x[0-9a-fA-F]{40}$/.test(w);
+}
+
+async function addFollowAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    const dateFilter = document.getElementById('dateFilter').value;
+    const params = new URLSearchParams({ wallet: wallet });
+    if (dateFilter) params.set('data_date', dateFilter);
+
+    try {
+        const resp = await fetch('/api/followed-accounts/add?' + params.toString(), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加入失败');
+
+        const statusArea = document.getElementById('trackerStatusArea');
+        let statusEl = document.getElementById('followStatus');
+        if (!statusEl) {
+            statusEl = document.createElement('div');
+            statusEl.id = 'followStatus';
+            statusArea.appendChild(statusEl);
+        }
+        statusEl.className = 'alert alert-success tracker-status-message py-2';
+        statusEl.style.display = 'block';
+        statusEl.innerHTML = result.msg || '已加入关注账号';
+        setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 2500);
+    } catch (e) {
+        alert('加入关注账号失败: ' + e.message);
+    }
 }
 
 async function queryAccount() {

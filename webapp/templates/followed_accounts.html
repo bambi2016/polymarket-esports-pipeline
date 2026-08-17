@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}关注账号 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}关注账号{% endblock %}
+
+{% block extra_head %}
+<style>
+    .follow-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .follow-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.85rem 1rem;
+        border-bottom: 1px solid #e9ecef;
+    }
+    .follow-title {
+        color: #1f2937;
+        font-size: 1.05rem;
+        font-weight: 700;
+    }
+    .follow-count {
+        color: #6c757d;
+        font-size: 0.82rem;
+        white-space: nowrap;
+    }
+    .follow-table-wrap {
+        overflow-x: auto;
+    }
+    .follow-table {
+        min-width: 920px;
+        margin-bottom: 0;
+        font-size: 0.82rem;
+    }
+    .follow-table th,
+    .follow-table td {
+        padding: 0.46rem 0.55rem;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .follow-table th {
+        background: #f8fafc;
+        color: #4b5563;
+        font-weight: 600;
+        border-bottom: 1px solid #dfe5ee;
+    }
+    .account-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.45rem;
+        min-width: 0;
+    }
+    .account-avatar {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        object-fit: cover;
+        background: #eef2f7;
+        flex: 0 0 auto;
+    }
+    .account-name {
+        max-width: 180px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 600;
+        color: #1f2937;
+    }
+    .wallet-text {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        color: #334155;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="follow-panel">
+    <div class="follow-top">
+        <span class="follow-title">关注账号</span>
+        <span class="follow-count" id="followCount">共 0 个账号</span>
+    </div>
+    <div class="follow-table-wrap">
+        <table class="table table-hover align-middle follow-table">
+            <thead>
+                <tr>
+                    <th style="width:56px;">#</th>
+                    <th>用户名</th>
+                    <th>钱包</th>
+                    <th>X 用户名</th>
+                    <th>来源</th>
+                    <th>加入时间</th>
+                    <th>更新时间</th>
+                </tr>
+            </thead>
+            <tbody id="followTableBody">
+                <tr><td colspan="7" class="text-center text-muted py-4">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+function fmtAddr(addr) {
+    if (!addr) return '-';
+    return addr.slice(0, 6) + '...' + addr.slice(-4);
+}
+
+function fmtTime(t) {
+    if (!t) return '-';
+    const d = new Date(String(t).replace(' ', 'T'));
+    if (isNaN(d.getTime())) return String(t).slice(0, 19).replace('T', ' ');
+    const pad = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
+function safeText(v) {
+    return String(v || '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[ch]));
+}
+
+async function loadFollowedAccounts() {
+    const tbody = document.getElementById('followTableBody');
+    try {
+        const resp = await fetch('/api/followed-accounts/list?limit=200&offset=0');
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载失败');
+
+        const items = result.data?.items || [];
+        const total = result.data?.total || 0;
+        document.getElementById('followCount').textContent = '共 ' + total + ' 个账号';
+
+        if (items.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">暂无关注账号</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = items.map((item, idx) => {
+            const wallet = item.proxy_wallet || '';
+            const name = item.user_name || fmtAddr(wallet);
+            const polyUrl = 'https://polymarket.com/profile/' + encodeURIComponent(wallet);
+            const avatar = item.profile_image
+                ? `<img class="account-avatar" src="${safeText(item.profile_image)}" alt="">`
+                : '<span class="account-avatar"></span>';
+            return `<tr>
+                <td>${idx + 1}</td>
+                <td>
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="account-cell text-decoration-none">
+                        ${avatar}
+                        <span class="account-name" title="${safeText(name)}">${safeText(name)}</span>
+                        <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                    </a>
+                </td>
+                <td><span class="wallet-text" title="${safeText(wallet)}">${safeText(fmtAddr(wallet))}</span></td>
+                <td>${safeText(item.x_username || '-')}</td>
+                <td>${safeText(item.source || 'leaderboard_tracker')}</td>
+                <td>${fmtTime(item.created_at)}</td>
+                <td>${fmtTime(item.updated_at)}</td>
+            </tr>`;
+        }).join('');
+    } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+    }
+}
+
+document.addEventListener('DOMContentLoaded', loadFollowedAccounts);
+</script>
+{% endblock %}
