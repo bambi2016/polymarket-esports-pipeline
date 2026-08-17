@@ -162,8 +162,8 @@ def _is_latest_insert_alert_candidate(entry: Dict) -> bool:
         and int(entry.get("active_positions") or 0) < 6
         and int(entry.get("profile_views") or 0) < 8000
         and float(entry.get("day_roi") or 0) > 0.05
-        and float(entry.get("week_roi") or 0) > 0.05
-        and float(entry.get("month_roi") or 0) > 0.05
+        and float(entry.get("week_roi") or 0) > 0.02
+        and float(entry.get("month_roi") or 0) > 0.02
         and float(entry.get("all_roi") or 0) > 0.05
         and float(entry.get("position_value") or 0) > 8000
     )
