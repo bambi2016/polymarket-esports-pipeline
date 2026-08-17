@@ -192,6 +192,10 @@ class FollowedPositionMonitor:
             delta_value = float(row.get("delta_value") or 0)
             previous_value = row.get("previous_position_value")
             current_value = row.get("current_position_value")
+            change_ratio = FollowedPositionMonitor._format_position_change_ratio(
+                previous_value,
+                current_value,
+            )
             detail = FollowedPositionMonitor._format_position_change_detail(
                 previous_value,
                 current_value,
@@ -199,9 +203,10 @@ class FollowedPositionMonitor:
             tr_html.append(
                 "<tr>"
                 f"<td>{user_name}</td>"
-                f'<td><a href="{profile_url}">{profile_url}</a></td>'
                 f"<td>{delta_value:,.2f}</td>"
+                f"<td>{html.escape(change_ratio)}</td>"
                 f"<td>{html.escape(detail)}</td>"
+                f'<td><a href="{profile_url}">{profile_url}</a></td>'
                 "</tr>"
             )
         return (
@@ -209,24 +214,27 @@ class FollowedPositionMonitor:
             "<p>以下关注账号持仓价值出现异常变动，请跟进：</p>"
             "<table border='1' cellpadding='6' cellspacing='0' "
             "style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;'>"
-            "<thead><tr><th>账号名</th><th>账号地址</th><th>变动金额（USDC）</th>"
-            "<th>持仓变动明细</th></tr></thead>"
+            "<thead><tr><th>账号名</th><th>变动金额（USDC）</th><th>变动比例</th>"
+            "<th>持仓变动明细</th><th>账号地址</th></tr></thead>"
             f"<tbody>{''.join(tr_html)}</tbody>"
             "</table>"
             "</body></html>"
         )
 
     @staticmethod
-    def _format_position_change_detail(previous_value, current_value) -> str:
+    def _format_position_change_ratio(previous_value, current_value) -> str:
         previous = float(previous_value or 0)
         current = float(current_value or 0)
         if previous == 0:
-            ratio_text = "无法计算"
-        else:
-            ratio = (current - previous) / previous
-            ratio_text = FollowedPositionMonitor._format_percent(ratio)
+            return "无法计算"
+        ratio = (current - previous) / previous
+        return FollowedPositionMonitor._format_percent(ratio)
+
+    @staticmethod
+    def _format_position_change_detail(previous_value, current_value) -> str:
+        previous = float(previous_value or 0)
+        current = float(current_value or 0)
         return (
-            f"持仓价值增加比例{ratio_text}，"
             f"上次持仓价值{FollowedPositionMonitor._format_usdc(previous)}，"
             f"当前持仓价值{FollowedPositionMonitor._format_usdc(current)}"
         )

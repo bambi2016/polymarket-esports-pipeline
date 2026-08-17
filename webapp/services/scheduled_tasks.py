@@ -3,8 +3,10 @@
 import threading
 import traceback
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
+
+from apscheduler.triggers.cron import CronTrigger
 
 from webapp.settings import FOLLOWED_POSITION_MONITOR_INTERVAL_MINS
 
@@ -14,7 +16,7 @@ class ScheduledTask:
     id: str
     name: str
     description: str
-    interval_label: str
+    default_cron: str
     enabled: bool
     runner: Callable[[], Dict[str, Any]]
 
@@ -27,6 +29,9 @@ class ScheduledTaskManager:
         self.followed_position_monitor = followed_position_monitor
         self._tasks: Dict[str, ScheduledTask] = {}
         self._running: Dict[str, str] = {}
+        self._next_fire_at: Dict[str, datetime] = {}
+        self._scheduler_thread = None
+        self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._register_defaults()
 
@@ -36,24 +41,52 @@ class ScheduledTaskManager:
                 id="followed_position_monitor",
                 name="关注账号持仓异常监控",
                 description="每次遍历启用的关注账号，刷新持仓价值并判断是否需要发送异常变动邮件。",
-                interval_label=f"每 {FOLLOWED_POSITION_MONITOR_INTERVAL_MINS} 分钟",
+                default_cron=f"*/{FOLLOWED_POSITION_MONITOR_INTERVAL_MINS} * * * *",
                 enabled=bool(self.followed_position_monitor.enabled),
                 runner=self.followed_position_monitor.run_once,
             ))
 
     def register(self, task: ScheduledTask):
         self._tasks[task.id] = task
+        self.store.ensure_scheduled_task_config(
+            task_id=task.id,
+            cron_expr=task.default_cron,
+            enabled=task.enabled,
+        )
+        self._reset_next_fire(task.id)
+
+    def start(self):
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._scheduler_thread = threading.Thread(target=self._scheduler_loop, daemon=True)
+        self._scheduler_thread.start()
+
+    def stop(self):
+        self._stop_event.set()
+        if self._scheduler_thread and self._scheduler_thread.is_alive():
+            self._scheduler_thread.join(timeout=5)
 
     def list_tasks(self) -> List[Dict[str, Any]]:
         rows = []
+        global_enabled = self.global_enabled
         for task in self._tasks.values():
+            config = self.get_task_config(task.id)
             latest = self.store.get_latest_scheduled_task_run(task.id)
+            cron_error = self.validate_cron(config["cron_expr"])
+            next_run_at = None
+            if global_enabled and config["enabled"] and not cron_error:
+                next_dt = self._next_fire_at.get(task.id) or self._compute_next_fire(config["cron_expr"])
+                next_run_at = next_dt.isoformat(timespec="seconds") if next_dt else None
             rows.append({
                 "id": task.id,
                 "name": task.name,
                 "description": task.description,
-                "interval_label": task.interval_label,
-                "enabled": task.enabled,
+                "cron_expr": config["cron_expr"],
+                "enabled": config["enabled"],
+                "global_enabled": global_enabled,
+                "cron_error": cron_error,
+                "next_run_at": next_run_at,
                 "running": task.id in self._running,
                 "running_run_id": self._running.get(task.id),
                 "last_run": latest,
@@ -63,10 +96,57 @@ class ScheduledTaskManager:
     def get_task(self, task_id: str) -> Optional[ScheduledTask]:
         return self._tasks.get(task_id)
 
+    @property
+    def global_enabled(self) -> bool:
+        return self.store.get_scheduled_tasks_global_enabled()
+
+    def set_global_enabled(self, enabled: bool) -> bool:
+        value = self.store.set_scheduled_tasks_global_enabled(enabled)
+        self._reset_all_next_fire()
+        return value
+
+    def get_task_config(self, task_id: str) -> Dict[str, Any]:
+        task = self.get_task(task_id)
+        if not task:
+            raise ValueError("定时任务不存在")
+        return self.store.ensure_scheduled_task_config(
+            task_id=task.id,
+            cron_expr=task.default_cron,
+            enabled=task.enabled,
+        )
+
+    def update_task_config(self, task_id: str, cron_expr: str, enabled: bool) -> Dict[str, Any]:
+        task = self.get_task(task_id)
+        if not task:
+            raise ValueError("定时任务不存在")
+        cron_expr = " ".join(str(cron_expr or "").split())
+        error = self.validate_cron(cron_expr)
+        if error:
+            raise ValueError(error)
+        config = self.store.update_scheduled_task_config(
+            task_id=task_id,
+            cron_expr=cron_expr,
+            enabled=enabled,
+        )
+        self._reset_next_fire(task_id)
+        return config
+
+    @staticmethod
+    def validate_cron(cron_expr: str) -> str:
+        cron_expr = " ".join(str(cron_expr or "").split())
+        if not cron_expr:
+            return "cron 表达式不能为空"
+        try:
+            CronTrigger.from_crontab(cron_expr)
+            return ""
+        except Exception as exc:
+            return f"cron 表达式无效：{exc}"
+
     def run_task_async(self, task_id: str, trigger_type: str = "manual") -> str:
         task = self.get_task(task_id)
         if not task:
             raise ValueError("定时任务不存在")
+        self._assert_can_run(task_id)
         with self._lock:
             if task_id in self._running:
                 raise RuntimeError("该定时任务正在运行中")
@@ -89,6 +169,7 @@ class ScheduledTaskManager:
         task = self.get_task(task_id)
         if not task:
             raise ValueError("定时任务不存在")
+        self._assert_can_run(task_id)
         with self._lock:
             if task_id in self._running:
                 return {"status": "busy", "run_id": self._running[task_id]}
@@ -133,3 +214,66 @@ class ScheduledTaskManager:
             with self._lock:
                 if self._running.get(task.id) == run_id:
                     self._running.pop(task.id, None)
+
+    def _assert_can_run(self, task_id: str):
+        if not self.global_enabled:
+            raise RuntimeError("全局定时任务开关已关闭")
+        config = self.get_task_config(task_id)
+        if not config["enabled"]:
+            raise RuntimeError("该定时任务已停用")
+        error = self.validate_cron(config["cron_expr"])
+        if error:
+            raise ValueError(error)
+
+    def _scheduler_loop(self):
+        while not self._stop_event.is_set():
+            try:
+                self._tick_scheduler()
+            except Exception:
+                traceback.print_exc()
+            self._stop_event.wait(10)
+
+    def _tick_scheduler(self):
+        if not self.global_enabled:
+            return
+        for task_id in list(self._tasks.keys()):
+            task = self.get_task(task_id)
+            config = self.get_task_config(task_id)
+            if not task or not config["enabled"] or self.validate_cron(config["cron_expr"]):
+                continue
+            next_fire = self._next_fire_at.get(task_id)
+            now = datetime.now(next_fire.tzinfo) if next_fire and next_fire.tzinfo else datetime.now()
+            if next_fire is None:
+                next_fire = self._compute_next_fire(config["cron_expr"], now)
+                if next_fire:
+                    self._next_fire_at[task_id] = next_fire
+            if next_fire and now >= next_fire:
+                self.run_task_async(task_id=task_id, trigger_type="scheduled")
+                self._next_fire_at[task_id] = self._compute_next_fire(
+                    config["cron_expr"],
+                    now + timedelta(seconds=1),
+                )
+
+    def _reset_all_next_fire(self):
+        for task_id in self._tasks:
+            self._reset_next_fire(task_id)
+
+    def _reset_next_fire(self, task_id: str):
+        try:
+            config = self.get_task_config(task_id)
+            next_fire = self._compute_next_fire(config["cron_expr"])
+            if next_fire:
+                self._next_fire_at[task_id] = next_fire
+            else:
+                self._next_fire_at.pop(task_id, None)
+        except Exception:
+            self._next_fire_at.pop(task_id, None)
+
+    @staticmethod
+    def _compute_next_fire(cron_expr: str, now: Optional[datetime] = None) -> Optional[datetime]:
+        trigger = CronTrigger.from_crontab(cron_expr)
+        if now is None:
+            now = datetime.now(trigger.timezone)
+        elif trigger.timezone and now.tzinfo is None:
+            now = now.astimezone(trigger.timezone)
+        return trigger.get_next_fire_time(None, now)

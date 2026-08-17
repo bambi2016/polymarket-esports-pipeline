@@ -73,6 +73,21 @@ class AdminStore:
                 CREATE INDEX IF NOT EXISTS idx_scheduled_task_runs_task_time
                 ON scheduled_task_runs(task_id, created_at DESC)
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS scheduled_task_configs (
+                    task_id TEXT PRIMARY KEY,
+                    cron_expr TEXT NOT NULL,
+                    enabled INTEGER DEFAULT 1,
+                    updated_at TEXT
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT,
+                    updated_at TEXT
+                )
+            """)
             conn.commit()
         finally:
             conn.close()
@@ -298,6 +313,88 @@ class AdminStore:
         finally:
             conn.close()
 
+    # ---- 定时任务配置 ----
+    def ensure_scheduled_task_config(self, task_id: str, cron_expr: str,
+                                     enabled: bool = True) -> Dict[str, Any]:
+        conn = self._get_conn()
+        now = datetime.now().isoformat(timespec="seconds")
+        try:
+            conn.execute(
+                "INSERT OR IGNORE INTO scheduled_task_configs "
+                "(task_id, cron_expr, enabled, updated_at) VALUES (?,?,?,?)",
+                (task_id, cron_expr, 1 if enabled else 0, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get_scheduled_task_config(task_id) or {
+            "task_id": task_id,
+            "cron_expr": cron_expr,
+            "enabled": bool(enabled),
+            "updated_at": now,
+        }
+
+    def update_scheduled_task_config(self, task_id: str, cron_expr: str,
+                                     enabled: bool) -> Dict[str, Any]:
+        now = datetime.now().isoformat(timespec="seconds")
+        conn = self._get_conn()
+        try:
+            conn.execute(
+                "INSERT INTO scheduled_task_configs "
+                "(task_id, cron_expr, enabled, updated_at) VALUES (?,?,?,?) "
+                "ON CONFLICT(task_id) DO UPDATE SET "
+                "cron_expr = excluded.cron_expr, "
+                "enabled = excluded.enabled, "
+                "updated_at = excluded.updated_at",
+                (task_id, cron_expr, 1 if enabled else 0, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return self.get_scheduled_task_config(task_id)
+
+    def get_scheduled_task_config(self, task_id: str) -> Optional[Dict[str, Any]]:
+        conn = self._get_conn()
+        try:
+            cur = conn.execute(
+                "SELECT * FROM scheduled_task_configs WHERE task_id = ?",
+                (task_id,),
+            )
+            row = cur.fetchone()
+            return self._decode_scheduled_task_config(row) if row else None
+        finally:
+            conn.close()
+
+    def get_app_setting(self, key: str, default: str = "") -> str:
+        conn = self._get_conn()
+        try:
+            cur = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,))
+            row = cur.fetchone()
+            return str(row["value"]) if row and row["value"] is not None else default
+        finally:
+            conn.close()
+
+    def set_app_setting(self, key: str, value: str) -> None:
+        now = datetime.now().isoformat(timespec="seconds")
+        conn = self._get_conn()
+        try:
+            conn.execute(
+                "INSERT INTO app_settings (key, value, updated_at) VALUES (?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET "
+                "value = excluded.value, updated_at = excluded.updated_at",
+                (key, value, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_scheduled_tasks_global_enabled(self) -> bool:
+        return self.get_app_setting("scheduled_tasks.global_enabled", "1") != "0"
+
+    def set_scheduled_tasks_global_enabled(self, enabled: bool) -> bool:
+        self.set_app_setting("scheduled_tasks.global_enabled", "1" if enabled else "0")
+        return bool(enabled)
+
     @staticmethod
     def _decode(row: sqlite3.Row) -> Dict[str, Any]:
         if row is None:
@@ -334,6 +431,14 @@ class AdminStore:
                 d["result"] = {}
         except (json.JSONDecodeError, TypeError):
             d["result"] = {}
+        return d
+
+    @staticmethod
+    def _decode_scheduled_task_config(row: sqlite3.Row) -> Dict[str, Any]:
+        if row is None:
+            return None
+        d = dict(row)
+        d["enabled"] = bool(d.get("enabled"))
         return d
 
     # ---- 内存单例状态操作（用于当前正在运行的任务）----

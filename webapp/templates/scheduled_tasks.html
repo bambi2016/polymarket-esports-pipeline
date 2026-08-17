@@ -32,6 +32,20 @@
         color: #64748b;
         font-size: 0.78rem;
     }
+    .head-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+    }
+    .global-switch {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.42rem;
+        color: #334155;
+        font-size: 0.82rem;
+        white-space: nowrap;
+    }
     .task-table-wrap {
         overflow-x: auto;
     }
@@ -80,12 +94,28 @@
     }
     .selected-task-bar {
         display: grid;
-        grid-template-columns: minmax(220px, 1fr) auto;
+        grid-template-columns: minmax(220px, 1fr) minmax(420px, 1.4fr) auto;
         gap: 0.75rem;
         align-items: center;
         padding: 0.72rem 1rem;
         border-bottom: 1px solid #e9ecef;
         background: #fbfdff;
+    }
+    .task-config-form {
+        display: grid;
+        grid-template-columns: minmax(160px, 1fr) auto auto;
+        gap: 0.45rem;
+        align-items: center;
+    }
+    .cron-hints {
+        padding: 0.45rem 1rem 0.75rem;
+        color: #64748b;
+        font-size: 0.76rem;
+        border-bottom: 1px solid #e9ecef;
+        background: #fbfdff;
+    }
+    .cron-hints code {
+        color: #0f172a;
     }
     .trace-box {
         margin: 0;
@@ -107,6 +137,11 @@
         }
         .selected-task-bar {
             display: flex;
+            flex-direction: column;
+            align-items: stretch;
+        }
+        .task-config-form {
+            grid-template-columns: 1fr;
         }
     }
 </style>
@@ -120,9 +155,15 @@
                 <div class="task-title">当前定时任务</div>
                 <div class="task-subtle" id="taskCount">共 0 个任务</div>
             </div>
-            <button class="btn btn-sm btn-primary" type="button" onclick="loadTasks()">
-                <i class="bi bi-arrow-clockwise me-1"></i>刷新
-            </button>
+            <div class="head-actions">
+                <label class="global-switch">
+                    <input class="form-check-input mt-0" type="checkbox" id="globalScheduleSwitch" onchange="toggleGlobalSchedule()">
+                    <span>全局定时任务</span>
+                </label>
+                <button class="btn btn-sm btn-primary" type="button" onclick="loadTasks()">
+                    <i class="bi bi-arrow-clockwise me-1"></i>刷新
+                </button>
+            </div>
         </div>
         <div class="task-table-wrap">
             <table class="table table-hover align-middle task-table">
@@ -130,7 +171,8 @@
                     <tr>
                         <th>任务</th>
                         <th>启用状态</th>
-                        <th>执行周期</th>
+                        <th>cron表达式</th>
+                        <th>下次执行</th>
                         <th>运行状态</th>
                         <th>最近运行</th>
                         <th>最近结果</th>
@@ -138,7 +180,7 @@
                     </tr>
                 </thead>
                 <tbody id="taskTableBody">
-                    <tr><td colspan="7" class="text-center text-muted py-4">加载中...</td></tr>
+                    <tr><td colspan="8" class="text-center text-muted py-4">加载中...</td></tr>
                 </tbody>
             </table>
         </div>
@@ -150,9 +192,22 @@
                 <div class="task-title" id="selectedTaskName">未选择任务</div>
                 <div class="task-subtle" id="selectedTaskMeta">-</div>
             </div>
+            <div class="task-config-form">
+                <input class="form-control form-control-sm" type="text" id="selectedCronExpr" placeholder="cron表达式，例如 */30 * * * *" disabled>
+                <label class="global-switch">
+                    <input class="form-check-input mt-0" type="checkbox" id="selectedTaskEnabled" disabled>
+                    <span>启用</span>
+                </label>
+                <button class="btn btn-sm btn-primary" type="button" id="saveTaskConfigBtn" onclick="saveSelectedTaskConfig()" disabled>
+                    保存
+                </button>
+            </div>
             <button class="btn btn-sm btn-success" type="button" id="manualRunBtn" onclick="runSelectedTask()" disabled>
                 <i class="bi bi-play-fill me-1"></i>手动执行
             </button>
+        </div>
+        <div class="cron-hints" id="cronHints">
+            cron 只支持 5 段格式：分钟 小时 日期 月份 星期。
         </div>
         <div class="task-panel-head">
             <div>
@@ -207,6 +262,8 @@ let selectedTaskId = '';
 let historyPage = 1;
 const HISTORY_LIMIT = 20;
 let refreshTimer = null;
+let globalScheduleEnabled = true;
+let cronExamples = [];
 
 function safeText(v) {
     return String(v ?? '').replace(/[&<>"']/g, ch => ({
@@ -250,6 +307,13 @@ function enabledBadge(enabled) {
         : '<span class="badge bg-secondary-subtle text-secondary-emphasis">停用</span>';
 }
 
+function cronStatus(task) {
+    if (task.cron_error) {
+        return `<span class="text-danger" title="${safeText(task.cron_error)}">${safeText(task.cron_expr || '-')}</span>`;
+    }
+    return `<code>${safeText(task.cron_expr || '-')}</code>`;
+}
+
 function triggerBadge(trigger) {
     return trigger === 'scheduled'
         ? '<span class="badge bg-primary-subtle text-primary-emphasis">自动</span>'
@@ -271,8 +335,10 @@ function resultSummary(row) {
 function renderTasks() {
     const tbody = document.getElementById('taskTableBody');
     document.getElementById('taskCount').textContent = '共 ' + tasks.length + ' 个任务';
+    const globalSwitch = document.getElementById('globalScheduleSwitch');
+    if (globalSwitch) globalSwitch.checked = globalScheduleEnabled;
     if (tasks.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">暂无定时任务</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">暂无定时任务</td></tr>';
         return;
     }
     tbody.innerHTML = tasks.map(task => {
@@ -281,7 +347,7 @@ function renderTasks() {
             ? '<span class="badge-status running">运行中</span>'
             : '<span class="text-muted">空闲</span>';
         const selected = task.id === selectedTaskId ? ' selected' : '';
-        const runDisabled = task.running ? 'disabled' : '';
+        const runDisabled = task.running || !globalScheduleEnabled || !task.enabled || task.cron_error ? 'disabled' : '';
         return `<tr class="task-row${selected}" onclick="selectTask('${safeText(task.id)}')">
             <td>
                 <span class="task-name">
@@ -290,7 +356,8 @@ function renderTasks() {
                 </span>
             </td>
             <td>${enabledBadge(task.enabled)}</td>
-            <td>${safeText(task.interval_label)}</td>
+            <td>${cronStatus(task)}</td>
+            <td>${fmtDateTime(task.next_run_at)}</td>
             <td>${running}</td>
             <td>${fmtDateTime(latest.started_at)}</td>
             <td>${latest.status ? statusBadge(latest.status) + ' ' + resultSummary(latest) : '-'}</td>
@@ -312,9 +379,12 @@ async function loadTasks() {
         return;
     }
     tasks = result.data?.items || [];
+    globalScheduleEnabled = result.data?.global_enabled !== false;
+    cronExamples = result.data?.cron_examples || [];
     if (!selectedTaskId && tasks.length) selectedTaskId = tasks[0].id;
     renderTasks();
     updateSelectedTask();
+    renderCronHints();
 }
 
 function selectTask(taskId) {
@@ -328,15 +398,38 @@ function selectTask(taskId) {
 function updateSelectedTask() {
     const task = tasks.find(t => t.id === selectedTaskId);
     const btn = document.getElementById('manualRunBtn');
+    const cronInput = document.getElementById('selectedCronExpr');
+    const enabledInput = document.getElementById('selectedTaskEnabled');
+    const saveBtn = document.getElementById('saveTaskConfigBtn');
     if (!task) {
         document.getElementById('selectedTaskName').textContent = '未选择任务';
         document.getElementById('selectedTaskMeta').textContent = '-';
         btn.disabled = true;
+        cronInput.disabled = true;
+        enabledInput.disabled = true;
+        saveBtn.disabled = true;
         return;
     }
     document.getElementById('selectedTaskName').textContent = task.name;
-    document.getElementById('selectedTaskMeta').textContent = task.interval_label + ' · ' + (task.enabled ? '启用' : '停用');
-    btn.disabled = !!task.running;
+    const globalText = globalScheduleEnabled ? '全局已开启' : '全局已关闭';
+    const nextText = task.next_run_at ? '下次执行：' + fmtDateTime(task.next_run_at) : '暂无下次执行时间';
+    document.getElementById('selectedTaskMeta').textContent = globalText + ' · ' + nextText;
+    cronInput.disabled = false;
+    cronInput.value = task.cron_expr || '';
+    enabledInput.disabled = false;
+    enabledInput.checked = !!task.enabled;
+    saveBtn.disabled = false;
+    btn.disabled = !!task.running || !globalScheduleEnabled || !task.enabled || !!task.cron_error;
+}
+
+function renderCronHints() {
+    const box = document.getElementById('cronHints');
+    const examples = cronExamples.length ? cronExamples : [
+        { label: '每小时执行一次', cron: '0 * * * *' },
+        { label: '每天 09:30 执行一次', cron: '30 9 * * *' },
+    ];
+    box.innerHTML = 'cron 只支持 5 段格式：分钟 小时 日期 月份 星期。'
+        + examples.map(x => `${safeText(x.label)}：<code>${safeText(x.cron)}</code>`).join('；');
 }
 
 async function runTask(taskId, event) {
@@ -360,6 +453,43 @@ async function runTask(taskId, event) {
 
 function runSelectedTask() {
     if (selectedTaskId) runTask(selectedTaskId);
+}
+
+async function saveSelectedTaskConfig() {
+    const task = tasks.find(t => t.id === selectedTaskId);
+    if (!task) return;
+    const cronExpr = (document.getElementById('selectedCronExpr').value || '').trim();
+    const enabled = document.getElementById('selectedTaskEnabled').checked;
+    const resp = await fetch('/api/scheduled-tasks/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ task_id: task.id, cron_expr: cronExpr, enabled }),
+    });
+    const result = await resp.json();
+    if (result.code !== 0) {
+        showToast(result.msg || '保存失败', 'danger');
+        return;
+    }
+    showToast('定时任务配置已保存', 'success');
+    await loadTasks();
+}
+
+async function toggleGlobalSchedule() {
+    const enabled = document.getElementById('globalScheduleSwitch').checked;
+    const resp = await fetch('/api/scheduled-tasks/global-enabled', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+    });
+    const result = await resp.json();
+    if (result.code !== 0) {
+        showToast(result.msg || '全局开关保存失败', 'danger');
+        document.getElementById('globalScheduleSwitch').checked = globalScheduleEnabled;
+        return;
+    }
+    globalScheduleEnabled = result.data?.enabled !== false;
+    showToast(globalScheduleEnabled ? '全局定时任务已开启' : '全局定时任务已关闭', 'success');
+    await loadTasks();
 }
 
 async function loadHistory() {

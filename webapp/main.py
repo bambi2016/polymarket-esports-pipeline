@@ -99,12 +99,14 @@ async def lifespan(app: FastAPI):
     pm_sync.init(container.templates, container.stats_service)
     leaderboard_tracker.init(container.templates, container.stats_service)
     scheduled_tasks.init(container.scheduled_task_manager, container.templates)
-    container.followed_position_monitor.start()
+    container.scheduled_task_manager.start()
 
     try:
         yield
     finally:
         # ── 关闭时 ──
+        if container.scheduled_task_manager:
+            container.scheduled_task_manager.stop()
         if container.followed_position_monitor:
             container.followed_position_monitor.stop()
 

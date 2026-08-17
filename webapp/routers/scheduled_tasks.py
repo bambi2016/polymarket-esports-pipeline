@@ -3,6 +3,7 @@
 import traceback
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 router = APIRouter(tags=["scheduled_tasks"])
 
@@ -14,6 +15,23 @@ def init(manager, templates):
     global _manager, _templates
     _manager = manager
     _templates = templates
+
+
+class ScheduledTaskConfigRequest(BaseModel):
+    task_id: str
+    cron_expr: str
+    enabled: bool
+
+
+class ScheduledTaskGlobalRequest(BaseModel):
+    enabled: bool
+
+
+CRON_EXAMPLES = [
+    {"label": "每小时执行一次", "cron": "0 * * * *"},
+    {"label": "每天 09:30 执行一次", "cron": "30 9 * * *"},
+    {"label": "每 30 分钟执行一次", "cron": "*/30 * * * *"},
+]
 
 
 @router.get("/scheduled-tasks")
@@ -30,7 +48,14 @@ async def list_scheduled_tasks():
     if not _manager:
         return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
     try:
-        return {"code": 0, "data": {"items": _manager.list_tasks()}}
+        return {
+            "code": 0,
+            "data": {
+                "items": _manager.list_tasks(),
+                "global_enabled": _manager.global_enabled,
+                "cron_examples": CRON_EXAMPLES,
+            },
+        }
     except Exception as exc:
         traceback.print_exc()
         return JSONResponse({"code": 1, "msg": str(exc)}, status_code=500)
@@ -44,9 +69,40 @@ async def run_scheduled_task(task_id: str = Query(...)):
         run_id = _manager.run_task_async(task_id=task_id, trigger_type="manual")
         return {"code": 0, "data": {"run_id": run_id, "status": "running"}}
     except ValueError as exc:
-        return JSONResponse({"code": 1, "msg": str(exc)}, status_code=404)
+        status_code = 404 if "不存在" in str(exc) else 400
+        return JSONResponse({"code": 1, "msg": str(exc)}, status_code=status_code)
     except RuntimeError as exc:
         return JSONResponse({"code": 1, "msg": str(exc), "status": "busy"}, status_code=409)
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse({"code": 1, "msg": str(exc)}, status_code=500)
+
+
+@router.post("/api/scheduled-tasks/config")
+async def update_scheduled_task_config(req: ScheduledTaskConfigRequest):
+    if not _manager:
+        return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
+    try:
+        config = _manager.update_task_config(
+            task_id=req.task_id,
+            cron_expr=req.cron_expr,
+            enabled=req.enabled,
+        )
+        return {"code": 0, "data": config}
+    except ValueError as exc:
+        return JSONResponse({"code": 1, "msg": str(exc)}, status_code=400)
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse({"code": 1, "msg": str(exc)}, status_code=500)
+
+
+@router.post("/api/scheduled-tasks/global-enabled")
+async def update_scheduled_tasks_global_enabled(req: ScheduledTaskGlobalRequest):
+    if not _manager:
+        return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
+    try:
+        enabled = _manager.set_global_enabled(req.enabled)
+        return {"code": 0, "data": {"enabled": enabled}}
     except Exception as exc:
         traceback.print_exc()
         return JSONResponse({"code": 1, "msg": str(exc)}, status_code=500)
