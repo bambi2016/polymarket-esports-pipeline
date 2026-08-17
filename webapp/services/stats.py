@@ -369,7 +369,7 @@ class StatsService:
     def get_leaderboard_trackers(
         self,
         data_date: str = "",
-        sort_by: str = "all_roi",
+        sort_by: str = "day_roi",
         sort_dir: str = "desc",
         limit: int = 200,
         offset: int = 0,
@@ -422,7 +422,7 @@ class StatsService:
                 "user_name", "proxy_wallet",
                 "position_value", "max_trade_amount", "core_median_amount"}
             if sort_by not in allowed_sort:
-                sort_by = "all_roi"
+                sort_by = "day_roi"
             dir_sql = "DESC" if sort_dir == "desc" else "ASC"
 
             if not data_date:

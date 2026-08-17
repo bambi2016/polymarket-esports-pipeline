@@ -773,7 +773,7 @@
 {% block extra_scripts %}
 <script>
 // ── 状态 ──
-let currentSort = { by: 'all_roi', dir: 'desc' };
+let currentSort = { by: 'day_roi', dir: 'desc' };
 let currentTrackerItems = [];
 
 // ── 工具函数 ──
@@ -1106,18 +1106,8 @@ async function loadEvents() {
     }
 }
 
-function showTrackerStatus(message, type = 'success') {
-    const statusArea = document.getElementById('trackerStatusArea');
-    let statusEl = document.getElementById('positionRefreshStatus');
-    if (!statusEl) {
-        statusEl = document.createElement('div');
-        statusEl.id = 'positionRefreshStatus';
-        statusArea.appendChild(statusEl);
-    }
-    statusEl.className = 'alert alert-' + type + ' tracker-status-message py-2';
-    statusEl.style.display = 'block';
-    statusEl.textContent = message;
-    setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 3000);
+function showTrackerStatus(message, type = 'success', options = {}) {
+    showToast(message, type, { id: options.id || 'trackerStatus', delay: options.delay });
 }
 
 async function refreshPositionValues(event) {
@@ -1134,7 +1124,7 @@ async function refreshPositionValues(event) {
     const oldHtml = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-    showTrackerStatus('正在批量刷新当前列表持仓价值，共 ' + accounts.length + ' 个账号...', 'info');
+    showTrackerStatus('正在提交持仓价值后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
     try {
         const resp = await fetch('/api/leaderboard-tracker/refresh-position-values', {
             method: 'POST',
@@ -1142,18 +1132,65 @@ async function refreshPositionValues(event) {
             body: JSON.stringify({ accounts }),
         });
         const result = await resp.json();
-        if (result.code !== 0) throw new Error(result.msg || '刷新失败');
-        showTrackerStatus(result.msg || '持仓价值刷新完成', result.data?.failed ? 'warning' : 'success');
-        await loadEvents();
+        if (result.code !== 0) {
+            showTrackerStatus(result.msg || '持仓价值刷新任务正在进行中', 'warning');
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+            return;
+        }
+        showTrackerStatus(result.msg || '持仓价值刷新任务已提交', 'info');
+        await pollPositionRefreshStatus({
+            button: btn,
+            oldHtml,
+            reload: loadEvents,
+            show: showTrackerStatus,
+        });
     } catch (e) {
         showTrackerStatus('持仓价值刷新失败: ' + e.message, 'danger');
-    } finally {
         btn.disabled = false;
         btn.innerHTML = oldHtml;
     }
 }
 
+async function pollPositionRefreshStatus({ button, oldHtml, reload, show }) {
+    let finished = false;
+    while (!finished) {
+        await new Promise(r => setTimeout(r, 2000));
+        const resp = await fetch('/api/leaderboard-tracker/refresh-position-values-status');
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询刷新状态失败');
+
+        const task = result.data || {};
+        if (task.status === 'done') {
+            const summary = task.result || {};
+            show('持仓价值刷新完成：成功 ' + (summary.updated || 0)
+                + ' 个，失败 ' + (summary.failed || 0) + ' 个', summary.failed ? 'warning' : 'success');
+            await reload();
+            finished = true;
+        } else if (task.status === 'error') {
+            show('持仓价值刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
+            finished = true;
+        } else if (task.status === 'idle') {
+            show('当前没有正在运行的持仓价值刷新任务', 'warning');
+            finished = true;
+        } else {
+            show('持仓价值刷新中：' + (task.current || 0) + '/' + (task.total || 0)
+                + '，成功 ' + (task.updated || 0) + '，失败 ' + (task.failed || 0), 'info', { delay: 0 });
+        }
+    }
+    button.disabled = false;
+    button.innerHTML = oldHtml;
+}
+
 // ── 排序 ──
+function updateSortIcons() {
+    document.querySelectorAll('.sortable i').forEach(i => i.className = 'bi bi-arrow-down-up');
+    const icon = document.getElementById('sortIcon-' + currentSort.by);
+    if (icon) {
+        icon.className = currentSort.dir === 'desc' ? 'bi bi-arrow-down' : 'bi bi-arrow-up';
+    }
+}
+
 function sortBy(field) {
     if (currentSort.by === field) {
         currentSort.dir = currentSort.dir === 'desc' ? 'asc' : 'desc';
@@ -1161,12 +1198,7 @@ function sortBy(field) {
         currentSort.by = field;
         currentSort.dir = 'desc';
     }
-    // 更新图标
-    document.querySelectorAll('.sortable i').forEach(i => i.className = 'bi bi-arrow-down-up');
-    const icon = document.getElementById('sortIcon-' + field);
-    if (icon) {
-        icon.className = currentSort.dir === 'desc' ? 'bi bi-arrow-down' : 'bi bi-arrow-up';
-    }
+    updateSortIcons();
     loadEvents();
 }
 
@@ -1194,17 +1226,7 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>采集中...';
 
-    // 在顶部下方显示任务状态
-    const statusArea = document.getElementById('trackerStatusArea');
-    let statusEl = document.getElementById('refreshStatus');
-    if (!statusEl) {
-        statusEl = document.createElement('div');
-        statusEl.id = 'refreshStatus';
-        statusArea.appendChild(statusEl);
-    }
-    statusEl.className = 'alert alert-info tracker-status-message py-2';
-    statusEl.style.display = 'block';
-    statusEl.innerHTML = '📡 任务已提交，正在后台采集数据（可能需数分钟）...';
+    showTrackerStatus('任务已提交，正在后台采集数据（可能需数分钟）...', 'info', { id: 'refreshStatus', delay: 0 });
 
     try {
         // 1. 提交任务
@@ -1217,8 +1239,7 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
         const result = await resp.json();
         if (result.code !== 0) {
             // 任务互斥冲突
-            statusEl.className = 'alert alert-warning tracker-status-message py-2';
-            statusEl.innerHTML = '⚠️ ' + result.msg;
+            showTrackerStatus(result.msg, 'warning', { id: 'refreshStatus' });
             btn.disabled = false;
             btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据';
             return;
@@ -1233,28 +1254,24 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
             const task = statusData.data;
 
             if (task.status === 'done') {
-                statusEl.className = 'alert alert-success tracker-status-message py-2';
-                statusEl.innerHTML = '✅ 采集完成！新增 ' + (task.result?.inserted || 0)
-                    + ' 条，更新 ' + (task.result?.updated || 0) + ' 条';
+                showTrackerStatus('采集完成！新增 ' + (task.result?.inserted || 0)
+                    + ' 条，更新 ' + (task.result?.updated || 0) + ' 条', 'success', { id: 'refreshStatus' });
                 await loadDates();
                 await loadEvents();
                 finished = true;
             } else if (task.status === 'error') {
-                statusEl.className = 'alert alert-danger tracker-status-message py-2';
-                statusEl.innerHTML = '❌ 采集失败: ' + (task.error_msg || '未知错误');
+                showTrackerStatus('采集失败: ' + (task.error_msg || '未知错误'), 'danger', { id: 'refreshStatus' });
                 finished = true;
             } else {
-                statusEl.innerHTML = '⏳ 采集中，已耗时 ' + Math.floor((Date.now() - new Date(task.started_at).getTime()) / 1000) + ' 秒...';
+                showTrackerStatus('采集中，已耗时 ' + Math.floor((Date.now() - new Date(task.started_at).getTime()) / 1000) + ' 秒...', 'info', { id: 'refreshStatus', delay: 0 });
             }
         }
     } catch (e) {
         console.error('刷新失败', e);
-        statusEl.className = 'alert alert-danger tracker-status-message py-2';
-        statusEl.innerHTML = '❌ 刷新失败: ' + e.message;
+        showTrackerStatus('刷新失败: ' + e.message, 'danger', { id: 'refreshStatus' });
     } finally {
         btn.disabled = false;
         btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据';
-        setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 300000);
     }
 }
 
@@ -1274,17 +1291,7 @@ async function addFollowAccount(wallet, event) {
         const result = await resp.json();
         if (result.code !== 0) throw new Error(result.msg || '加入失败');
 
-        const statusArea = document.getElementById('trackerStatusArea');
-        let statusEl = document.getElementById('followStatus');
-        if (!statusEl) {
-            statusEl = document.createElement('div');
-            statusEl.id = 'followStatus';
-            statusArea.appendChild(statusEl);
-        }
-        statusEl.className = 'alert alert-success tracker-status-message py-2';
-        statusEl.style.display = 'block';
-        statusEl.innerHTML = result.msg || '已加入关注账号';
-        setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 2500);
+        showTrackerStatus(result.msg || '已加入关注账号', 'success', { id: 'followStatus' });
     } catch (e) {
         alert('加入关注账号失败: ' + e.message);
     }
@@ -1418,6 +1425,7 @@ async function queryAccount() {
 // ── 初始化 ──
 document.addEventListener('DOMContentLoaded', () => {
     upgradeEditableRangeFilters();
+    updateSortIcons();
     loadDates();
     loadEvents();
     // 回车触发查询

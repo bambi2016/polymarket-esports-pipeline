@@ -19,6 +19,8 @@ stats_service = None
 # ── 后台任务状态管理 ──
 _refresh_lock = threading.Lock()
 _refresh_task: Optional[Dict[str, Any]] = None
+_position_refresh_lock = threading.Lock()
+_position_refresh_task: Optional[Dict[str, Any]] = None
 """后台任务状态:
 {
     "status": "running" | "done" | "error",
@@ -59,7 +61,7 @@ async def followed_accounts_page(request: Request):
 @router.get("/api/leaderboard-tracker/list", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_list(
     data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，为空则返回最新日期"),
-    sort_by: str = Query(default="all_roi", description="排序字段: day_roi/week_roi/month_roi/all_roi"),
+    sort_by: str = Query(default="day_roi", description="排序字段: day_roi/week_roi/month_roi/all_roi"),
     sort_dir: str = Query(default="desc", description="排序方向: asc/desc"),
     limit: int = Query(default=200, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -146,37 +148,100 @@ async def leaderboard_tracker_dates():
 
 @router.post("/api/leaderboard-tracker/refresh-position-values", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = Body(...)):
-    """批量刷新当前列表账号的持仓价值。"""
+    """提交批量刷新当前列表账号持仓价值的后台任务。"""
+    global _position_refresh_task
+    try:
+        todo = _normalize_position_refresh_accounts(payload)
+        if not todo:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "没有有效账号"})
+
+        with _position_refresh_lock:
+            if _position_refresh_task is not None and _position_refresh_task.get("status") == "running":
+                return JSONResponse(status_code=409, content={
+                    "code": 1,
+                    "msg": "持仓价值刷新任务正在进行中，请稍后再试",
+                    "data": _position_refresh_task,
+                })
+
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            _position_refresh_task = {
+                "status": "running",
+                "result": None,
+                "error_msg": None,
+                "started_at": now_str,
+                "finished_at": None,
+                "total": len(todo),
+                "current": 0,
+                "updated": 0,
+                "failed": 0,
+                "current_user": "",
+            }
+
+        t = threading.Thread(
+            target=_run_position_refresh_task,
+            args=(todo,),
+            daemon=True,
+        )
+        t.start()
+
+        return {
+            "code": 0,
+            "msg": "持仓价值刷新任务已提交，正在后台执行",
+            "data": {"started_at": now_str, "total": len(todo)},
+        }
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.get("/api/leaderboard-tracker/refresh-position-values-status", tags=["leaderboard_tracker"])
+async def leaderboard_tracker_refresh_position_values_status():
+    """查询持仓价值后台刷新任务状态。"""
+    global _position_refresh_task
+    if _position_refresh_task is None:
+        return {"code": 0, "data": {"status": "idle", "result": None}}
+
+    status = _position_refresh_task.get("status")
+    if status in ("done", "error"):
+        result = _position_refresh_task
+        _position_refresh_task = None
+        return {"code": 0, "data": result}
+    return {"code": 0, "data": _position_refresh_task}
+
+
+def _normalize_position_refresh_accounts(payload: Dict[str, Any]) -> list:
+    accounts = payload.get("accounts") if isinstance(payload, dict) else []
+    if not isinstance(accounts, list):
+        return []
+
+    seen = set()
+    todo = []
+    for account in accounts[:500]:
+        if not isinstance(account, dict):
+            continue
+        wallet = str(account.get("proxy_wallet", "") or "").strip().lower()
+        if not wallet or not wallet.startswith("0x") or wallet in seen:
+            continue
+        seen.add(wallet)
+        todo.append({
+            "proxy_wallet": wallet,
+            "user_name": str(account.get("user_name", "") or "").strip().lstrip("@"),
+        })
+    return todo
+
+
+def _run_position_refresh_task(accounts: list):
+    """后台刷新当前列表账号的持仓价值。"""
+    global _position_refresh_task
+    results = []
+    updated = 0
+    failed = 0
     try:
         from scripts.collect_leaderboard import _fetch_position_value
         from src.utils.database import Database
 
-        accounts = payload.get("accounts") if isinstance(payload, dict) else []
-        if not isinstance(accounts, list) or not accounts:
-            return JSONResponse(status_code=400, content={"code": 1, "msg": "账号列表不能为空"})
-
         db = Database()
-        seen = set()
-        todo = []
-        for account in accounts[:500]:
-            if not isinstance(account, dict):
-                continue
-            wallet = str(account.get("proxy_wallet", "") or "").strip().lower()
-            if not wallet or not wallet.startswith("0x") or wallet in seen:
-                continue
-            seen.add(wallet)
-            todo.append({
-                "proxy_wallet": wallet,
-                "user_name": str(account.get("user_name", "") or "").strip().lstrip("@"),
-            })
-
-        if not todo:
-            return JSONResponse(status_code=400, content={"code": 1, "msg": "没有有效账号"})
-
-        results = []
-        updated = 0
-        failed = 0
-        for account in todo:
+        for idx, account in enumerate(accounts, start=1):
             wallet = account["proxy_wallet"]
             record = db.get_leaderboard_tracker(wallet) or {}
             followed = db.get_followed_account(wallet) or {}
@@ -185,10 +250,20 @@ async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = 
                 or record.get("user_name", "")
                 or followed.get("user_name", "")
             )
+
+            if _position_refresh_task is not None:
+                _position_refresh_task.update({
+                    "current": idx,
+                    "updated": updated,
+                    "failed": failed,
+                    "current_user": user_name or wallet[:10],
+                })
+
             if not user_name:
                 failed += 1
                 results.append({"proxy_wallet": wallet, "ok": False, "msg": "缺少用户名"})
                 continue
+
             value = _fetch_position_value(user_name)
             ok = db.update_leaderboard_tracker_position_value(wallet, value)
             if ok:
@@ -202,14 +277,33 @@ async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = 
                 "ok": ok,
             })
 
-        return {
-            "code": 0,
-            "msg": f"已刷新 {updated} 个账号" + (f"，失败 {failed} 个" if failed else ""),
-            "data": {"updated": updated, "failed": failed, "total": len(todo), "items": results},
-        }
+        if _position_refresh_task is not None:
+            _position_refresh_task["status"] = "done"
+            _position_refresh_task["updated"] = updated
+            _position_refresh_task["failed"] = failed
+            _position_refresh_task["current"] = len(accounts)
+            _position_refresh_task["current_user"] = ""
+            _position_refresh_task["result"] = {
+                "updated": updated,
+                "failed": failed,
+                "total": len(accounts),
+                "items": results,
+            }
+            _position_refresh_task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     except Exception as e:
         traceback.print_exc()
-        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+        if _position_refresh_task is not None:
+            _position_refresh_task["status"] = "error"
+            _position_refresh_task["error_msg"] = str(e)
+            _position_refresh_task["updated"] = updated
+            _position_refresh_task["failed"] = failed
+            _position_refresh_task["result"] = {
+                "updated": updated,
+                "failed": failed,
+                "total": len(accounts),
+                "items": results,
+            }
+            _position_refresh_task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 @router.post("/api/leaderboard-tracker/refresh", tags=["leaderboard_tracker"])

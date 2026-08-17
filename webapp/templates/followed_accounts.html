@@ -577,18 +577,8 @@ function resetFilters() {
     loadFollowedAccounts();
 }
 
-function showStatus(message, type = 'success') {
-    const statusArea = document.getElementById('followStatusArea');
-    let statusEl = document.getElementById('followStatus');
-    if (!statusEl) {
-        statusEl = document.createElement('div');
-        statusEl.id = 'followStatus';
-        statusArea.appendChild(statusEl);
-    }
-    statusEl.className = 'alert alert-' + type + ' follow-status-message py-2';
-    statusEl.style.display = 'block';
-    statusEl.textContent = message;
-    setTimeout(() => { if (statusEl) statusEl.style.display = 'none'; }, 2600);
+function showStatus(message, type = 'success', options = {}) {
+    showToast(message, type, { id: options.id || 'followStatus', delay: options.delay });
 }
 
 async function loadFollowedAccounts() {
@@ -681,7 +671,7 @@ async function refreshPositionValues(event) {
     const oldHtml = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-    showStatus('正在批量刷新当前列表持仓价值，共 ' + accounts.length + ' 个账号...', 'info');
+    showStatus('正在提交持仓价值后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
     try {
         const resp = await fetch('/api/leaderboard-tracker/refresh-position-values', {
             method: 'POST',
@@ -689,15 +679,54 @@ async function refreshPositionValues(event) {
             body: JSON.stringify({ accounts }),
         });
         const result = await resp.json();
-        if (result.code !== 0) throw new Error(result.msg || '刷新失败');
-        showStatus(result.msg || '持仓价值刷新完成', result.data?.failed ? 'warning' : 'success');
-        await loadFollowedAccounts();
+        if (result.code !== 0) {
+            showStatus(result.msg || '持仓价值刷新任务正在进行中', 'warning');
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+            return;
+        }
+        showStatus(result.msg || '持仓价值刷新任务已提交', 'info');
+        await pollPositionRefreshStatus({
+            button: btn,
+            oldHtml,
+            reload: loadFollowedAccounts,
+            show: showStatus,
+        });
     } catch (e) {
         showStatus('持仓价值刷新失败: ' + e.message, 'danger');
-    } finally {
         btn.disabled = false;
         btn.innerHTML = oldHtml;
     }
+}
+
+async function pollPositionRefreshStatus({ button, oldHtml, reload, show }) {
+    let finished = false;
+    while (!finished) {
+        await new Promise(r => setTimeout(r, 2000));
+        const resp = await fetch('/api/leaderboard-tracker/refresh-position-values-status');
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询刷新状态失败');
+
+        const task = result.data || {};
+        if (task.status === 'done') {
+            const summary = task.result || {};
+            show('持仓价值刷新完成：成功 ' + (summary.updated || 0)
+                + ' 个，失败 ' + (summary.failed || 0) + ' 个', summary.failed ? 'warning' : 'success');
+            await reload();
+            finished = true;
+        } else if (task.status === 'error') {
+            show('持仓价值刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
+            finished = true;
+        } else if (task.status === 'idle') {
+            show('当前没有正在运行的持仓价值刷新任务', 'warning');
+            finished = true;
+        } else {
+            show('持仓价值刷新中：' + (task.current || 0) + '/' + (task.total || 0)
+                + '，成功 ' + (task.updated || 0) + '，失败 ' + (task.failed || 0), 'info', { delay: 0 });
+        }
+    }
+    button.disabled = false;
+    button.innerHTML = oldHtml;
 }
 
 function openAddModal() {

@@ -1105,7 +1105,7 @@ class Database:
                     COALESCE(lt.created_at, '') AS tracker_updated_at
                 {from_sql}
                 {where_sql}
-                ORDER BY fa.created_at DESC, fa.id DESC
+                ORDER BY COALESCE(lt.day_roi, 0) DESC, fa.created_at DESC, fa.id DESC
                 LIMIT ? OFFSET ?
             """, tuple(params) + (limit, offset))
             return {

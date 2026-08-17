@@ -99,7 +99,28 @@
         /* ── 进度条动画 ── */
         .progress-running { animation: progressPulse 1.5s ease-in-out infinite; }
         @keyframes progressPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
-    </style>
+        .app-toast-stack {
+            position: fixed;
+            top: calc(var(--topbar-height) + 196px);
+            right: 16px;
+            z-index: 3000;
+            width: min(360px, calc(100vw - 32px));
+            pointer-events: none;
+        }
+        .app-toast {
+            pointer-events: auto;
+            margin-bottom: 0.5rem;
+            border-radius: 8px;
+            border-left-width: 4px;
+            box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+            font-size: 0.86rem;
+            padding: 0.62rem 0.8rem;
+        }
+        .app-toast .btn-close {
+            padding: 0.7rem;
+            font-size: 0.72rem;
+        }
+	    </style>
     {% block extra_head %}{% endblock %}
 </head>
 <body>
@@ -145,9 +166,44 @@
         <main class="page-body">
             {% block content %}{% endblock %}
         </main>
-    </div>
+	    </div>
+	    <div class="app-toast-stack" id="appToastStack" aria-live="polite" aria-atomic="true"></div>
 
-    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-    {% block extra_scripts %}{% endblock %}
-</body>
+	    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+	    <script>
+	        window.showToast = function(message, type = 'success', options = {}) {
+	            const stack = document.getElementById('appToastStack');
+	            if (!stack) return null;
+	            const variant = {
+	                success: 'success',
+	                info: 'info',
+	                warning: 'warning',
+	                danger: 'danger',
+	                error: 'danger',
+	            }[type] || 'info';
+	            const id = options.id ? 'toast-' + options.id : '';
+	            let toast = id ? document.getElementById(id) : null;
+	            if (!toast) {
+	                toast = document.createElement('div');
+	                if (id) toast.id = id;
+	                toast.setAttribute('role', variant === 'danger' ? 'alert' : 'status');
+	                toast.innerHTML = '<div class="d-flex align-items-start gap-2">'
+	                    + '<div class="toast-message flex-grow-1"></div>'
+	                    + '<button type="button" class="btn-close ms-auto" aria-label="关闭"></button>'
+	                    + '</div>';
+	                toast.querySelector('.btn-close').addEventListener('click', () => toast.remove());
+	                stack.appendChild(toast);
+	            }
+	            toast.className = 'alert alert-' + variant + ' app-toast';
+	            toast.querySelector('.toast-message').textContent = message || '';
+	            if (toast._hideTimer) clearTimeout(toast._hideTimer);
+	            const delay = options.delay ?? (variant === 'danger' ? 6000 : variant === 'warning' ? 4500 : 3000);
+	            if (delay > 0) {
+	                toast._hideTimer = setTimeout(() => toast.remove(), delay);
+	            }
+	            return toast;
+	        };
+	    </script>
+	    {% block extra_scripts %}{% endblock %}
+	</body>
 </html>

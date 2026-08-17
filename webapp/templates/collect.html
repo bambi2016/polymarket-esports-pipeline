@@ -68,9 +68,8 @@
                 </div>
             </div>
         </form>
-        <div id="startResult" class="mt-2" style="display:none;"></div>
-    </div>
-</div>
+	    </div>
+	</div>
 
 <!-- 历史记录 -->
 <div class="card">
@@ -147,28 +146,21 @@ function startCollect(e) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ sources, games, dry_run: dryRun })
     })
-    .then(r => r.json())
-    .then(d => {
-        const result = document.getElementById('startResult');
-        result.style.display = 'block';
-        if (d.code === 0) {
-            result.className = 'mt-2 alert alert-success py-2';
-            result.innerHTML = `<i class="bi bi-check-circle me-1"></i> 采集任务 ${d.data.job_id} 已启动`;
-            fetchStatus();
-            loadHistory();
-        } else {
-            result.className = 'mt-2 alert alert-danger py-2';
-            result.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i> ${d.msg || '启动失败'}`;
-            btn.disabled = false;
-        }
-    })
-    .catch(() => {
-        const result = document.getElementById('startResult');
-        result.style.display = 'block';
-        result.className = 'mt-2 alert alert-danger py-2';
-        result.innerHTML = '<i class="bi bi-exclamation-triangle me-1"></i> 网络错误';
-        btn.disabled = false;
-    })
+	    .then(r => r.json())
+	    .then(d => {
+	        if (d.code === 0) {
+	            showToast(`采集任务 ${d.data.job_id} 已启动`, 'success', { id: 'collectStart' });
+	            fetchStatus();
+	            loadHistory();
+	        } else {
+	            showToast(d.msg || '启动失败', 'danger', { id: 'collectStart' });
+	            btn.disabled = false;
+	        }
+	    })
+	    .catch(() => {
+	        showToast('网络错误', 'danger', { id: 'collectStart' });
+	        btn.disabled = false;
+	    })
     .finally(() => { btn.innerHTML = '<i class="bi bi-play-fill me-1"></i> 开始采集'; });
 }
 
@@ -179,12 +171,12 @@ function stopJob(jobId) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ job_id: jobId })
     })
-    .then(r => r.json())
-    .then(d => {
-        if (d.code === 0) { fetchStatus(); loadHistory(); }
-        else { alert('停止失败: ' + (d.msg || d.error)); }
-    });
-}
+	    .then(r => r.json())
+	    .then(d => {
+	        if (d.code === 0) { showToast('任务已停止', 'success', { id: 'collectStop' }); fetchStatus(); loadHistory(); }
+	        else { alert('停止失败: ' + (d.msg || d.error)); }
+	    });
+	}
 
 function loadHistory() {
     fetch(`/api/collect/history?page=${historyPage}&per_page=${HISTORY_LIMIT}`)
