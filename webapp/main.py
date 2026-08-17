@@ -31,6 +31,7 @@ from webapp.settings import (
 from webapp.services.stats import StatsService
 from webapp.services.admin_store import AdminStore
 from webapp.jobs.collector import Collector
+from webapp.jobs.followed_position_monitor import FollowedPositionMonitor
 
 # ── 路由 ────────────────────────────────────────────────────────────────
 from webapp.routers import dashboard, collect, hotdata, pm_sync, leaderboard_tracker
@@ -49,6 +50,7 @@ class AppContainer:
         self.stats_service: StatsService = None
         self.admin_store: AdminStore = None
         self.collector: Collector = None
+        self.followed_position_monitor: FollowedPositionMonitor = None
         self.templates: Jinja2Templates = None
 
 
@@ -65,6 +67,7 @@ async def lifespan(app: FastAPI):
     container.stats_service = StatsService(db_path=db_path)
     container.admin_store = AdminStore(db_path=ADMIN_DB_PATH)
     container.collector = Collector(store=container.admin_store)
+    container.followed_position_monitor = FollowedPositionMonitor(db_path=db_path)
     container.templates = _build_templates()
 
     # 注入到各路由模块
@@ -83,10 +86,14 @@ async def lifespan(app: FastAPI):
     hotdata.init(container.templates, container.stats_service)
     pm_sync.init(container.templates, container.stats_service)
     leaderboard_tracker.init(container.templates, container.stats_service)
+    container.followed_position_monitor.start()
 
-    yield
-    # ── 关闭时 ──
-    # 如果有关联连接，在这里关闭
+    try:
+        yield
+    finally:
+        # ── 关闭时 ──
+        if container.followed_position_monitor:
+            container.followed_position_monitor.stop()
 
 
 def _auto_discover_db() -> str:

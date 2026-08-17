@@ -637,6 +637,53 @@ async def followed_accounts_status(
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
+@router.post("/api/followed-accounts/refresh", tags=["followed_accounts"])
+async def followed_accounts_refresh(wallet: str = Query(..., description="钱包地址 0x...")):
+    """刷新单个关注账号的完整跟单追踪指标。"""
+    try:
+        from scripts.collect_leaderboard import _fetch_position_value, collect_single_account
+        from src.utils.database import Database
+
+        db = Database()
+        wallet = (wallet or "").strip().lower()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        followed = db.get_followed_account(wallet)
+        if not followed:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该关注账号"})
+
+        entry = collect_single_account(wallet)
+        if entry is None:
+            return JSONResponse(status_code=500, content={"code": 1, "msg": "刷新账号数据失败"})
+
+        if not entry.get("user_name") and followed.get("user_name"):
+            entry["user_name"] = followed.get("user_name", "")
+            entry["position_value"] = _fetch_position_value(entry["user_name"])
+
+        write_result = db.upsert_leaderboard_trackers([entry])
+        if write_result.get("total", 0) <= 0:
+            return JSONResponse(status_code=500, content={"code": 1, "msg": "保存刷新数据失败"})
+
+        ok = db.update_followed_account_refresh_info(
+            wallet,
+            user_name=entry.get("user_name", ""),
+            x_username=entry.get("x_username", ""),
+            profile_image=entry.get("profile_image", ""),
+        )
+        if not ok:
+            return JSONResponse(status_code=500, content={"code": 1, "msg": "更新关注账号刷新时间失败"})
+
+        record = db.get_leaderboard_tracker(wallet) or entry
+        return {
+            "code": 0,
+            "msg": "账号已刷新",
+            "data": {"wallet": wallet, "record": _fmt_leaderboard_record(record)},
+        }
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
 @router.post("/api/leaderboard-tracker/query-account", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_query_account(
     wallet: str = Query(..., description="钱包地址 0x..."),

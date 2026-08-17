@@ -302,6 +302,27 @@ class Database:
         except Exception:
             pass
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS followed_position_value_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                proxy_wallet TEXT NOT NULL,
+                user_name TEXT DEFAULT '',
+                position_value REAL DEFAULT 0,
+                previous_position_value REAL,
+                delta_value REAL DEFAULT 0,
+                max_profit REAL DEFAULT 0,
+                threshold_value REAL DEFAULT 0,
+                alert_required INTEGER DEFAULT 0,
+                alert_sent INTEGER DEFAULT 0,
+                error_msg TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_followed_position_history_wallet_time
+            ON followed_position_value_history(proxy_wallet, created_at DESC)
+        """)
+
         conn.commit()
         conn.close()
 
@@ -979,6 +1000,143 @@ class Database:
             return cursor.rowcount > 0
         except Exception as e:
             print(f"Update followed account status error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def update_followed_account_refresh_info(self, proxy_wallet: str,
+                                             user_name: str = "",
+                                             x_username: str = "",
+                                             profile_image: str = "") -> bool:
+        """刷新关注账号展示信息与刷新时间，不修改来源/备注/状态。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE followed_accounts
+                SET
+                    user_name = COALESCE(NULLIF(?, ''), user_name),
+                    x_username = COALESCE(NULLIF(?, ''), x_username),
+                    profile_image = COALESCE(NULLIF(?, ''), profile_image),
+                    refresh_at = datetime('now'),
+                    updated_at = datetime('now')
+                WHERE proxy_wallet = ?
+            """, (
+                user_name or "",
+                x_username or "",
+                profile_image or "",
+                wallet,
+            ))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Update followed account refresh info error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def list_enabled_followed_accounts_for_position_monitor(self) -> List[Dict[str, Any]]:
+        """查询启用中的关注账号及当前追踪指标，用于持仓价值监控。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT
+                    fa.proxy_wallet AS proxy_wallet,
+                    COALESCE(NULLIF(lt.user_name, ''), fa.user_name, '') AS user_name,
+                    COALESCE(lt.max_profit, 0) AS max_profit,
+                    COALESCE(lt.position_value, 0) AS position_value
+                FROM followed_accounts fa
+                LEFT JOIN leaderboard_trackers lt
+                    ON lt.proxy_wallet = fa.proxy_wallet
+                WHERE fa.status = 'enabled'
+                ORDER BY COALESCE(lt.day_roi, 0) DESC, fa.created_at DESC, fa.id DESC
+            """)
+            return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            print(f"List enabled followed accounts for monitor error: {e}")
+            return []
+        finally:
+            conn.close()
+
+    def get_latest_followed_position_history(self, proxy_wallet: str) -> Optional[Dict[str, Any]]:
+        """查询关注账号最近一次持仓价值监控记录。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return None
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT *
+                FROM followed_position_value_history
+                WHERE proxy_wallet = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+            """, (wallet,))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        except Exception as e:
+            print(f"Get latest followed position history error: {e}")
+            return None
+        finally:
+            conn.close()
+
+    def insert_followed_position_history(self, record: Dict[str, Any]) -> Optional[int]:
+        """保存一次关注账号持仓价值监控快照。"""
+        wallet = str(record.get("proxy_wallet", "") or "").strip().lower()
+        if not wallet:
+            return None
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO followed_position_value_history (
+                    proxy_wallet, user_name, position_value, previous_position_value,
+                    delta_value, max_profit, threshold_value, alert_required,
+                    alert_sent, error_msg, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                wallet,
+                record.get("user_name", "") or "",
+                float(record.get("position_value") or 0),
+                record.get("previous_position_value"),
+                float(record.get("delta_value") or 0),
+                float(record.get("max_profit") or 0),
+                float(record.get("threshold_value") or 0),
+                1 if record.get("alert_required") else 0,
+                1 if record.get("alert_sent") else 0,
+                record.get("error_msg", "") or "",
+                record.get("created_at") or datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            ))
+            conn.commit()
+            return int(cursor.lastrowid)
+        except Exception as e:
+            print(f"Insert followed position history error: {e}")
+            return None
+        finally:
+            conn.close()
+
+    def mark_followed_position_alert_sent(self, history_ids: List[int]) -> bool:
+        """标记指定持仓监控记录已发送邮件。"""
+        ids = [int(x) for x in history_ids if x]
+        if not ids:
+            return True
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            placeholders = ",".join("?" for _ in ids)
+            cursor.execute(
+                f"UPDATE followed_position_value_history SET alert_sent = 1 WHERE id IN ({placeholders})",
+                tuple(ids),
+            )
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Mark followed position alert sent error: {e}")
             return False
         finally:
             conn.close()

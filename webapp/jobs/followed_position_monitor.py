@@ -1,0 +1,204 @@
+"""关注账号持仓价值异常监控任务。"""
+
+import html
+import smtplib
+import threading
+import time
+import traceback
+from datetime import datetime
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
+from typing import Any, Dict, List
+
+from scripts.collect_leaderboard import _fetch_position_value
+from src.utils.database import Database
+from webapp.settings import (
+    DB_PATH,
+    EMAIL_AUTH_CODE,
+    EMAIL_RECIPIENTS,
+    EMAIL_SENDER,
+    EMAIL_SMTP_HOST,
+    EMAIL_SMTP_PORT,
+    EMAIL_USE_SSL,
+    ENABLE_FOLLOWED_POSITION_MONITOR,
+    FOLLOWED_POSITION_ALERT_RATIO,
+    FOLLOWED_POSITION_MONITOR_INTERVAL_MINS,
+)
+
+
+ALERT_SUBJECT = "polymarket关注账号持仓有异常变动，请跟进"
+
+
+class FollowedPositionMonitor:
+    """每隔固定时间监控启用关注账号的持仓价值增量。"""
+
+    def __init__(self, db_path=None, log=print):
+        self.db_path = str(db_path or DB_PATH)
+        self.interval_seconds = max(60, int(FOLLOWED_POSITION_MONITOR_INTERVAL_MINS) * 60)
+        self.alert_ratio = float(FOLLOWED_POSITION_ALERT_RATIO)
+        self.enabled = bool(ENABLE_FOLLOWED_POSITION_MONITOR)
+        self._log = log or (lambda *a, **k: None)
+        self._stop_event = threading.Event()
+        self._thread = None
+        self._run_lock = threading.Lock()
+
+    def start(self):
+        if not self.enabled:
+            self._log("[follow-position-monitor] disabled")
+            return
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._loop, daemon=True)
+        self._thread.start()
+        self._log(
+            "[follow-position-monitor] started, interval="
+            f"{FOLLOWED_POSITION_MONITOR_INTERVAL_MINS}m"
+        )
+
+    def stop(self):
+        self._stop_event.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=5)
+
+    def _loop(self):
+        while not self._stop_event.is_set():
+            if self._stop_event.wait(self.interval_seconds):
+                break
+            try:
+                self.run_once()
+            except Exception:
+                traceback.print_exc()
+
+    def run_once(self) -> Dict[str, Any]:
+        """执行一次监控：保存快照，必要时发送汇总邮件。"""
+        if not self._run_lock.acquire(blocking=False):
+            return {"status": "busy"}
+        started_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        db = Database(self.db_path)
+        alert_rows: List[Dict[str, Any]] = []
+        checked = 0
+        try:
+            accounts = db.list_enabled_followed_accounts_for_position_monitor()
+            for account in accounts:
+                checked += 1
+                row = self._check_account(db, account, started_at)
+                if row:
+                    alert_rows.append(row)
+
+            if alert_rows:
+                if self._send_alert_email(alert_rows):
+                    db.mark_followed_position_alert_sent([r["history_id"] for r in alert_rows])
+
+            self._log(
+                "[follow-position-monitor] checked="
+                f"{checked}, alerts={len(alert_rows)}, at={started_at}"
+            )
+            return {"status": "ok", "checked": checked, "alerts": len(alert_rows)}
+        finally:
+            self._run_lock.release()
+
+    def _check_account(self, db: Database, account: Dict[str, Any], now_str: str):
+        wallet = str(account.get("proxy_wallet") or "").strip().lower()
+        user_name = str(account.get("user_name") or "").strip().lstrip("@")
+        max_profit = float(account.get("max_profit") or 0)
+        previous = db.get_latest_followed_position_history(wallet)
+        previous_value = (
+            float(previous.get("position_value"))
+            if previous and previous.get("position_value") is not None
+            else None
+        )
+        threshold = abs(max_profit) * self.alert_ratio if max_profit else 0.0
+        error_msg = ""
+
+        try:
+            if not user_name:
+                raise ValueError("缺少用户名，无法拉取持仓价值")
+            current_value = float(_fetch_position_value(user_name) or 0)
+            db.update_leaderboard_tracker_position_value(wallet, current_value)
+        except Exception as exc:
+            current_value = float(account.get("position_value") or 0)
+            error_msg = str(exc)
+
+        delta_value = 0.0 if previous_value is None else current_value - previous_value
+        alert_required = (
+            previous_value is not None
+            and threshold > 0
+            and abs(delta_value) >= threshold
+        )
+        history_id = db.insert_followed_position_history({
+            "proxy_wallet": wallet,
+            "user_name": user_name,
+            "position_value": current_value,
+            "previous_position_value": previous_value,
+            "delta_value": delta_value,
+            "max_profit": max_profit,
+            "threshold_value": threshold,
+            "alert_required": alert_required,
+            "alert_sent": False,
+            "error_msg": error_msg,
+            "created_at": now_str,
+        })
+
+        if not alert_required or not history_id:
+            return None
+        return {
+            "history_id": history_id,
+            "user_name": user_name or wallet[:10],
+            "wallet": wallet,
+            "profile_url": f"https://polymarket.com/zh/profile/{wallet}",
+            "delta_value": delta_value,
+        }
+
+    def _send_alert_email(self, rows: List[Dict[str, Any]]):
+        if not self._email_config_ready():
+            self._log("[follow-position-monitor] email config missing, skip alert email")
+            return False
+
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = ALERT_SUBJECT
+        msg["From"] = EMAIL_SENDER
+        msg["To"] = ", ".join(EMAIL_RECIPIENTS)
+
+        html_body = self._build_email_html(rows)
+        msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+        if EMAIL_USE_SSL:
+            smtp = smtplib.SMTP_SSL(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT, timeout=20)
+        else:
+            smtp = smtplib.SMTP(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT, timeout=20)
+            smtp.starttls()
+        try:
+            smtp.login(EMAIL_SENDER, EMAIL_AUTH_CODE)
+            smtp.sendmail(EMAIL_SENDER, EMAIL_RECIPIENTS, msg.as_string())
+            return True
+        finally:
+            smtp.quit()
+
+    @staticmethod
+    def _build_email_html(rows: List[Dict[str, Any]]) -> str:
+        tr_html = []
+        for row in rows:
+            user_name = html.escape(str(row.get("user_name") or ""))
+            profile_url = html.escape(str(row.get("profile_url") or ""))
+            delta_value = float(row.get("delta_value") or 0)
+            tr_html.append(
+                "<tr>"
+                f"<td>{user_name}</td>"
+                f'<td><a href="{profile_url}">{profile_url}</a></td>'
+                f"<td>{delta_value:,.2f}</td>"
+                "</tr>"
+            )
+        return (
+            "<html><body>"
+            "<p>以下关注账号持仓价值出现异常变动，请跟进：</p>"
+            "<table border='1' cellpadding='6' cellspacing='0' "
+            "style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;'>"
+            "<thead><tr><th>账号名</th><th>账号地址</th><th>变动金额（USDC）</th></tr></thead>"
+            f"<tbody>{''.join(tr_html)}</tbody>"
+            "</table>"
+            "</body></html>"
+        )
+
+    @staticmethod
+    def _email_config_ready() -> bool:
+        return bool(EMAIL_SMTP_HOST and EMAIL_SENDER and EMAIL_AUTH_CODE and EMAIL_RECIPIENTS)

@@ -698,6 +698,7 @@ async function loadFollowedAccounts() {
                         <span>${idx + 1}</span>
                         <i class="bi bi-chevron-down"></i>
                         <span class="action-menu">
+                            <button type="button" onclick="refreshFollowedAccount('${wallet}', event)">刷新</button>
                             <button type="button" onclick="toggleAccountStatus('${wallet}', '${nextStatus}', event)">${nextLabel}</button>
                             <button type="button" class="danger" onclick="deleteAccount('${wallet}', event)">删除账号</button>
                         </span>
@@ -881,6 +882,30 @@ async function toggleAccountStatus(wallet, status, event) {
         await loadFollowedAccounts();
     } catch (e) {
         alert('状态更新失败: ' + e.message);
+    }
+}
+
+async function refreshFollowedAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    const btn = event?.target?.closest('button');
+    const oldText = btn ? btn.textContent : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = '刷新中...';
+    }
+    try {
+        const resp = await fetch('/api/followed-accounts/refresh?wallet=' + encodeURIComponent(wallet), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '刷新失败');
+        showStatus('账号已刷新');
+        await loadFollowedAccounts();
+    } catch (e) {
+        showStatus('刷新失败: ' + e.message, 'danger');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = oldText || '刷新';
+        }
     }
 }
 
