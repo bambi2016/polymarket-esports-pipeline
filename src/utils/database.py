@@ -1142,7 +1142,7 @@ class Database:
             conn.close()
 
     def list_followed_accounts(self, limit: int = 200, offset: int = 0,
-                               sort_by: str = "day_roi", sort_dir: str = "desc",
+                               sort_by: str = "position_value", sort_dir: str = "desc",
                                status: str = "", source: str = "", note: str = "",
                                followed_after: str = "", followed_before: str = "",
                                refresh_after: str = "", refresh_before: str = "",
@@ -1247,7 +1247,7 @@ class Database:
                 "max_trade_amount": "COALESCE(lt.max_trade_amount, 0)",
                 "core_median_amount": "COALESCE(lt.core_median_amount, 0)",
             }
-            sort_expr = sort_fields.get(sort_by, sort_fields["day_roi"])
+            sort_expr = sort_fields.get(sort_by, sort_fields["position_value"])
             sort_direction = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
             order_sql = f"{sort_expr} {sort_direction}, fa.created_at DESC, fa.id DESC"
             from_sql = """

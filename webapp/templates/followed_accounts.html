@@ -12,12 +12,12 @@
         overflow: hidden;
     }
     .follow-top {
-        display: grid;
-        grid-template-columns: minmax(220px, 1fr) auto;
-        gap: 1rem;
+        display: flex;
+        gap: 0.75rem;
         align-items: center;
         padding: 0.85rem 1rem;
         border-bottom: 1px solid #e9ecef;
+        flex-wrap: wrap;
     }
     .follow-title-line {
         display: flex;
@@ -38,9 +38,12 @@
     }
     .follow-actions {
         display: flex;
-        justify-content: flex-end;
         gap: 0.5rem;
         align-items: center;
+        flex-wrap: wrap;
+    }
+    .follow-action-btn {
+        min-width: 86px;
     }
     .follow-status-area {
         padding: 0 1rem;
@@ -286,15 +289,6 @@
         opacity: 0.62;
         cursor: wait;
     }
-    @media (max-width: 900px) {
-        .follow-top {
-            grid-template-columns: 1fr;
-        }
-        .follow-actions {
-            justify-content: flex-start;
-            flex-wrap: wrap;
-        }
-    }
 </style>
 {% endblock %}
 
@@ -306,12 +300,12 @@
             <span class="follow-count" id="followCount">共 0 个账号</span>
         </div>
         <div class="follow-actions">
-            <button class="btn btn-sm btn-primary" type="button" onclick="loadFollowedAccounts()">查询</button>
-            <button class="btn btn-sm btn-secondary" type="button" onclick="resetFilters()">重置</button>
-            <button class="btn btn-sm btn-success" type="button" onclick="openAddModal()">
+            <button class="btn btn-sm btn-primary follow-action-btn" type="button" onclick="loadFollowedAccounts()">查询</button>
+            <button class="btn btn-sm btn-secondary follow-action-btn" type="button" onclick="resetFilters()">重置</button>
+            <button class="btn btn-sm btn-success follow-action-btn" type="button" onclick="openAddModal()">
                 <i class="bi bi-plus-lg me-1"></i>新增账号
             </button>
-            <a class="btn btn-sm btn-outline-primary" href="/scheduled-tasks">
+            <a class="btn btn-sm btn-outline-primary follow-action-btn" href="/scheduled-tasks">
                 <i class="bi bi-clock-history me-1"></i>定时任务
             </a>
         </div>
@@ -470,7 +464,7 @@
 {% block extra_scripts %}
 <script>
 let currentFollowedItems = [];
-let currentSort = { by: 'day_roi', dir: 'desc' };
+let currentSort = { by: 'position_value', dir: 'desc' };
 let namePrivacyEnabled = false;
 
 function fmtAddr(addr) {
