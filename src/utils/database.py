@@ -244,6 +244,7 @@ class Database:
                 all_roi REAL DEFAULT 0,
                 join_time TEXT DEFAULT '',
                 profile_views INTEGER DEFAULT 0,
+                position_value REAL DEFAULT 0,
                 max_trade_amount REAL DEFAULT 0,
                 core_median_amount REAL DEFAULT 0,
                 tracker_tags TEXT DEFAULT '',
@@ -263,7 +264,7 @@ class Database:
                          "week_vol", "week_pnl", "week_roi",
                          "month_vol", "month_pnl", "month_roi",
                          "all_vol", "all_pnl", "all_roi",
-                         "max_trade_amount", "core_median_amount"]:
+                         "position_value", "max_trade_amount", "core_median_amount"]:
                 if tcol not in track_cols:
                     ttype = "INTEGER DEFAULT 0" if tcol in ("total_predictions", "active_positions", "profile_views") else "REAL DEFAULT 0"
                     cursor.execute(f"ALTER TABLE leaderboard_trackers ADD COLUMN {tcol} {ttype}")
@@ -284,11 +285,22 @@ class Database:
                 x_username TEXT DEFAULT '',
                 profile_image TEXT DEFAULT '',
                 source TEXT DEFAULT 'leaderboard_tracker',
+                status TEXT DEFAULT 'enabled',
                 note TEXT DEFAULT '',
+                refresh_at TEXT DEFAULT '',
                 created_at TEXT DEFAULT (datetime('now')),
                 updated_at TEXT DEFAULT (datetime('now'))
             )
         """)
+        try:
+            cursor.execute("PRAGMA table_info(followed_accounts)")
+            follow_cols = {r[1] for r in cursor.fetchall()}
+            if "status" not in follow_cols:
+                cursor.execute("ALTER TABLE followed_accounts ADD COLUMN status TEXT DEFAULT 'enabled'")
+            if "refresh_at" not in follow_cols:
+                cursor.execute("ALTER TABLE followed_accounts ADD COLUMN refresh_at TEXT DEFAULT ''")
+        except Exception:
+            pass
 
         conn.commit()
         conn.close()
@@ -728,6 +740,7 @@ class Database:
             "total_profit": 0.0,
             "join_time": "",
             "profile_views": 0,
+            "position_value": 0.0,
             "max_trade_amount": 0.0,
             "core_median_amount": 0.0,
             "tracker_tags": "",
@@ -757,7 +770,7 @@ class Database:
                     month_vol, month_pnl, month_roi,
                     all_vol, all_pnl, all_roi,
                     profile_image, total_predictions, active_positions,
-                    max_profit, total_profit, join_time, profile_views,
+                    max_profit, total_profit, join_time, profile_views, position_value,
                     max_trade_amount, core_median_amount, tracker_tags,
                     data_date, created_at
                 ) VALUES (
@@ -767,7 +780,7 @@ class Database:
                     :month_vol, :month_pnl, :month_roi,
                     :all_vol, :all_pnl, :all_roi,
                     :profile_image, :total_predictions, :active_positions,
-                    :max_profit, :total_profit, :join_time, :profile_views,
+                    :max_profit, :total_profit, :join_time, :profile_views, :position_value,
                     :max_trade_amount, :core_median_amount, :tracker_tags,
                     :data_date, :created_at
                 )
@@ -794,6 +807,7 @@ class Database:
                     total_profit=excluded.total_profit,
                     join_time=excluded.join_time,
                     profile_views=excluded.profile_views,
+                    position_value=excluded.position_value,
                     max_trade_amount=excluded.max_trade_amount,
                     core_median_amount=excluded.core_median_amount,
                     tracker_tags=excluded.tracker_tags,
@@ -860,6 +874,28 @@ class Database:
         finally:
             conn.close()
 
+    def update_leaderboard_tracker_position_value(self, proxy_wallet: str,
+                                                  position_value: float) -> bool:
+        """只更新跟单追踪账号的持仓价值，不触碰其它指标。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE leaderboard_trackers
+                SET position_value = ?, created_at = datetime('now')
+                WHERE proxy_wallet = ?
+            """, (float(position_value or 0), wallet))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Update leaderboard tracker position value error: {e}")
+            return False
+        finally:
+            conn.close()
+
     def add_followed_account(self, account: Dict[str, Any]) -> bool:
         """新增或更新关注账号。"""
         wallet = str(account.get("proxy_wallet", "")).strip().lower()
@@ -870,8 +906,8 @@ class Database:
         try:
             cursor.execute("""
                 INSERT INTO followed_accounts (
-                    proxy_wallet, user_name, x_username, profile_image, source, note
-                ) VALUES (?, ?, ?, ?, ?, ?)
+                    proxy_wallet, user_name, x_username, profile_image, source, status, note
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(proxy_wallet) DO UPDATE SET
                     user_name=excluded.user_name,
                     x_username=excluded.x_username,
@@ -885,6 +921,7 @@ class Database:
                 account.get("x_username", "") or "",
                 account.get("profile_image", "") or "",
                 account.get("source", "leaderboard_tracker") or "leaderboard_tracker",
+                account.get("status", "enabled") or "enabled",
                 account.get("note", "") or "",
             ))
             conn.commit()
@@ -895,20 +932,182 @@ class Database:
         finally:
             conn.close()
 
-    def list_followed_accounts(self, limit: int = 200, offset: int = 0) -> Dict[str, Any]:
-        """分页查询关注账号列表。"""
+    def get_followed_account(self, proxy_wallet: str) -> Optional[Dict]:
+        """按钱包查询关注账号。"""
         conn = self._get_conn()
         cursor = conn.cursor()
         try:
-            cursor.execute("SELECT COUNT(*) AS cnt FROM followed_accounts")
+            cursor.execute(
+                "SELECT * FROM followed_accounts WHERE proxy_wallet = ?",
+                (proxy_wallet.lower(),)
+            )
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def delete_followed_account(self, proxy_wallet: str) -> bool:
+        """删除关注账号。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                "DELETE FROM followed_accounts WHERE proxy_wallet = ?",
+                (proxy_wallet.lower(),)
+            )
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Delete followed account error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def update_followed_account_status(self, proxy_wallet: str, status: str) -> bool:
+        """更新关注账号状态。"""
+        if status not in ("enabled", "disabled"):
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE followed_accounts
+                SET status = ?, updated_at = datetime('now')
+                WHERE proxy_wallet = ?
+            """, (status, proxy_wallet.lower()))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Update followed account status error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def list_followed_accounts(self, limit: int = 200, offset: int = 0,
+                               status: str = "", source: str = "", note: str = "",
+                               followed_after: str = "", followed_before: str = "",
+                               refresh_after: str = "", refresh_before: str = "",
+                               pred_min: Optional[int] = None, pred_max: Optional[int] = None,
+                               views_min: Optional[int] = None, views_max: Optional[int] = None,
+                               pos_min: Optional[int] = None, pos_max: Optional[int] = None,
+                               min_position_value: Optional[float] = None,
+                               max_position_value: Optional[float] = None,
+                               min_max_profit: Optional[float] = None, max_max_profit: Optional[float] = None,
+                               min_total_profit: Optional[float] = None, max_total_profit: Optional[float] = None,
+                               min_day_roi: Optional[float] = None, max_day_roi: Optional[float] = None,
+                               min_week_roi: Optional[float] = None, max_week_roi: Optional[float] = None,
+                               min_month_roi: Optional[float] = None, max_month_roi: Optional[float] = None,
+                               min_all_roi: Optional[float] = None, max_all_roi: Optional[float] = None,
+                               join_after: str = "", join_before: str = "",
+                               min_max_trade_amount: Optional[float] = None,
+                               max_max_trade_amount: Optional[float] = None,
+                               min_core_median_amount: Optional[float] = None,
+                               max_core_median_amount: Optional[float] = None) -> Dict[str, Any]:
+        """分页查询关注账号列表，并关联最新跟单追踪指标。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            conditions = []
+            params: list = []
+            if status in ("enabled", "disabled"):
+                conditions.append("fa.status = ?")
+                params.append(status)
+            if source:
+                conditions.append("fa.source = ?")
+                params.append(source)
+            if note:
+                conditions.append("fa.note LIKE ?")
+                params.append(f"%{note}%")
+            if followed_after:
+                conditions.append("substr(fa.created_at, 1, 10) >= ?")
+                params.append(followed_after)
+            if followed_before:
+                conditions.append("substr(fa.created_at, 1, 10) <= ?")
+                params.append(followed_before)
+            if refresh_after:
+                conditions.append("substr(fa.refresh_at, 1, 10) >= ?")
+                params.append(refresh_after)
+            if refresh_before:
+                conditions.append("substr(fa.refresh_at, 1, 10) <= ?")
+                params.append(refresh_before)
+            numeric_filters = [
+                ("lt.total_predictions", ">=", pred_min),
+                ("lt.total_predictions", "<=", pred_max),
+                ("lt.profile_views", ">=", views_min),
+                ("lt.profile_views", "<=", views_max),
+                ("lt.active_positions", ">=", pos_min),
+                ("lt.active_positions", "<=", pos_max),
+                ("lt.position_value", ">=", min_position_value),
+                ("lt.position_value", "<=", max_position_value),
+                ("lt.max_profit", ">=", min_max_profit),
+                ("lt.max_profit", "<=", max_max_profit),
+                ("lt.total_profit", ">=", min_total_profit),
+                ("lt.total_profit", "<=", max_total_profit),
+                ("lt.day_roi", ">=", min_day_roi),
+                ("lt.day_roi", "<=", max_day_roi),
+                ("lt.week_roi", ">=", min_week_roi),
+                ("lt.week_roi", "<=", max_week_roi),
+                ("lt.month_roi", ">=", min_month_roi),
+                ("lt.month_roi", "<=", max_month_roi),
+                ("lt.all_roi", ">=", min_all_roi),
+                ("lt.all_roi", "<=", max_all_roi),
+                ("lt.max_trade_amount", ">=", min_max_trade_amount),
+                ("lt.max_trade_amount", "<=", max_max_trade_amount),
+                ("lt.core_median_amount", ">=", min_core_median_amount),
+                ("lt.core_median_amount", "<=", max_core_median_amount),
+            ]
+            for field, op, value in numeric_filters:
+                if value is not None:
+                    conditions.append(f"COALESCE({field}, 0) {op} ?")
+                    params.append(value)
+            if join_after:
+                conditions.append("substr(COALESCE(lt.join_time, ''), 1, 10) >= ?")
+                params.append(join_after)
+            if join_before:
+                conditions.append("substr(COALESCE(lt.join_time, ''), 1, 10) <= ?")
+                params.append(join_before)
+            where_sql = "WHERE " + " AND ".join(conditions) if conditions else ""
+            from_sql = """
+                FROM followed_accounts fa
+                LEFT JOIN leaderboard_trackers lt
+                    ON lt.proxy_wallet = fa.proxy_wallet
+            """
+            cursor.execute(f"SELECT COUNT(*) AS cnt {from_sql} {where_sql}", tuple(params))
             row = cursor.fetchone()
             total = int(row["cnt"] if row else 0)
-            cursor.execute("""
-                SELECT *
-                FROM followed_accounts
-                ORDER BY created_at DESC, id DESC
+            cursor.execute(f"""
+                SELECT
+                    fa.id AS id,
+                    fa.proxy_wallet AS proxy_wallet,
+                    COALESCE(NULLIF(lt.user_name, ''), fa.user_name, '') AS user_name,
+                    COALESCE(NULLIF(lt.x_username, ''), fa.x_username, '') AS x_username,
+                    COALESCE(NULLIF(lt.profile_image, ''), fa.profile_image, '') AS profile_image,
+                    fa.source AS source,
+                    fa.status AS status,
+                    fa.note AS note,
+                    fa.refresh_at AS refresh_at,
+                    fa.created_at AS followed_at,
+                    fa.updated_at AS followed_updated_at,
+                    COALESCE(lt.total_predictions, 0) AS total_predictions,
+                    COALESCE(lt.profile_views, 0) AS profile_views,
+                    COALESCE(lt.active_positions, 0) AS active_positions,
+                    COALESCE(lt.position_value, 0) AS position_value,
+                    COALESCE(lt.max_profit, 0) AS max_profit,
+                    COALESCE(lt.total_profit, 0) AS total_profit,
+                    COALESCE(lt.day_roi, 0) AS day_roi,
+                    COALESCE(lt.week_roi, 0) AS week_roi,
+                    COALESCE(lt.month_roi, 0) AS month_roi,
+                    COALESCE(lt.all_roi, 0) AS all_roi,
+                    COALESCE(lt.join_time, '') AS join_time,
+                    COALESCE(lt.max_trade_amount, 0) AS max_trade_amount,
+                    COALESCE(lt.core_median_amount, 0) AS core_median_amount,
+                    COALESCE(lt.data_date, '') AS data_date,
+                    COALESCE(lt.created_at, '') AS tracker_updated_at
+                {from_sql}
+                {where_sql}
+                ORDER BY fa.created_at DESC, fa.id DESC
                 LIMIT ? OFFSET ?
-            """, (limit, offset))
+            """, tuple(params) + (limit, offset))
             return {
                 "items": [dict(r) for r in cursor.fetchall()],
                 "total": total,

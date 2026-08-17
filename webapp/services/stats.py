@@ -393,10 +393,13 @@ class StatsService:
         join_before: str = "",
         views_min: Optional[int] = None,
         views_max: Optional[int] = None,
+        min_position_value: Optional[float] = None,
+        max_position_value: Optional[float] = None,
         min_max_trade_amount: Optional[float] = None,
         max_max_trade_amount: Optional[float] = None,
         min_core_median_amount: Optional[float] = None,
         max_core_median_amount: Optional[float] = None,
+        tracker_tag: str = "",
     ) -> Dict[str, Any]:
         """获取跟单账号列表（支持数值、加入时间、浏览量范围筛选）"""
         conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
@@ -417,7 +420,7 @@ class StatsService:
                 "max_profit", "total_profit",
                 "join_time", "profile_views",
                 "user_name", "proxy_wallet",
-                "max_trade_amount", "core_median_amount"}
+                "position_value", "max_trade_amount", "core_median_amount"}
             if sort_by not in allowed_sort:
                 sort_by = "all_roi"
             dir_sql = "DESC" if sort_dir == "desc" else "ASC"
@@ -493,6 +496,12 @@ class StatsService:
             if views_max is not None:
                 conditions.append("profile_views <= ?")
                 params.append(views_max)
+            if min_position_value is not None:
+                conditions.append("position_value >= ?")
+                params.append(min_position_value)
+            if max_position_value is not None:
+                conditions.append("position_value <= ?")
+                params.append(max_position_value)
             if min_max_trade_amount is not None:
                 conditions.append("max_trade_amount >= ?")
                 params.append(min_max_trade_amount)
@@ -505,6 +514,9 @@ class StatsService:
             if max_core_median_amount is not None:
                 conditions.append("core_median_amount <= ?")
                 params.append(max_core_median_amount)
+            if tracker_tag:
+                conditions.append("tracker_tags LIKE ?")
+                params.append(f"%{tracker_tag}%")
 
             where_sql = " AND ".join(conditions)
 

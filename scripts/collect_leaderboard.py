@@ -14,9 +14,12 @@ Polymarket 热门跟单账号追踪 数据采集脚本
 """
 
 import argparse
+import html
+import re
 import time
 from datetime import date, datetime
 from typing import Dict, List, Optional, Set, Tuple
+from urllib.parse import quote
 
 import requests
 
@@ -31,6 +34,7 @@ ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
 ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交易记录）
 USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"  # 用户统计（总预测数/最大盈利/浏览量/加入时间）
 PERIOD_TAG_LABELS = {"day": "日排行", "week": "周排行", "month": "月排行"}
+PROFILE_PAGE_BASE = "https://polymarket.com/zh/@{}"
 
 
 # ── 基础 API 调用 ────────────────────────────────────────────────
@@ -88,6 +92,27 @@ def _fetch_user_by_wallet(time_period: str, wallet: str) -> Optional[Dict]:
         if item.get("proxyWallet", "").lower() == wallet.lower():
             return item
     return items[0] if items else None
+
+
+def resolve_wallet_from_identifier(identifier: str) -> Optional[str]:
+    """通过钱包地址或 Polymarket 用户名解析 proxyWallet。"""
+    identifier = (identifier or "").strip()
+    if not identifier:
+        return None
+    if identifier.lower().startswith("0x"):
+        return identifier.lower()
+    for period in ("all", "day", "week", "month"):
+        items = _fetch_page(time_period=period, user_name=identifier)
+        for item in items:
+            wallet = (item.get("proxyWallet") or "").lower()
+            user_name = item.get("userName") or ""
+            if wallet and user_name.lower() == identifier.lower():
+                return wallet
+        if items:
+            wallet = (items[0].get("proxyWallet") or "").lower()
+            if wallet:
+                return wallet
+    return None
 
 
 # ── 筛选与计算 ────────────────────────────────────────────────────
@@ -220,6 +245,55 @@ def _compute_active_positions(proxy_wallet: str) -> int:
     """计算生效持仓数（==50 表示被 limit 截断，实际 >=50）"""
     positions = _fetch_active_positions(proxy_wallet)
     return len(positions)
+
+
+def _parse_usd_amount(amount: str, suffix: str = "") -> float:
+    """解析 Polymarket 页面美元金额，支持 $2,832.24 / $13.6K / $10.0M。"""
+    try:
+        value = float((amount or "0").replace(",", ""))
+    except ValueError:
+        return 0.0
+    suffix = (suffix or "").strip().upper()
+    if suffix == "K":
+        value *= 1_000
+    elif suffix == "M":
+        value *= 1_000_000
+    return value
+
+
+def _fetch_position_value(user_name: str, retries: int = 2) -> float:
+    """从 Polymarket 中文用户页提取“持仓价值”金额。"""
+    user_name = (user_name or "").strip().lstrip("@")
+    if not user_name:
+        return 0.0
+    url = PROFILE_PAGE_BASE.format(quote(user_name))
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+        ),
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    for attempt in range(1, retries + 1):
+        try:
+            resp = requests.get(url, headers=headers, timeout=REQUESTS_TIMEOUT)
+            resp.raise_for_status()
+            text = html.unescape(resp.text)
+            label_idx = text.find("持仓价值")
+            if label_idx < 0:
+                return 0.0
+            before_label = text[max(0, label_idx - 1600):label_idx]
+            amounts = re.findall(r"\$\s*([0-9][0-9,]*(?:\.\d+)?)([KkMm]?)", before_label)
+            if not amounts:
+                return 0.0
+            return _parse_usd_amount(*amounts[-1])
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(1.5 * attempt)
+                continue
+            print(f"  [ERROR] 拉取持仓价值失败 {user_name}: {e}")
+            return 0.0
+    return 0.0
 
 
 def _compute_max_profit(proxy_wallet: str) -> float:
@@ -424,6 +498,7 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
 
     # 3. 生效持仓
     entry["active_positions"] = _compute_active_positions(wallet)
+    entry["position_value"] = _fetch_position_value(entry.get("user_name", ""))
 
     # 4. 总盈利 = 全部 PNL
     entry["total_profit"] = entry.get("all_pnl", 0)
@@ -434,6 +509,7 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     entry["core_median_amount"] = _compute_core_median_amount(activities)
 
     print(f"  完成: 预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
+          f"持仓价值={entry['position_value']:.2f} "
           f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
           f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "
           f"月ROI={entry['month_roi']*100:.2f}% 全部ROI={entry['all_roi']*100:.2f}% "
@@ -550,6 +626,7 @@ def run_collect(
         entry["join_time"] = stats["join_time"]
         # 生效持仓（API 原生过滤，limit=50）
         entry["active_positions"] = _compute_active_positions(wallet)
+        entry["position_value"] = _fetch_position_value(entry.get("user_name", ""))
         # 总盈利使用全部 PNL
         entry["total_profit"] = entry.get("all_pnl", 0)
         # 活动数据（最近 100 笔 BUY 交易）
@@ -558,6 +635,7 @@ def run_collect(
         entry["core_median_amount"] = _compute_core_median_amount(activities)
         print(f"  {entry['user_name'] or wallet[:10]}: "
               f"预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
+              f"持仓价值={entry['position_value']:.2f} "
               f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
               f"最大单笔={entry['max_trade_amount']:.2f} 核心中位={entry['core_median_amount']:.2f} "
               f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "

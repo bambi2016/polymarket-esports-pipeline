@@ -8,7 +8,7 @@ import threading
 import traceback
 from datetime import date, datetime
 from typing import Any, Dict, Optional
-from fastapi import APIRouter, Request, Query
+from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
 
 router = APIRouter()
@@ -83,10 +83,13 @@ async def leaderboard_tracker_list(
     join_before: str = Query(default="", description="加入时间上限，如 2026-12-31"),
     views_min: Optional[int] = Query(default=None, ge=0, description="浏览量下限"),
     views_max: Optional[int] = Query(default=None, ge=0, description="浏览量上限"),
+    min_position_value: Optional[float] = Query(default=None, ge=0, description="持仓价值最小值"),
+    max_position_value: Optional[float] = Query(default=None, ge=0, description="持仓价值最大值"),
     min_max_trade_amount: Optional[float] = Query(default=None, ge=0, description="近100笔最大额最小值"),
     max_max_trade_amount: Optional[float] = Query(default=None, ge=0, description="近100笔最大额最大值"),
     min_core_median_amount: Optional[float] = Query(default=None, ge=0, description="核心中位金额最小值"),
     max_core_median_amount: Optional[float] = Query(default=None, ge=0, description="核心中位金额最大值"),
+    tracker_tag: str = Query(default="", description="标签筛选：日排行/周排行/月排行/最新插入"),
 ):
     """获取跟单账号列表"""
     try:
@@ -116,10 +119,13 @@ async def leaderboard_tracker_list(
             join_before=join_before,
             views_min=views_min,
             views_max=views_max,
+            min_position_value=min_position_value,
+            max_position_value=max_position_value,
             min_max_trade_amount=min_max_trade_amount,
             max_max_trade_amount=max_max_trade_amount,
             min_core_median_amount=min_core_median_amount,
             max_core_median_amount=max_core_median_amount,
+            tracker_tag=tracker_tag,
         )
         return {"code": 0, "data": data}
     except Exception as e:
@@ -133,6 +139,74 @@ async def leaderboard_tracker_dates():
     try:
         dates = stats_service.get_leaderboard_tracker_dates()
         return {"code": 0, "data": dates}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.post("/api/leaderboard-tracker/refresh-position-values", tags=["leaderboard_tracker"])
+async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = Body(...)):
+    """批量刷新当前列表账号的持仓价值。"""
+    try:
+        from scripts.collect_leaderboard import _fetch_position_value
+        from src.utils.database import Database
+
+        accounts = payload.get("accounts") if isinstance(payload, dict) else []
+        if not isinstance(accounts, list) or not accounts:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "账号列表不能为空"})
+
+        db = Database()
+        seen = set()
+        todo = []
+        for account in accounts[:500]:
+            if not isinstance(account, dict):
+                continue
+            wallet = str(account.get("proxy_wallet", "") or "").strip().lower()
+            if not wallet or not wallet.startswith("0x") or wallet in seen:
+                continue
+            seen.add(wallet)
+            todo.append({
+                "proxy_wallet": wallet,
+                "user_name": str(account.get("user_name", "") or "").strip().lstrip("@"),
+            })
+
+        if not todo:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "没有有效账号"})
+
+        results = []
+        updated = 0
+        failed = 0
+        for account in todo:
+            wallet = account["proxy_wallet"]
+            record = db.get_leaderboard_tracker(wallet) or {}
+            followed = db.get_followed_account(wallet) or {}
+            user_name = (
+                account.get("user_name")
+                or record.get("user_name", "")
+                or followed.get("user_name", "")
+            )
+            if not user_name:
+                failed += 1
+                results.append({"proxy_wallet": wallet, "ok": False, "msg": "缺少用户名"})
+                continue
+            value = _fetch_position_value(user_name)
+            ok = db.update_leaderboard_tracker_position_value(wallet, value)
+            if ok:
+                updated += 1
+            else:
+                failed += 1
+            results.append({
+                "proxy_wallet": wallet,
+                "user_name": user_name,
+                "position_value": value,
+                "ok": ok,
+            })
+
+        return {
+            "code": 0,
+            "msg": f"已刷新 {updated} 个账号" + (f"，失败 {failed} 个" if failed else ""),
+            "data": {"updated": updated, "failed": failed, "total": len(todo), "items": results},
+        }
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
@@ -257,6 +331,7 @@ def _fmt_leaderboard_record(record: Dict) -> Dict:
         "all_roi": to_float(record.get("all_roi")),
         "total_predictions": to_int(record.get("total_predictions")),
         "active_positions": to_int(record.get("active_positions")),
+        "position_value": to_float(record.get("position_value")),
         "max_profit": to_float(record.get("max_profit")),
         "total_profit": to_float(record.get("total_profit")),
         "join_time": record.get("join_time", ""),
@@ -271,12 +346,126 @@ def _fmt_leaderboard_record(record: Dict) -> Dict:
 
 @router.get("/api/followed-accounts/list", tags=["followed_accounts"])
 async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
-                                 offset: int = Query(default=0, ge=0)):
+                                 offset: int = Query(default=0, ge=0),
+                                 status: str = Query(default="", description="状态 enabled/disabled"),
+                                 source: str = Query(default="", description="关注来源"),
+                                 note: str = Query(default="", description="备注关键词"),
+                                 followed_after: str = Query(default="", description="关注时间下限"),
+                                 followed_before: str = Query(default="", description="关注时间上限"),
+                                 refresh_after: str = Query(default="", description="刷新时间下限"),
+                                 refresh_before: str = Query(default="", description="刷新时间上限"),
+                                 pred_min: Optional[int] = Query(default=None, ge=0),
+                                 pred_max: Optional[int] = Query(default=None, ge=0),
+                                 views_min: Optional[int] = Query(default=None, ge=0),
+                                 views_max: Optional[int] = Query(default=None, ge=0),
+                                 pos_min: Optional[int] = Query(default=None, ge=0),
+                                 pos_max: Optional[int] = Query(default=None, ge=0),
+                                 min_position_value: Optional[float] = Query(default=None, ge=0),
+                                 max_position_value: Optional[float] = Query(default=None, ge=0),
+                                 min_max_profit: Optional[float] = Query(default=None, ge=0),
+                                 max_max_profit: Optional[float] = Query(default=None, ge=0),
+                                 min_total_profit: Optional[float] = Query(default=None, ge=0),
+                                 max_total_profit: Optional[float] = Query(default=None, ge=0),
+                                 min_day_roi: Optional[float] = Query(default=None, ge=0),
+                                 max_day_roi: Optional[float] = Query(default=None, ge=0),
+                                 min_week_roi: Optional[float] = Query(default=None, ge=0),
+                                 max_week_roi: Optional[float] = Query(default=None, ge=0),
+                                 min_month_roi: Optional[float] = Query(default=None, ge=0),
+                                 max_month_roi: Optional[float] = Query(default=None, ge=0),
+                                 min_all_roi: Optional[float] = Query(default=None, ge=0),
+                                 max_all_roi: Optional[float] = Query(default=None, ge=0),
+                                 join_after: str = Query(default=""),
+                                 join_before: str = Query(default=""),
+                                 min_max_trade_amount: Optional[float] = Query(default=None, ge=0),
+                                 max_max_trade_amount: Optional[float] = Query(default=None, ge=0),
+                                 min_core_median_amount: Optional[float] = Query(default=None, ge=0),
+                                 max_core_median_amount: Optional[float] = Query(default=None, ge=0)):
     try:
         from src.utils.database import Database
         db = Database()
-        data = db.list_followed_accounts(limit=limit, offset=offset)
+        data = db.list_followed_accounts(
+            limit=limit,
+            offset=offset,
+            status=status,
+            source=source,
+            note=note,
+            followed_after=followed_after,
+            followed_before=followed_before,
+            refresh_after=refresh_after,
+            refresh_before=refresh_before,
+            pred_min=pred_min,
+            pred_max=pred_max,
+            views_min=views_min,
+            views_max=views_max,
+            pos_min=pos_min,
+            pos_max=pos_max,
+            min_position_value=min_position_value,
+            max_position_value=max_position_value,
+            min_max_profit=min_max_profit,
+            max_max_profit=max_max_profit,
+            min_total_profit=min_total_profit,
+            max_total_profit=max_total_profit,
+            min_day_roi=min_day_roi,
+            max_day_roi=max_day_roi,
+            min_week_roi=min_week_roi,
+            max_week_roi=max_week_roi,
+            min_month_roi=min_month_roi,
+            max_month_roi=max_month_roi,
+            min_all_roi=min_all_roi,
+            max_all_roi=max_all_roi,
+            join_after=join_after,
+            join_before=join_before,
+            min_max_trade_amount=min_max_trade_amount,
+            max_max_trade_amount=max_max_trade_amount,
+            min_core_median_amount=min_core_median_amount,
+            max_core_median_amount=max_core_median_amount,
+        )
         return {"code": 0, "data": data}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.post("/api/followed-accounts/manual-add", tags=["followed_accounts"])
+async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
+    try:
+        from scripts.collect_leaderboard import collect_single_account, resolve_wallet_from_identifier
+        from src.utils.database import Database
+
+        identifier = str(payload.get("identifier", "")).strip()
+        note = str(payload.get("note", "")).strip()
+        if not identifier:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "请输入用户名或钱包地址"})
+
+        wallet = resolve_wallet_from_identifier(identifier)
+        if not wallet:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该账号"})
+
+        db = Database()
+        existing = db.get_followed_account(wallet)
+        if existing:
+            return {"code": 0, "msg": "账号已存在，无需新增", "data": {"existed": True, "wallet": wallet}}
+
+        record = db.get_leaderboard_tracker(wallet)
+        if not record:
+            entry = collect_single_account(wallet)
+            if entry is None:
+                return JSONResponse(status_code=500, content={"code": 1, "msg": "同步账号数据失败"})
+            db.insert_leaderboard_trackers([entry])
+            record = db.get_leaderboard_tracker(wallet) or entry
+
+        ok = db.add_followed_account({
+            "proxy_wallet": wallet,
+            "user_name": record.get("user_name", ""),
+            "x_username": record.get("x_username", ""),
+            "profile_image": record.get("profile_image", ""),
+            "source": "manual",
+            "status": "enabled",
+            "note": note,
+        })
+        if not ok:
+            return JSONResponse(status_code=500, content={"code": 1, "msg": "新增关注账号失败"})
+        return {"code": 0, "msg": "已新增关注账号", "data": {"existed": False, "wallet": wallet}}
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
@@ -293,6 +482,8 @@ async def followed_accounts_add(
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        if db.get_followed_account(wallet):
+            return {"code": 0, "msg": "账号已存在，无需新增"}
         record = db.get_leaderboard_tracker(wallet, data_date)
         if not record:
             return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该账号的追踪数据"})
@@ -301,11 +492,52 @@ async def followed_accounts_add(
             "user_name": record.get("user_name", ""),
             "x_username": record.get("x_username", ""),
             "profile_image": record.get("profile_image", ""),
-            "note": "from leaderboard tracker",
+            "source": "leaderboard_tracker",
+            "status": "enabled",
+            "note": "",
         })
         if not ok:
             return JSONResponse(status_code=500, content={"code": 1, "msg": "加入关注账号失败"})
         return {"code": 0, "msg": "已加入关注账号"}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.post("/api/followed-accounts/delete", tags=["followed_accounts"])
+async def followed_accounts_delete(wallet: str = Query(..., description="钱包地址 0x...")):
+    try:
+        from src.utils.database import Database
+        db = Database()
+        wallet = (wallet or "").strip().lower()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        ok = db.delete_followed_account(wallet)
+        if not ok:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该关注账号"})
+        return {"code": 0, "msg": "已删除"}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.post("/api/followed-accounts/status", tags=["followed_accounts"])
+async def followed_accounts_status(
+    wallet: str = Query(..., description="钱包地址 0x..."),
+    status: str = Query(..., description="enabled/disabled"),
+):
+    try:
+        from src.utils.database import Database
+        db = Database()
+        wallet = (wallet or "").strip().lower()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        if status not in ("enabled", "disabled"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "状态无效"})
+        ok = db.update_followed_account_status(wallet, status)
+        if not ok:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该关注账号"})
+        return {"code": 0, "msg": "状态已更新"}
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
