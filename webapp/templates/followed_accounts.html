@@ -59,7 +59,7 @@
         overflow-x: auto;
     }
     .follow-table {
-        min-width: 2068px;
+        min-width: 2200px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
@@ -69,6 +69,7 @@
     .follow-table col.col-name { width: 220px; }
     .follow-table col.col-source { width: 96px; }
     .follow-table col.col-note { width: 138px; }
+    .follow-table col.col-threshold { width: 126px; }
     .follow-table col.col-date { width: 116px; }
     .follow-table col.col-number { width: 96px; }
     .follow-table col.col-views { width: 96px; }
@@ -258,25 +259,29 @@
         max-width: 126px;
         color: #475569;
     }
-    .note-cell-editor {
+    .note-cell-editor,
+    .threshold-cell-editor {
         display: flex;
         align-items: center;
         gap: 0.28rem;
         min-width: 0;
     }
-    .note-cell-editor .note-view {
+    .note-cell-editor .note-view,
+    .threshold-cell-editor .threshold-view {
         flex: 1 1 auto;
         min-width: 0;
         max-width: none;
     }
-    .note-input {
+    .note-input,
+    .threshold-input {
         flex: 1 1 auto;
         min-width: 0;
         height: 26px;
         padding: 0.12rem 0.3rem;
         font-size: 0.72rem;
     }
-    .note-edit-btn {
+    .note-edit-btn,
+    .threshold-edit-btn {
         flex: 0 0 auto;
         width: 24px;
         height: 24px;
@@ -366,6 +371,7 @@
                 <col class="col-name">
                 <col class="col-source">
                 <col class="col-note">
+                <col class="col-threshold">
                 <col class="col-date">
                 <col class="col-date">
                 <col class="col-number">
@@ -416,6 +422,12 @@
                     </th>
                     <th>
                         <div class="range-filter">
+                            <input type="number" class="form-control form-control-sm" id="alertThresholdMax" min="0" step="0.01" placeholder="最大值">
+                            <input type="number" class="form-control form-control-sm" id="alertThresholdMin" min="0" step="0.01" placeholder="最小值">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
                             <input type="date" class="form-control form-control-sm" id="followedBefore" title="关注时间最大值">
                             <input type="date" class="form-control form-control-sm" id="followedAfter" title="关注时间最小值">
                         </div>
@@ -451,6 +463,7 @@
                     <th class="sortable name-col" onclick="sortBy('user_name')">用户名 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-user_name"></i></th>
                     <th class="sortable" onclick="sortBy('source')">关注来源 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-source"></i></th>
                     <th class="sortable" onclick="sortBy('note')">备注 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-note"></i></th>
+                    <th class="sortable" onclick="sortBy('alert_threshold')">告警阈值 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-alert_threshold"></i></th>
                     <th class="sortable" onclick="sortBy('followed_at')">关注时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-followed_at"></i></th>
                     <th class="sortable" onclick="sortBy('refresh_at')">刷新时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-refresh_at"></i></th>
                     <th class="sortable" onclick="sortBy('total_predictions')">总预测数 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_predictions"></i></th>
@@ -476,7 +489,7 @@
                 </tr>
             </thead>
             <tbody id="followTableBody">
-                <tr><td colspan="20" class="text-center text-muted py-4">加载中...</td></tr>
+                <tr><td colspan="21" class="text-center text-muted py-4">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -512,7 +525,7 @@
 let currentFollowedItems = [];
 let currentSort = { by: 'position_value', dir: 'desc' };
 let namePrivacyEnabled = false;
-let activeNoteEditCell = null;
+let activeFollowEditCell = null;
 
 function fmtAddr(addr) {
     if (!addr) return '-';
@@ -559,9 +572,33 @@ function setNoteEditingState(cell, editing) {
         input.value = cell.dataset.originalNote || '';
         input.focus();
         input.setSelectionRange(input.value.length, input.value.length);
-        activeNoteEditCell = cell;
-    } else if (activeNoteEditCell === cell) {
-        activeNoteEditCell = null;
+        activeFollowEditCell = cell;
+    } else if (activeFollowEditCell === cell) {
+        activeFollowEditCell = null;
+    }
+}
+
+function setAlertThresholdEditingState(cell, editing) {
+    if (!cell) return;
+    const view = cell.querySelector('.threshold-view');
+    const input = cell.querySelector('.threshold-input');
+    const button = cell.querySelector('.threshold-edit-btn');
+    if (!view || !input || !button) return;
+    cell.classList.toggle('editing', editing);
+    view.classList.toggle('d-none', editing);
+    input.classList.toggle('d-none', !editing);
+    button.innerHTML = editing ? '<i class="bi bi-check-lg"></i>' : '<i class="bi bi-pencil-square"></i>';
+    button.title = editing ? '确定' : '编辑';
+    button.setAttribute('aria-label', editing ? '确定' : '编辑');
+    button.classList.toggle('btn-outline-primary', !editing);
+    button.classList.toggle('btn-primary', editing);
+    if (editing) {
+        input.value = cell.dataset.originalThreshold || '';
+        input.focus();
+        if (input.select) input.select();
+        activeFollowEditCell = cell;
+    } else if (activeFollowEditCell === cell) {
+        activeFollowEditCell = null;
     }
 }
 
@@ -577,10 +614,32 @@ function updateNoteView(cell, note) {
     if (input) input.value = text;
 }
 
+function updateAlertThresholdView(cell, threshold) {
+    const view = cell.querySelector('.threshold-view');
+    const input = cell.querySelector('.threshold-input');
+    const text = threshold == null || threshold === '' ? '' : String(threshold);
+    const display = text ? fmtMoney(text) : '-';
+    if (view) {
+        view.textContent = display;
+        view.title = display;
+    }
+    if (input) input.value = text;
+}
+
+function cancelActiveFollowEditCell() {
+    if (!activeFollowEditCell) return;
+    const kind = activeFollowEditCell.dataset.editKind || 'note';
+    if (kind === 'threshold') {
+        setAlertThresholdEditingState(activeFollowEditCell, false);
+    } else {
+        setNoteEditingState(activeFollowEditCell, false);
+    }
+}
+
 document.addEventListener('pointerdown', (event) => {
-    if (!activeNoteEditCell) return;
-    if (activeNoteEditCell.contains(event.target)) return;
-    setNoteEditingState(activeNoteEditCell, false);
+    if (!activeFollowEditCell) return;
+    if (activeFollowEditCell.contains(event.target)) return;
+    cancelActiveFollowEditCell();
 }, true);
 
 function handleNoteInputKeydown(input, event) {
@@ -643,6 +702,73 @@ async function saveNoteEdit(cell, button) {
         button.disabled = false;
         button.innerHTML = oldHtml || '<i class="bi bi-pencil-square"></i>';
         showStatus('备注更新失败: ' + e.message, 'danger');
+    }
+}
+
+function handleThresholdInputKeydown(input, event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const cell = input.closest('.threshold-cell-editor');
+        const button = cell ? cell.querySelector('.threshold-edit-btn') : null;
+        if (button) toggleAlertThresholdEdit(button, event);
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        const cell = input.closest('.threshold-cell-editor');
+        if (cell) setAlertThresholdEditingState(cell, false);
+    }
+}
+
+function toggleAlertThresholdEdit(button, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const cell = button.closest('.threshold-cell-editor');
+    if (!cell) return;
+    const editing = cell.classList.contains('editing');
+    if (!editing) {
+        setAlertThresholdEditingState(cell, true);
+        return;
+    }
+    saveAlertThresholdEdit(cell, button);
+}
+
+async function saveAlertThresholdEdit(cell, button) {
+    const wallet = String(cell?.dataset?.wallet || '').trim();
+    const input = cell.querySelector('.threshold-input');
+    const original = String(cell?.dataset?.originalThreshold || '').trim();
+    const raw = String(input?.value || '').trim();
+    if (!wallet) return;
+    if (raw === original) {
+        setAlertThresholdEditingState(cell, false);
+        return;
+    }
+
+    const oldHtml = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        const resp = await fetch('/api/followed-accounts/alert-threshold', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                wallet,
+                alert_threshold: raw === '' ? null : raw,
+            }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '告警阈值更新失败');
+        const nextValue = result.data?.alert_threshold;
+        cell.dataset.originalThreshold = nextValue == null ? '' : String(nextValue);
+        updateAlertThresholdView(cell, nextValue);
+        button.disabled = false;
+        setAlertThresholdEditingState(cell, false);
+        showStatus(result.msg || '告警阈值已更新');
+        loadFollowedAccounts().catch(() => {});
+    } catch (e) {
+        button.disabled = false;
+        button.innerHTML = oldHtml || '<i class="bi bi-pencil-square"></i>';
+        showStatus('告警阈值更新失败: ' + e.message, 'danger');
     }
 }
 
@@ -776,10 +902,24 @@ function renderNoteCell(wallet, note) {
     const safeNoteValue = safeText(noteText);
     const safeNoteDisplay = safeText(noteText || '-');
     return `<td>
-        <div class="note-cell-editor" data-wallet="${safeWallet}" data-original-note="${safeNoteValue}">
+        <div class="note-cell-editor" data-edit-kind="note" data-wallet="${safeWallet}" data-original-note="${safeNoteValue}">
             <span class="note-view note-text" title="${safeNoteDisplay}">${safeNoteDisplay}</span>
             <input type="text" class="form-control form-control-sm note-input d-none" value="${safeNoteValue}" placeholder="备注" onkeydown="handleNoteInputKeydown(this, event)">
             <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn" title="编辑" aria-label="编辑" onclick="toggleNoteEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
+        </div>
+    </td>`;
+}
+
+function renderAlertThresholdCell(wallet, alertThreshold) {
+    const safeWallet = safeText(wallet || '');
+    const text = alertThreshold == null || alertThreshold === '' ? '' : String(alertThreshold);
+    const safeValue = safeText(text);
+    const safeDisplay = safeText(text ? fmtMoney(text) : '-');
+    return `<td>
+        <div class="threshold-cell-editor" data-edit-kind="threshold" data-wallet="${safeWallet}" data-original-threshold="${safeValue}">
+            <span class="threshold-view note-text" title="${safeDisplay}">${safeDisplay}</span>
+            <input type="number" class="form-control form-control-sm threshold-input d-none" value="${safeValue}" placeholder="告警阈值" min="0" step="0.01" onkeydown="handleThresholdInputKeydown(this, event)">
+            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn threshold-edit-btn" title="编辑" aria-label="编辑" onclick="toggleAlertThresholdEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
         </div>
     </td>`;
 }
@@ -813,6 +953,8 @@ function collectFilters() {
         ['maxMaxProfit', 'max_max_profit', parseOptionalNumber],
         ['minTotalProfit', 'min_total_profit', parseOptionalNumber],
         ['maxTotalProfit', 'max_total_profit', parseOptionalNumber],
+        ['alertThresholdMin', 'min_alert_threshold', parseOptionalNumber],
+        ['alertThresholdMax', 'max_alert_threshold', parseOptionalNumber],
         ['minDayRoi', 'min_day_roi', parseOptionalNumber],
         ['maxDayRoi', 'max_day_roi', parseOptionalNumber],
         ['minWeekRoi', 'min_week_roi', parseOptionalNumber],
@@ -855,6 +997,7 @@ function resetFilters() {
         'predMin', 'predMax', 'viewsMin', 'viewsMax', 'posMin', 'posMax',
         'minPositionValue', 'maxPositionValue',
         'minMaxProfit', 'maxMaxProfit', 'minTotalProfit', 'maxTotalProfit',
+        'alertThresholdMin', 'alertThresholdMax',
         'minDayRoi', 'maxDayRoi', 'minWeekRoi', 'maxWeekRoi',
         'minMonthRoi', 'maxMonthRoi', 'minAllRoi', 'maxAllRoi',
         'joinAfter', 'joinBefore', 'minMaxTradeAmount', 'maxMaxTradeAmount',
@@ -890,14 +1033,14 @@ async function loadFollowedAccounts() {
         renderFollowedRows(items);
     } catch (e) {
         currentFollowedItems = [];
-        tbody.innerHTML = '<tr><td colspan="20" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="21" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
     }
 }
 
 function renderFollowedRows(items) {
     const tbody = document.getElementById('followTableBody');
     if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="20" class="text-center text-muted py-4">暂无关注账号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="21" class="text-center text-muted py-4">暂无关注账号</td></tr>';
         return;
     }
 
@@ -944,6 +1087,7 @@ function renderFollowedRows(items) {
             </td>
             <td>${fmtSource(item.source)}</td>
             ${renderNoteCell(wallet, item.note)}
+            ${renderAlertThresholdCell(wallet, item.alert_threshold)}
             <td>${fmtDateTime(item.followed_at)}</td>
             <td>${fmtDateTime(item.refresh_at)}</td>
             <td>${fmtInt(item.total_predictions)}</td>

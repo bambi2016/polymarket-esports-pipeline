@@ -108,13 +108,14 @@ class FollowedPositionMonitor:
         wallet = str(account.get("proxy_wallet") or "").strip().lower()
         user_name = str(account.get("user_name") or "").strip().lstrip("@")
         max_profit = float(account.get("max_profit") or 0)
+        custom_threshold = self._parse_threshold(account.get("alert_threshold"))
         previous = db.get_latest_followed_position_history(wallet)
         previous_value = (
             float(previous.get("position_value"))
             if previous and previous.get("position_value") is not None
             else None
         )
-        threshold = abs(max_profit) * self.alert_ratio if max_profit else 0.0
+        threshold = custom_threshold if custom_threshold is not None else (abs(max_profit) * self.alert_ratio if max_profit else 0.0)
         error_msg = ""
 
         try:
@@ -127,11 +128,14 @@ class FollowedPositionMonitor:
             error_msg = str(exc)
 
         delta_value = 0.0 if previous_value is None else current_value - previous_value
-        alert_required = (
-            previous_value is not None
-            and threshold > 0
-            and delta_value >= threshold
-        )
+        if custom_threshold is not None:
+            alert_required = previous_value is not None and delta_value > custom_threshold
+        else:
+            alert_required = (
+                previous_value is not None
+                and threshold > 0
+                and delta_value >= threshold
+            )
         history_id = db.insert_followed_position_history({
             "proxy_wallet": wallet,
             "user_name": user_name,
@@ -157,6 +161,16 @@ class FollowedPositionMonitor:
             "previous_position_value": previous_value,
             "current_position_value": current_value,
         }
+
+    @staticmethod
+    def _parse_threshold(value):
+        if value is None or str(value).strip() == "":
+            return None
+        try:
+            parsed = float(value)
+        except Exception:
+            return None
+        return parsed if parsed >= 0 else None
 
     def _send_alert_email(self, rows: List[Dict[str, Any]]):
         if not self._email_config_ready():

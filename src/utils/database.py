@@ -287,6 +287,7 @@ class Database:
                 source TEXT DEFAULT 'leaderboard_tracker',
                 status TEXT DEFAULT 'enabled',
                 note TEXT DEFAULT '',
+                alert_threshold REAL DEFAULT NULL,
                 refresh_at TEXT DEFAULT '',
                 created_at TEXT DEFAULT (datetime('now')),
                 updated_at TEXT DEFAULT (datetime('now'))
@@ -299,6 +300,8 @@ class Database:
                 cursor.execute("ALTER TABLE followed_accounts ADD COLUMN status TEXT DEFAULT 'enabled'")
             if "refresh_at" not in follow_cols:
                 cursor.execute("ALTER TABLE followed_accounts ADD COLUMN refresh_at TEXT DEFAULT ''")
+            if "alert_threshold" not in follow_cols:
+                cursor.execute("ALTER TABLE followed_accounts ADD COLUMN alert_threshold REAL DEFAULT NULL")
         except Exception:
             pass
 
@@ -927,14 +930,15 @@ class Database:
         try:
             cursor.execute("""
                 INSERT INTO followed_accounts (
-                    proxy_wallet, user_name, x_username, profile_image, source, status, note
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    proxy_wallet, user_name, x_username, profile_image, source, status, note, alert_threshold
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(proxy_wallet) DO UPDATE SET
                     user_name=excluded.user_name,
                     x_username=excluded.x_username,
                     profile_image=excluded.profile_image,
                     source=excluded.source,
                     note=excluded.note,
+                    alert_threshold=COALESCE(excluded.alert_threshold, alert_threshold),
                     updated_at=datetime('now')
             """, (
                 wallet,
@@ -944,6 +948,7 @@ class Database:
                 account.get("source", "leaderboard_tracker") or "leaderboard_tracker",
                 account.get("status", "enabled") or "enabled",
                 account.get("note", "") or "",
+                account.get("alert_threshold", None),
             ))
             conn.commit()
             return True
@@ -1025,6 +1030,35 @@ class Database:
         finally:
             conn.close()
 
+    def update_followed_account_alert_threshold(self, proxy_wallet: str, alert_threshold: Optional[float]) -> bool:
+        """更新关注账号告警阈值，空值表示不配置。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return False
+        threshold_value = None
+        if alert_threshold is not None and str(alert_threshold).strip() != "":
+            try:
+                threshold_value = float(alert_threshold)
+            except Exception:
+                return False
+            if threshold_value < 0:
+                return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE followed_accounts
+                SET alert_threshold = ?, updated_at = datetime('now')
+                WHERE proxy_wallet = ?
+            """, (threshold_value, wallet))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Update followed account alert threshold error: {e}")
+            return False
+        finally:
+            conn.close()
+
     def update_followed_account_refresh_info(self, proxy_wallet: str,
                                              user_name: str = "",
                                              x_username: str = "",
@@ -1069,7 +1103,8 @@ class Database:
                     fa.proxy_wallet AS proxy_wallet,
                     COALESCE(NULLIF(lt.user_name, ''), fa.user_name, '') AS user_name,
                     COALESCE(lt.max_profit, 0) AS max_profit,
-                    COALESCE(lt.position_value, 0) AS position_value
+                    COALESCE(lt.position_value, 0) AS position_value,
+                    fa.alert_threshold AS alert_threshold
                 FROM followed_accounts fa
                 LEFT JOIN leaderboard_trackers lt
                     ON lt.proxy_wallet = fa.proxy_wallet
@@ -1175,6 +1210,8 @@ class Database:
                                max_position_value: Optional[float] = None,
                                min_max_profit: Optional[float] = None, max_max_profit: Optional[float] = None,
                                min_total_profit: Optional[float] = None, max_total_profit: Optional[float] = None,
+                               min_alert_threshold: Optional[float] = None,
+                               max_alert_threshold: Optional[float] = None,
                                min_day_roi: Optional[float] = None, max_day_roi: Optional[float] = None,
                                min_week_roi: Optional[float] = None, max_week_roi: Optional[float] = None,
                                min_month_roi: Optional[float] = None, max_month_roi: Optional[float] = None,
@@ -1227,6 +1264,8 @@ class Database:
                 ("lt.max_profit", "<=", max_max_profit),
                 ("lt.total_profit", ">=", min_total_profit),
                 ("lt.total_profit", "<=", max_total_profit),
+                ("fa.alert_threshold", ">=", min_alert_threshold),
+                ("fa.alert_threshold", "<=", max_alert_threshold),
                 ("lt.day_roi", ">=", min_day_roi),
                 ("lt.day_roi", "<=", max_day_roi),
                 ("lt.week_roi", ">=", min_week_roi),
@@ -1264,6 +1303,7 @@ class Database:
                 "position_value": "COALESCE(lt.position_value, 0)",
                 "max_profit": "COALESCE(lt.max_profit, 0)",
                 "total_profit": "COALESCE(lt.total_profit, 0)",
+                "alert_threshold": "COALESCE(fa.alert_threshold, -1)",
                 "day_roi": "COALESCE(lt.day_roi, 0)",
                 "week_roi": "COALESCE(lt.week_roi, 0)",
                 "month_roi": "COALESCE(lt.month_roi, 0)",
@@ -1302,6 +1342,7 @@ class Database:
                     COALESCE(lt.position_value, 0) AS position_value,
                     COALESCE(lt.max_profit, 0) AS max_profit,
                     COALESCE(lt.total_profit, 0) AS total_profit,
+                    fa.alert_threshold AS alert_threshold,
                     COALESCE(lt.day_roi, 0) AS day_roi,
                     COALESCE(lt.week_roi, 0) AS week_roi,
                     COALESCE(lt.month_roi, 0) AS month_roi,

@@ -490,6 +490,8 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
                                  max_max_profit: Optional[float] = Query(default=None, ge=0),
                                  min_total_profit: Optional[float] = Query(default=None, ge=0),
                                  max_total_profit: Optional[float] = Query(default=None, ge=0),
+                                 min_alert_threshold: Optional[float] = Query(default=None, ge=0),
+                                 max_alert_threshold: Optional[float] = Query(default=None, ge=0),
                                  min_day_roi: Optional[float] = Query(default=None, ge=0),
                                  max_day_roi: Optional[float] = Query(default=None, ge=0),
                                  min_week_roi: Optional[float] = Query(default=None, ge=0),
@@ -533,6 +535,8 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
             max_max_profit=max_max_profit,
             min_total_profit=min_total_profit,
             max_total_profit=max_total_profit,
+            min_alert_threshold=min_alert_threshold,
+            max_alert_threshold=max_alert_threshold,
             min_day_roi=min_day_roi,
             max_day_roi=max_day_roi,
             min_week_roi=min_week_roi,
@@ -686,6 +690,35 @@ async def followed_accounts_note(payload: Dict[str, Any] = Body(...)):
         if not ok:
             return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该关注账号"})
         return {"code": 0, "msg": "备注已更新", "data": {"wallet": wallet, "note": note}}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.post("/api/followed-accounts/alert-threshold", tags=["followed_accounts"])
+async def followed_accounts_alert_threshold(payload: Dict[str, Any] = Body(...)):
+    try:
+        from src.utils.database import Database
+
+        wallet = str(payload.get("wallet", "")).strip().lower()
+        raw_threshold = payload.get("alert_threshold", None)
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+
+        threshold = None
+        if raw_threshold is not None and str(raw_threshold).strip() != "":
+            try:
+                threshold = float(raw_threshold)
+            except Exception:
+                return JSONResponse(status_code=400, content={"code": 1, "msg": "告警阈值必须是数字"})
+            if threshold < 0:
+                return JSONResponse(status_code=400, content={"code": 1, "msg": "告警阈值不能小于 0"})
+
+        db = Database()
+        ok = db.update_followed_account_alert_threshold(wallet, threshold)
+        if not ok:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "未找到该关注账号"})
+        return {"code": 0, "msg": "告警阈值已更新", "data": {"wallet": wallet, "alert_threshold": threshold}}
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
