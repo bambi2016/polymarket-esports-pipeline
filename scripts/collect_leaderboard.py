@@ -39,7 +39,7 @@ ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交�
 USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"  # 用户统计（总预测数/最大盈利/浏览量/加入时间）
 PERIOD_TAG_LABELS = {"day": "日排行", "week": "周排行", "month": "月排行"}
 PROFILE_PAGE_BASE = "https://polymarket.com/zh/@{}"
-LATEST_INSERT_ALERT_SUBJECT = "polymarket跟单追踪最新插入账号符合条件，请跟进"
+LATEST_INSERT_ALERT_SUBJECT = "polymarket热门追踪账号，请跟进"
 BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 
 
