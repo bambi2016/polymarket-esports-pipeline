@@ -48,6 +48,12 @@
         min-width: 96px;
         font-weight: 600;
     }
+    .tracker-main-action {
+        min-width: 112px !important;
+        min-height: 36px;
+        padding: 0.42rem 1rem;
+        font-size: 0.86rem;
+    }
     .tracker-search {
         display: flex;
         justify-content: flex-end;
@@ -358,8 +364,8 @@
             <span class="tracker-updated" id="dataDate">数据更新时间：2026-08-16 21:51:42</span>
         </div>
         <div class="tracker-actions">
-            <button class="btn btn-sm btn-primary" type="button" onclick="loadEvents()">查询</button>
-            <button class="btn btn-sm btn-secondary" type="button" onclick="resetFilters()">重置</button>
+            <button class="btn btn-sm btn-primary tracker-main-action" type="button" onclick="loadEvents()">查询</button>
+            <button class="btn btn-sm btn-secondary tracker-main-action" type="button" onclick="resetFilters()">重置</button>
             <select class="form-select form-select-sm date-select" id="dateFilter" onchange="loadEvents()">
                 <option value="">最新日期</option>
             </select>
@@ -728,16 +734,16 @@
                         总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
                     </th>
                     <th class="sortable roi-header" onclick="sortBy('day_roi')">
-                        t收益 <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
+                        <span id="dayRoiHeaderText">日ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
                     </th>
                     <th class="sortable roi-header" onclick="sortBy('week_roi')">
-                        z收益 <i class="bi bi-arrow-down-up" id="sortIcon-week_roi"></i>
+                        <span id="weekRoiHeaderText">周ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-week_roi"></i>
                     </th>
                     <th class="sortable roi-header" onclick="sortBy('month_roi')">
-                        y收益 <i class="bi bi-arrow-down-up" id="sortIcon-month_roi"></i>
+                        <span id="monthRoiHeaderText">月ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-month_roi"></i>
                     </th>
                     <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
-                        q收益 <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
+                        <span id="allRoiHeaderText">全部ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
                     </th>
                     <th>标签</th>
                     <th class="sortable" onclick="sortBy('join_time')">
@@ -829,6 +835,12 @@
 let currentSort = { by: 'day_roi', dir: 'desc' };
 let currentTrackerItems = [];
 let namePrivacyEnabled = false;
+const roiHeaderLabels = {
+    dayRoiHeaderText: ['日ROI', 'r**'],
+    weekRoiHeaderText: ['周ROI', 'z**'],
+    monthRoiHeaderText: ['月ROI', 'y**'],
+    allRoiHeaderText: ['全部ROI', 'q**'],
+};
 
 // ── 工具函数 ──
 function fmtAddr(addr) {
@@ -858,10 +870,18 @@ function displayAccountName(name) {
     return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
 }
 
+function updatePrivacyHeaders() {
+    Object.entries(roiHeaderLabels).forEach(([id, labels]) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = namePrivacyEnabled ? labels[1] : labels[0];
+    });
+}
+
 function toggleNamePrivacy() {
     namePrivacyEnabled = !namePrivacyEnabled;
     const btn = document.getElementById('trackerNamePrivacyBtn');
     if (btn) btn.textContent = namePrivacyEnabled ? '显示全名' : '加密';
+    updatePrivacyHeaders();
     renderTrackerRows(currentTrackerItems);
 }
 
@@ -1515,19 +1535,19 @@ async function queryAccount() {
                             <td class="${profitClass(d.total_profit)}">${fmtMoney(d.total_profit)}</td>
                         </tr>
                         <tr>
-                            <th class="bg-light">t收益</th>
+                            <th class="bg-light">日ROI</th>
                             <td><span class="ratio-badge ${roiClass(d.day_roi)}">${fmtROI(d.day_roi)}</span></td>
                         </tr>
                         <tr>
-                            <th class="bg-light">z收益</th>
+                            <th class="bg-light">周ROI</th>
                             <td><span class="ratio-badge ${roiClass(d.week_roi)}">${fmtROI(d.week_roi)}</span></td>
                         </tr>
                         <tr>
-                            <th class="bg-light">y收益</th>
+                            <th class="bg-light">月ROI</th>
                             <td><span class="ratio-badge ${roiClass(d.month_roi)}">${fmtROI(d.month_roi)}</span></td>
                         </tr>
                         <tr>
-                            <th class="bg-light">q收益</th>
+                            <th class="bg-light">全部ROI</th>
                             <td><span class="ratio-badge ${roiClass(d.all_roi)}" style="font-weight:600;">${fmtROI(d.all_roi)}</span></td>
                         </tr>
                         <tr>
@@ -1561,6 +1581,7 @@ async function queryAccount() {
 // ── 初始化 ──
 document.addEventListener('DOMContentLoaded', () => {
     upgradeEditableRangeFilters();
+    updatePrivacyHeaders();
     updateSortIcons();
     loadDates();
     loadEvents();

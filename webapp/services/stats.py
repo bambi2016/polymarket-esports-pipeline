@@ -569,10 +569,3 @@ class StatsService:
         )
         return [r["data_date"] for r in rows]
 
-    def refresh_leaderboard_trackers(self, top_n_day: int = 40, top_n_week: int = 100, top_n_month: int = 150) -> Dict[str, Any]:
-        """手动刷新数据"""
-        from scripts.collect_leaderboard import run_collect
-        from src.utils.database import Database
-        db = Database()
-        result = run_collect(db=db, top_n_day=top_n_day, top_n_week=top_n_week, top_n_month=top_n_month)
-        return result

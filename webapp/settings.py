@@ -18,14 +18,6 @@ LOG_FILE = PROJECT_ROOT / "data" / "web.log"
 STATIC_DIR = PROJECT_ROOT / "webapp" / "static"
 TEMPLATES_DIR = PROJECT_ROOT / "webapp" / "templates"
 
-# 是否启用定时采集（复用 apscheduler）
-ENABLE_SCHEDULED_COLLECT = False
-# 定时采集间隔（分钟），仅在 ENABLE_SCHEDULED_COLLECT=True 时生效
-SCHEDULED_COLLECT_INTERVAL_MINS = 60
-# 定时采集的数据源与游戏
-SCHEDULED_COLLECT_SOURCES = ["tachio", "pandascore"]
-SCHEDULED_COLLECT_GAMES = ["lol", "dota2", "cs2"]
-
 # 关注账号持仓价值异常监控
 ENABLE_FOLLOWED_POSITION_MONITOR = True
 FOLLOWED_POSITION_MONITOR_INTERVAL_MINS = 30

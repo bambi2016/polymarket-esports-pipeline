@@ -79,8 +79,28 @@
         .badge-status.running { background: #cce5ff; color: #004085; }
         .badge-status.success { background: #d4edda; color: #155724; }
         .badge-status.failed  { background: #f8d7da; color: #721c24; }
-        .btn:not(.btn-close) {
-            transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+        .btn:not(.btn-close),
+        button:not(.btn-close) {
+            transition:
+                background-color 0.14s ease,
+                border-color 0.14s ease,
+                color 0.14s ease,
+                box-shadow 0.12s ease,
+                filter 0.12s ease,
+                transform 0.08s ease;
+        }
+        .btn:not(.btn-close):not(:disabled):not(.disabled):active,
+        button:not(.btn-close):not(:disabled):not(.disabled):active,
+        .btn:not(.btn-close).app-button-pressed,
+        button:not(.btn-close).app-button-pressed {
+            transform: translateY(1px) scale(0.96);
+            filter: brightness(0.68) saturate(1.35);
+            box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.36), 0 0 0 3px rgba(13, 110, 253, 0.2) !important;
+        }
+        .btn:not(.btn-close).app-button-clicked,
+        button:not(.btn-close).app-button-clicked {
+            filter: brightness(0.76) saturate(1.3);
+            box-shadow: 0 0 0 4px rgba(13, 110, 253, 0.26) !important;
         }
         .btn-primary:not(:disabled):not(.disabled):hover {
             background-color: #003b95;
@@ -209,6 +229,56 @@
 
 	    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 	    <script>
+	        let activeFeedbackButton = null;
+
+	        function getFeedbackButton(target) {
+	            if (!target || !target.closest) return null;
+	            const button = target.closest('button:not(.btn-close), a.btn:not(.btn-close)');
+	            if (!button || button.disabled || button.classList.contains('disabled') || button.getAttribute('aria-disabled') === 'true') {
+	                return null;
+	            }
+	            return button;
+	        }
+
+	        function releaseButtonFeedback(button, clicked = false) {
+	            if (!button) return;
+	            button.classList.remove('app-button-pressed');
+	            if (clicked) {
+	                button.classList.add('app-button-clicked');
+	                clearTimeout(button._appButtonFeedbackTimer);
+	                button._appButtonFeedbackTimer = setTimeout(() => {
+	                    button.classList.remove('app-button-clicked');
+	                }, 180);
+	            }
+	        }
+
+	        document.addEventListener('pointerdown', (event) => {
+	            const button = getFeedbackButton(event.target);
+	            if (!button) return;
+	            activeFeedbackButton = button;
+	            button.classList.add('app-button-pressed');
+	        });
+	        document.addEventListener('pointerup', () => {
+	            releaseButtonFeedback(activeFeedbackButton, true);
+	            activeFeedbackButton = null;
+	        });
+	        document.addEventListener('pointercancel', () => {
+	            releaseButtonFeedback(activeFeedbackButton);
+	            activeFeedbackButton = null;
+	        });
+	        document.addEventListener('keydown', (event) => {
+	            if (event.key !== 'Enter' && event.key !== ' ') return;
+	            const button = getFeedbackButton(event.target);
+	            if (!button) return;
+	            activeFeedbackButton = button;
+	            button.classList.add('app-button-pressed');
+	        });
+	        document.addEventListener('keyup', (event) => {
+	            if (event.key !== 'Enter' && event.key !== ' ') return;
+	            releaseButtonFeedback(activeFeedbackButton || getFeedbackButton(event.target), true);
+	            activeFeedbackButton = null;
+	        });
+
 	        window.showToast = function(message, type = 'success', options = {}) {
 	            const stack = document.getElementById('appToastStack');
 	            if (!stack) return null;

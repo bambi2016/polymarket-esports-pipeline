@@ -26,10 +26,13 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
-
+# Polymarket 数据接口 - 排行榜接口
+# 用途：获取排行榜跟单账户、交易员榜单、盈亏排名数据
 API_BASE = "https://data-api.polymarket.com/v1/leaderboard"
 GAMMA_API = "https://gamma-api.polymarket.com"
-TRADED_API = "https://data-api.polymarket.com/traded"
+
+# 持仓接口
+# 用途：查询指定账户当前未平仓头寸、持仓份额、标的、盈亏、仓位价值
 POSITIONS_API = "https://data-api.polymarket.com/positions"
 REQUESTS_TIMEOUT = 30
 PAGE_SIZE = 20
@@ -235,7 +238,7 @@ def _build_latest_insert_alert_html(entries: List[Dict]) -> str:
         "style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;'>"
         "<thead><tr>"
         "<th>账号名</th><th>生效持仓</th><th>总浏览量</th>"
-        "<th>t收益</th><th>z收益</th><th>y收益</th><th>q收益</th>"
+        "<th>日ROI</th><th>周ROI</th><th>月ROI</th><th>全部ROI</th>"
         "<th>持仓价值</th><th>账号地址</th><th>标签</th>"
         "</tr></thead>"
         f"<tbody>{''.join(rows)}</tbody>"
@@ -280,31 +283,6 @@ def _merge_entry(base: Dict, item: Dict, time_period: str) -> Dict:
     if not base.get("profile_image"):
         base["profile_image"] = item.get("profileImage", "")
     return base
-
-
-# ── 持仓 & 个人资料 ──────────────────────────────────────────────
-
-def _fetch_traded_count(proxy_wallet: str, retries: int = 2) -> int:
-    """通过 traded 接口获取用户总预测数"""
-    for attempt in range(1, retries + 1):
-        try:
-            resp = requests.get(
-                TRADED_API,
-                params={"user": proxy_wallet},
-                timeout=REQUESTS_TIMEOUT,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            if isinstance(data, dict):
-                return int(data.get("traded", 0) or 0)
-            return 0
-        except Exception as e:
-            if attempt < retries:
-                time.sleep(1.0 * attempt)
-                continue
-            print(f"  [ERROR] 拉取总预测数失败 {proxy_wallet}: {e}")
-            return 0
-    return 0
 
 
 def _fetch_positions(proxy_wallet: str, retries: int = 3, **extra_params) -> List[Dict]:
@@ -398,41 +376,6 @@ def _fetch_position_value(user_name: str, retries: int = 2) -> float:
             print(f"  [ERROR] 拉取持仓价值失败 {user_name}: {e}")
             return 0.0
     return 0.0
-
-
-def _compute_max_profit(proxy_wallet: str) -> float:
-    """全量拉取持仓（含已结算），计算历史单笔最高现金盈利"""
-    positions = _fetch_positions(proxy_wallet, limit=500)
-    cash_pnls = [float(p.get("cashPnl", 0) or 0) for p in positions]
-    return float(max(cash_pnls)) if cash_pnls else 0.0
-
-
-def _fetch_user_profile(proxy_wallet: str, retries: int = 2) -> Dict:
-    """通过 Gamma API 获取用户个人资料
-
-    使用 createdAt 字段作为加入时间
-    """
-    for attempt in range(1, retries + 1):
-        try:
-            resp = requests.get(
-                f"{GAMMA_API}/public-profile",
-                params={"address": proxy_wallet},
-                timeout=REQUESTS_TIMEOUT,
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            if isinstance(data, dict):
-                created_at = data.get("createdAt", "") or ""
-                profile_views = int(data.get("profileViews", 0) or 0)
-                return {"join_time": created_at, "profile_views": profile_views}
-            return {"join_time": "", "profile_views": 0}
-        except Exception as e:
-            if attempt < retries:
-                time.sleep(1.0 * attempt)
-                continue
-            print(f"  [ERROR] 拉取个人资料失败 {proxy_wallet}: {e}")
-            return {"join_time": "", "profile_views": 0}
-    return {"join_time": "", "profile_views": 0}
 
 
 def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
