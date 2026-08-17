@@ -41,6 +41,10 @@ class FollowedPositionMonitor:
         self._stop_event = threading.Event()
         self._thread = None
         self._run_lock = threading.Lock()
+        self._run_dispatcher = None
+
+    def set_run_dispatcher(self, dispatcher):
+        self._run_dispatcher = dispatcher
 
     def start(self):
         if not self.enabled:
@@ -65,7 +69,10 @@ class FollowedPositionMonitor:
             if self._stop_event.wait(self.interval_seconds):
                 break
             try:
-                self.run_once()
+                if self._run_dispatcher:
+                    self._run_dispatcher()
+                else:
+                    self.run_once()
             except Exception:
                 traceback.print_exc()
 
@@ -147,6 +154,8 @@ class FollowedPositionMonitor:
             "wallet": wallet,
             "profile_url": f"https://polymarket.com/zh/profile/{wallet}",
             "delta_value": delta_value,
+            "previous_position_value": previous_value,
+            "current_position_value": current_value,
         }
 
     def _send_alert_email(self, rows: List[Dict[str, Any]]):
@@ -181,11 +190,18 @@ class FollowedPositionMonitor:
             user_name = html.escape(str(row.get("user_name") or ""))
             profile_url = html.escape(str(row.get("profile_url") or ""))
             delta_value = float(row.get("delta_value") or 0)
+            previous_value = row.get("previous_position_value")
+            current_value = row.get("current_position_value")
+            detail = FollowedPositionMonitor._format_position_change_detail(
+                previous_value,
+                current_value,
+            )
             tr_html.append(
                 "<tr>"
                 f"<td>{user_name}</td>"
                 f'<td><a href="{profile_url}">{profile_url}</a></td>'
                 f"<td>{delta_value:,.2f}</td>"
+                f"<td>{html.escape(detail)}</td>"
                 "</tr>"
             )
         return (
@@ -193,11 +209,40 @@ class FollowedPositionMonitor:
             "<p>以下关注账号持仓价值出现异常变动，请跟进：</p>"
             "<table border='1' cellpadding='6' cellspacing='0' "
             "style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;'>"
-            "<thead><tr><th>账号名</th><th>账号地址</th><th>变动金额（USDC）</th></tr></thead>"
+            "<thead><tr><th>账号名</th><th>账号地址</th><th>变动金额（USDC）</th>"
+            "<th>持仓变动明细</th></tr></thead>"
             f"<tbody>{''.join(tr_html)}</tbody>"
             "</table>"
             "</body></html>"
         )
+
+    @staticmethod
+    def _format_position_change_detail(previous_value, current_value) -> str:
+        previous = float(previous_value or 0)
+        current = float(current_value or 0)
+        if previous == 0:
+            ratio_text = "无法计算"
+        else:
+            ratio = (current - previous) / previous
+            ratio_text = FollowedPositionMonitor._format_percent(ratio)
+        return (
+            f"持仓价值增加比例{ratio_text}，"
+            f"上次持仓价值{FollowedPositionMonitor._format_usdc(previous)}，"
+            f"当前持仓价值{FollowedPositionMonitor._format_usdc(current)}"
+        )
+
+    @staticmethod
+    def _format_percent(value: float) -> str:
+        percent = value * 100
+        if abs(percent - round(percent)) < 0.005:
+            return f"{round(percent):.0f}%"
+        return f"{percent:.2f}%"
+
+    @staticmethod
+    def _format_usdc(value: float) -> str:
+        if abs(value - round(value)) < 0.005:
+            return f"{round(value):,}"
+        return f"{value:,.2f}"
 
     @staticmethod
     def _email_config_ready() -> bool:

@@ -1,0 +1,436 @@
+{% extends "base.html" %}
+{% block title %}定时任务 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}定时任务{% endblock %}
+
+{% block extra_head %}
+<style>
+    .task-page {
+        display: grid;
+        gap: 1rem;
+    }
+    .task-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .task-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.78rem 1rem;
+        border-bottom: 1px solid #e9ecef;
+    }
+    .task-title {
+        font-size: 0.98rem;
+        font-weight: 700;
+        color: #1f2937;
+    }
+    .task-subtle {
+        color: #64748b;
+        font-size: 0.78rem;
+    }
+    .task-table-wrap {
+        overflow-x: auto;
+    }
+    .task-table {
+        margin: 0;
+        font-size: 0.82rem;
+        min-width: 980px;
+    }
+    .task-table th,
+    .task-table td {
+        padding: 0.48rem 0.58rem;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .task-table thead th {
+        background: #f8fafc;
+        color: #4b5563;
+        border-bottom: 1px solid #dfe5ee;
+        font-weight: 600;
+    }
+    .task-row {
+        cursor: pointer;
+    }
+    .task-row.selected td {
+        background: #edf5ff;
+    }
+    .task-row:hover td {
+        background: #e7f0ff;
+    }
+    .task-name {
+        display: flex;
+        flex-direction: column;
+        gap: 0.12rem;
+        min-width: 240px;
+    }
+    .task-name strong {
+        font-size: 0.86rem;
+        color: #1f2937;
+    }
+    .task-desc {
+        color: #64748b;
+        font-size: 0.74rem;
+        max-width: 460px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .selected-task-bar {
+        display: grid;
+        grid-template-columns: minmax(220px, 1fr) auto;
+        gap: 0.75rem;
+        align-items: center;
+        padding: 0.72rem 1rem;
+        border-bottom: 1px solid #e9ecef;
+        background: #fbfdff;
+    }
+    .trace-box {
+        margin: 0;
+        max-height: 58vh;
+        overflow: auto;
+        background: #0f172a;
+        color: #dbeafe;
+        border-radius: 8px;
+        padding: 0.85rem;
+        font-size: 0.78rem;
+        line-height: 1.55;
+        white-space: pre-wrap;
+    }
+    @media (max-width: 900px) {
+        .selected-task-bar,
+        .task-panel-head {
+            align-items: flex-start;
+            flex-direction: column;
+        }
+        .selected-task-bar {
+            display: flex;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="task-page">
+    <section class="task-panel">
+        <div class="task-panel-head">
+            <div>
+                <div class="task-title">当前定时任务</div>
+                <div class="task-subtle" id="taskCount">共 0 个任务</div>
+            </div>
+            <button class="btn btn-sm btn-primary" type="button" onclick="loadTasks()">
+                <i class="bi bi-arrow-clockwise me-1"></i>刷新
+            </button>
+        </div>
+        <div class="task-table-wrap">
+            <table class="table table-hover align-middle task-table">
+                <thead>
+                    <tr>
+                        <th>任务</th>
+                        <th>启用状态</th>
+                        <th>执行周期</th>
+                        <th>运行状态</th>
+                        <th>最近运行</th>
+                        <th>最近结果</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody id="taskTableBody">
+                    <tr><td colspan="7" class="text-center text-muted py-4">加载中...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <section class="task-panel">
+        <div class="selected-task-bar">
+            <div>
+                <div class="task-title" id="selectedTaskName">未选择任务</div>
+                <div class="task-subtle" id="selectedTaskMeta">-</div>
+            </div>
+            <button class="btn btn-sm btn-success" type="button" id="manualRunBtn" onclick="runSelectedTask()" disabled>
+                <i class="bi bi-play-fill me-1"></i>手动执行
+            </button>
+        </div>
+        <div class="task-panel-head">
+            <div>
+                <div class="task-title">运行轨迹</div>
+                <div class="task-subtle" id="historyCount">共 0 条记录</div>
+            </div>
+            <button class="btn btn-sm btn-outline-primary" type="button" onclick="loadHistory()">
+                <i class="bi bi-arrow-clockwise me-1"></i>刷新历史
+            </button>
+        </div>
+        <div class="task-table-wrap">
+            <table class="table table-hover align-middle task-table">
+                <thead>
+                    <tr>
+                        <th>运行ID</th>
+                        <th>触发方式</th>
+                        <th>状态</th>
+                        <th>开始时间</th>
+                        <th>结束时间</th>
+                        <th>耗时</th>
+                        <th>结果</th>
+                        <th>操作</th>
+                    </tr>
+                </thead>
+                <tbody id="historyTableBody">
+                    <tr><td colspan="8" class="text-center text-muted py-4">请选择任务</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+<div class="modal fade" id="traceModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="traceModalTitle">运行轨迹</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <pre class="trace-box" id="traceText">加载中...</pre>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let tasks = [];
+let selectedTaskId = '';
+let historyPage = 1;
+const HISTORY_LIMIT = 20;
+let refreshTimer = null;
+
+function safeText(v) {
+    return String(v ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[ch]));
+}
+
+function fmtDateTime(v) {
+    if (!v) return '-';
+    const s = String(v);
+    return s.length >= 19 ? s.slice(0, 19).replace('T', ' ') : s;
+}
+
+function fmtDuration(ms) {
+    if (ms == null || isNaN(Number(ms))) return '-';
+    const sec = Number(ms) / 1000;
+    if (sec < 1) return ms + 'ms';
+    if (sec < 60) return sec.toFixed(1) + 's';
+    return (sec / 60).toFixed(1) + 'm';
+}
+
+function statusBadge(status) {
+    const map = {
+        running: ['running', '运行中'],
+        success: ['success', '成功'],
+        failed: ['failed', '失败'],
+        skipped: ['pending', '跳过'],
+        warning: ['pending', '警告'],
+    };
+    const item = map[status] || ['pending', status || '-'];
+    return `<span class="badge-status ${item[0]}">${safeText(item[1])}</span>`;
+}
+
+function enabledBadge(enabled) {
+    return enabled
+        ? '<span class="badge bg-success-subtle text-success-emphasis">启用</span>'
+        : '<span class="badge bg-secondary-subtle text-secondary-emphasis">停用</span>';
+}
+
+function triggerBadge(trigger) {
+    return trigger === 'scheduled'
+        ? '<span class="badge bg-primary-subtle text-primary-emphasis">自动</span>'
+        : '<span class="badge bg-info-subtle text-info-emphasis">手动</span>';
+}
+
+function resultSummary(row) {
+    const result = row?.result || {};
+    if (Object.keys(result).length === 0) return '-';
+    if (result.status === 'ok' || result.status === 'busy') {
+        const parts = [];
+        if (result.checked != null) parts.push('检查 ' + result.checked);
+        if (result.alerts != null) parts.push('告警 ' + result.alerts);
+        if (parts.length) return parts.join('，');
+    }
+    return safeText(JSON.stringify(result));
+}
+
+function renderTasks() {
+    const tbody = document.getElementById('taskTableBody');
+    document.getElementById('taskCount').textContent = '共 ' + tasks.length + ' 个任务';
+    if (tasks.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">暂无定时任务</td></tr>';
+        return;
+    }
+    tbody.innerHTML = tasks.map(task => {
+        const latest = task.last_run || {};
+        const running = task.running
+            ? '<span class="badge-status running">运行中</span>'
+            : '<span class="text-muted">空闲</span>';
+        const selected = task.id === selectedTaskId ? ' selected' : '';
+        const runDisabled = task.running ? 'disabled' : '';
+        return `<tr class="task-row${selected}" onclick="selectTask('${safeText(task.id)}')">
+            <td>
+                <span class="task-name">
+                    <strong>${safeText(task.name)}</strong>
+                    <span class="task-desc" title="${safeText(task.description)}">${safeText(task.description)}</span>
+                </span>
+            </td>
+            <td>${enabledBadge(task.enabled)}</td>
+            <td>${safeText(task.interval_label)}</td>
+            <td>${running}</td>
+            <td>${fmtDateTime(latest.started_at)}</td>
+            <td>${latest.status ? statusBadge(latest.status) + ' ' + resultSummary(latest) : '-'}</td>
+            <td>
+                <button class="btn btn-sm btn-outline-success" type="button" ${runDisabled}
+                    onclick="runTask('${safeText(task.id)}', event)">
+                    <i class="bi bi-play-fill me-1"></i>执行
+                </button>
+            </td>
+        </tr>`;
+    }).join('');
+}
+
+async function loadTasks() {
+    const resp = await fetch('/api/scheduled-tasks/list');
+    const result = await resp.json();
+    if (result.code !== 0) {
+        showToast(result.msg || '加载定时任务失败', 'danger');
+        return;
+    }
+    tasks = result.data?.items || [];
+    if (!selectedTaskId && tasks.length) selectedTaskId = tasks[0].id;
+    renderTasks();
+    updateSelectedTask();
+}
+
+function selectTask(taskId) {
+    selectedTaskId = taskId;
+    historyPage = 1;
+    renderTasks();
+    updateSelectedTask();
+    loadHistory();
+}
+
+function updateSelectedTask() {
+    const task = tasks.find(t => t.id === selectedTaskId);
+    const btn = document.getElementById('manualRunBtn');
+    if (!task) {
+        document.getElementById('selectedTaskName').textContent = '未选择任务';
+        document.getElementById('selectedTaskMeta').textContent = '-';
+        btn.disabled = true;
+        return;
+    }
+    document.getElementById('selectedTaskName').textContent = task.name;
+    document.getElementById('selectedTaskMeta').textContent = task.interval_label + ' · ' + (task.enabled ? '启用' : '停用');
+    btn.disabled = !!task.running;
+}
+
+async function runTask(taskId, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const params = new URLSearchParams({ task_id: taskId });
+    const resp = await fetch('/api/scheduled-tasks/run?' + params.toString(), { method: 'POST' });
+    const result = await resp.json();
+    if (result.code !== 0) {
+        showToast(result.msg || '执行失败', result.status === 'busy' ? 'warning' : 'danger');
+        return;
+    }
+    showToast('定时任务已开始执行', 'success');
+    selectedTaskId = taskId;
+    await loadTasks();
+    await loadHistory();
+    startPolling();
+}
+
+function runSelectedTask() {
+    if (selectedTaskId) runTask(selectedTaskId);
+}
+
+async function loadHistory() {
+    const tbody = document.getElementById('historyTableBody');
+    if (!selectedTaskId) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">请选择任务</td></tr>';
+        return;
+    }
+    const params = new URLSearchParams({
+        task_id: selectedTaskId,
+        page: historyPage,
+        per_page: HISTORY_LIMIT,
+    });
+    const resp = await fetch('/api/scheduled-tasks/history?' + params.toString());
+    const result = await resp.json();
+    if (result.code !== 0) {
+        showToast(result.msg || '加载运行轨迹失败', 'danger');
+        return;
+    }
+    const rows = result.data?.items || [];
+    document.getElementById('historyCount').textContent = '共 ' + (result.data?.total || 0) + ' 条记录';
+    if (rows.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-muted py-4">暂无运行记录</td></tr>';
+        return;
+    }
+    tbody.innerHTML = rows.map(row => `<tr>
+        <td><code>${safeText(row.id)}</code></td>
+        <td>${triggerBadge(row.trigger_type)}</td>
+        <td>${statusBadge(row.status)}</td>
+        <td>${fmtDateTime(row.started_at)}</td>
+        <td>${fmtDateTime(row.finished_at)}</td>
+        <td>${fmtDuration(row.duration_ms)}</td>
+        <td>${resultSummary(row)}</td>
+        <td>
+            <button class="btn btn-sm btn-outline-primary" type="button" onclick="viewTrace('${safeText(row.id)}')">
+                <i class="bi bi-list-ul me-1"></i>轨迹
+            </button>
+        </td>
+    </tr>`).join('');
+}
+
+async function viewTrace(runId) {
+    const resp = await fetch('/api/scheduled-tasks/runs/' + encodeURIComponent(runId));
+    const result = await resp.json();
+    if (result.code !== 0) {
+        showToast(result.msg || '加载轨迹失败', 'danger');
+        return;
+    }
+    const row = result.data || {};
+    document.getElementById('traceModalTitle').textContent = '运行轨迹 ' + runId;
+    document.getElementById('traceText').textContent = row.trace_text || '-';
+    new bootstrap.Modal(document.getElementById('traceModal')).show();
+}
+
+function startPolling() {
+    if (refreshTimer) clearInterval(refreshTimer);
+    refreshTimer = setInterval(async () => {
+        await loadTasks();
+        await loadHistory();
+        const hasRunning = tasks.some(t => t.running);
+        if (!hasRunning) {
+            clearInterval(refreshTimer);
+            refreshTimer = null;
+        }
+    }, 2500);
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+    await loadTasks();
+    await loadHistory();
+    if (tasks.some(t => t.running)) startPolling();
+});
+</script>
+{% endblock %}

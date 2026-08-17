@@ -53,6 +53,26 @@ class AdminStore:
                     created_at TEXT DEFAULT (datetime('now'))
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS scheduled_task_runs (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    task_name TEXT,
+                    trigger_type TEXT,
+                    status TEXT DEFAULT 'running',
+                    started_at TEXT,
+                    finished_at TEXT,
+                    duration_ms INTEGER,
+                    result_json TEXT,
+                    error_msg TEXT,
+                    trace_text TEXT,
+                    created_at TEXT DEFAULT (datetime('now'))
+                )
+            """)
+            conn.execute("""
+                CREATE INDEX IF NOT EXISTS idx_scheduled_task_runs_task_time
+                ON scheduled_task_runs(task_id, created_at DESC)
+            """)
             conn.commit()
         finally:
             conn.close()
@@ -140,6 +160,144 @@ class AdminStore:
         finally:
             conn.close()
 
+    # ---- 定时任务运行轨迹 ----
+    def create_scheduled_task_run(self, task_id: str, task_name: str,
+                                  trigger_type: str = "manual") -> str:
+        run_id = uuid.uuid4().hex[:12]
+        now = datetime.now().isoformat(timespec="seconds")
+        conn = self._get_conn()
+        try:
+            conn.execute(
+                "INSERT INTO scheduled_task_runs "
+                "(id, task_id, task_name, trigger_type, status, started_at, trace_text) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    run_id,
+                    task_id,
+                    task_name,
+                    trigger_type,
+                    "running",
+                    now,
+                    f"[{now}] 任务开始，触发方式：{trigger_type}",
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        return run_id
+
+    def finish_scheduled_task_run(self, run_id: str, status: str,
+                                  result: Optional[Dict[str, Any]] = None,
+                                  error_msg: str = "",
+                                  trace_lines: Optional[List[str]] = None) -> None:
+        finished_at = datetime.now().isoformat(timespec="seconds")
+        conn = self._get_conn()
+        try:
+            cur = conn.execute(
+                "SELECT started_at, trace_text FROM scheduled_task_runs WHERE id = ?",
+                (run_id,),
+            )
+            row = cur.fetchone()
+            started_at = row["started_at"] if row else finished_at
+            duration_ms = None
+            try:
+                start_dt = datetime.fromisoformat(started_at)
+                finish_dt = datetime.fromisoformat(finished_at)
+                duration_ms = int((finish_dt - start_dt).total_seconds() * 1000)
+            except (TypeError, ValueError):
+                pass
+
+            trace = row["trace_text"] if row and row["trace_text"] else ""
+            extra_lines = trace_lines or []
+            extra_lines.append(f"[{finished_at}] 任务结束，状态：{status}")
+            if error_msg:
+                extra_lines.append(f"[{finished_at}] 错误：{error_msg}")
+            if result:
+                extra_lines.append(
+                    f"[{finished_at}] 结果："
+                    + json.dumps(result, ensure_ascii=False)
+                )
+            if extra_lines:
+                trace = (trace + "\n" if trace else "") + "\n".join(extra_lines)
+
+            conn.execute(
+                "UPDATE scheduled_task_runs SET status = ?, finished_at = ?, "
+                "duration_ms = ?, result_json = ?, error_msg = ?, trace_text = ? "
+                "WHERE id = ?",
+                (
+                    status,
+                    finished_at,
+                    duration_ms,
+                    json.dumps(result or {}, ensure_ascii=False),
+                    error_msg,
+                    trace,
+                    run_id,
+                ),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_scheduled_task_run(self, run_id: str) -> Optional[Dict[str, Any]]:
+        conn = self._get_conn()
+        try:
+            cur = conn.execute(
+                "SELECT * FROM scheduled_task_runs WHERE id = ?",
+                (run_id,),
+            )
+            row = cur.fetchone()
+            return self._decode_scheduled_task_run(row) if row else None
+        finally:
+            conn.close()
+
+    def list_scheduled_task_runs(self, task_id: str = "", limit: int = 20,
+                                 offset: int = 0) -> List[Dict[str, Any]]:
+        conn = self._get_conn()
+        try:
+            if task_id:
+                cur = conn.execute(
+                    "SELECT * FROM scheduled_task_runs WHERE task_id = ? "
+                    "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (task_id, limit, offset),
+                )
+            else:
+                cur = conn.execute(
+                    "SELECT * FROM scheduled_task_runs "
+                    "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                    (limit, offset),
+                )
+            return [self._decode_scheduled_task_run(r) for r in cur.fetchall()]
+        finally:
+            conn.close()
+
+    def total_scheduled_task_runs(self, task_id: str = "") -> int:
+        conn = self._get_conn()
+        try:
+            if task_id:
+                cur = conn.execute(
+                    "SELECT COUNT(*) AS c FROM scheduled_task_runs WHERE task_id = ?",
+                    (task_id,),
+                )
+            else:
+                cur = conn.execute("SELECT COUNT(*) AS c FROM scheduled_task_runs")
+            row = cur.fetchone()
+            return row["c"] if row else 0
+        finally:
+            conn.close()
+
+    def get_latest_scheduled_task_run(self, task_id: str) -> Optional[Dict[str, Any]]:
+        conn = self._get_conn()
+        try:
+            cur = conn.execute(
+                "SELECT * FROM scheduled_task_runs WHERE task_id = ? "
+                "ORDER BY created_at DESC LIMIT 1",
+                (task_id,),
+            )
+            row = cur.fetchone()
+            return self._decode_scheduled_task_run(row) if row else None
+        finally:
+            conn.close()
+
     @staticmethod
     def _decode(row: sqlite3.Row) -> Dict[str, Any]:
         if row is None:
@@ -162,6 +320,20 @@ class AdminStore:
                 d["params"] = json.loads(d["params_json"])
         except (json.JSONDecodeError, TypeError):
             d["params"] = {}
+        return d
+
+    @staticmethod
+    def _decode_scheduled_task_run(row: sqlite3.Row) -> Dict[str, Any]:
+        if row is None:
+            return None
+        d = dict(row)
+        try:
+            if d.get("result_json"):
+                d["result"] = json.loads(d["result_json"])
+            else:
+                d["result"] = {}
+        except (json.JSONDecodeError, TypeError):
+            d["result"] = {}
         return d
 
     # ---- 内存单例状态操作（用于当前正在运行的任务）----

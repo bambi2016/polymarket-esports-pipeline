@@ -52,14 +52,14 @@
         overflow-x: auto;
     }
     .follow-table {
-        min-width: 2026px;
+        min-width: 2106px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
     }
     .follow-table col.col-rank { width: 46px; }
     .follow-table col.col-status { width: 76px; }
-    .follow-table col.col-name { width: 178px; }
+    .follow-table col.col-name { width: 258px; }
     .follow-table col.col-source { width: 96px; }
     .follow-table col.col-note { width: 138px; }
     .follow-table col.col-date { width: 116px; }
@@ -84,6 +84,24 @@
         color: #4b5563;
         border-bottom: 1px solid #dfe5ee;
         font-weight: 600;
+    }
+    .sortable {
+        cursor: pointer;
+        user-select: none;
+    }
+    .sortable:hover {
+        background: #e7f0ff;
+        color: #003b95;
+    }
+    .sortable .sort-icon {
+        margin-left: 0.22rem;
+        font-size: 0.72rem;
+    }
+    .name-privacy-toggle {
+        min-width: 52px;
+        padding: 0.14rem 0.42rem;
+        font-size: 0.7rem;
+        white-space: nowrap;
     }
     .range-filter {
         display: grid;
@@ -167,14 +185,12 @@
         display: inline-flex;
         align-items: center;
         gap: 0.35rem;
-        max-width: 128px;
         vertical-align: middle;
     }
     .account-name-wrap {
         display: inline-flex;
         align-items: center;
         gap: 0.25rem;
-        max-width: 172px;
     }
     .follow-avatar {
         width: 22px;
@@ -184,7 +200,6 @@
         background: #eef2f7;
         flex: 0 0 auto;
     }
-    .follow-name,
     .note-text {
         overflow: hidden;
         text-overflow: ellipsis;
@@ -193,8 +208,10 @@
         vertical-align: middle;
     }
     .follow-name {
-        max-width: 62px;
         font-size: 0.8rem;
+        white-space: nowrap;
+        display: inline-block;
+        vertical-align: middle;
     }
     .copy-profile-btn {
         width: 20px;
@@ -219,7 +236,7 @@
         max-width: 126px;
         color: #475569;
     }
-    .name-col { max-width: 155px; overflow: hidden; }
+    .name-col { min-width: 230px; }
     .ratio-badge,
     .status-badge,
     .source-badge {
@@ -291,6 +308,9 @@
             <button class="btn btn-sm btn-success" type="button" onclick="openAddModal()">
                 <i class="bi bi-plus-lg me-1"></i>新增账号
             </button>
+            <a class="btn btn-sm btn-outline-primary" href="/scheduled-tasks">
+                <i class="bi bi-clock-history me-1"></i>定时任务
+            </a>
         </div>
     </div>
 
@@ -332,7 +352,11 @@
                             </select>
                         </div>
                     </th>
-                    <th></th>
+                    <th>
+                        <button class="btn btn-sm btn-outline-secondary name-privacy-toggle" type="button" id="followNamePrivacyBtn" onclick="toggleNamePrivacy()">
+                            加密
+                        </button>
+                    </th>
                     <th>
                         <div class="single-filter">
                             <select class="form-select form-select-sm" id="sourceFilter">
@@ -380,32 +404,32 @@
                 </tr>
                 <tr class="header-row">
                     <th>#</th>
-                    <th>状态</th>
-                    <th class="name-col">用户名</th>
-                    <th>关注来源</th>
-                    <th>备注</th>
-                    <th>关注时间</th>
-                    <th>刷新时间</th>
-                    <th>总预测数</th>
-                    <th>浏览量</th>
-                    <th>生效持仓</th>
-                    <th>
+                    <th class="sortable" onclick="sortBy('status')">状态 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-status"></i></th>
+                    <th class="sortable name-col" onclick="sortBy('user_name')">用户名 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-user_name"></i></th>
+                    <th class="sortable" onclick="sortBy('source')">关注来源 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-source"></i></th>
+                    <th class="sortable" onclick="sortBy('note')">备注 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-note"></i></th>
+                    <th class="sortable" onclick="sortBy('followed_at')">关注时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-followed_at"></i></th>
+                    <th class="sortable" onclick="sortBy('refresh_at')">刷新时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-refresh_at"></i></th>
+                    <th class="sortable" onclick="sortBy('total_predictions')">总预测数 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_predictions"></i></th>
+                    <th class="sortable" onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_views"></i></th>
+                    <th class="sortable" onclick="sortBy('active_positions')">生效持仓 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-active_positions"></i></th>
+                    <th class="sortable" onclick="sortBy('position_value')">
                         <span class="position-header-cell">
-                            <span>持仓价值</span>
+                            <span>持仓价值 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-position_value"></i></span>
                             <button type="button" class="position-refresh-btn" id="refreshFollowPositionBtn" title="批量刷新当前列表持仓价值" onclick="refreshPositionValues(event)">
                                 <i class="bi bi-arrow-clockwise"></i>
                             </button>
                         </span>
                     </th>
-                    <th>最高盈利</th>
-                    <th>总盈利</th>
-                    <th>t收益</th>
-                    <th>z收益</th>
-                    <th>y收益</th>
-                    <th>q收益</th>
-                    <th>加入时间</th>
-                    <th>近100笔最大额</th>
-                    <th>核心中位金额</th>
+                    <th class="sortable" onclick="sortBy('max_profit')">最高盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-max_profit"></i></th>
+                    <th class="sortable" onclick="sortBy('total_profit')">总盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_profit"></i></th>
+                    <th class="sortable" onclick="sortBy('day_roi')">t收益 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-day_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('week_roi')">z收益 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-week_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('month_roi')">y收益 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-month_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('all_roi')">q收益 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-all_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('join_time')">加入时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-join_time"></i></th>
+                    <th class="sortable" onclick="sortBy('max_trade_amount')">近100笔最大额 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-max_trade_amount"></i></th>
+                    <th class="sortable" onclick="sortBy('core_median_amount')">核心中位金额 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-core_median_amount"></i></th>
                 </tr>
             </thead>
             <tbody id="followTableBody">
@@ -443,6 +467,8 @@
 {% block extra_scripts %}
 <script>
 let currentFollowedItems = [];
+let currentSort = { by: 'day_roi', dir: 'desc' };
+let namePrivacyEnabled = false;
 
 function fmtAddr(addr) {
     if (!addr) return '-';
@@ -457,6 +483,25 @@ function safeText(v) {
         '"': '&quot;',
         "'": '&#39;',
     }[ch]));
+}
+
+function maskAccountName(name) {
+    const text = String(name || '').trim();
+    if (!text || text === '-') return text || '-';
+    if (text.length <= 2) return text[0] + '*';
+    if (text.length <= 4) return text[0] + '**' + text.slice(-1);
+    return text.slice(0, 2) + '***' + text.slice(-2);
+}
+
+function displayAccountName(name) {
+    return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function toggleNamePrivacy() {
+    namePrivacyEnabled = !namePrivacyEnabled;
+    const btn = document.getElementById('followNamePrivacyBtn');
+    if (btn) btn.textContent = namePrivacyEnabled ? '显示全名' : '加密';
+    renderFollowedRows(currentFollowedItems);
 }
 
 async function copyTextToClipboard(text) {
@@ -660,7 +705,12 @@ function showStatus(message, type = 'success', options = {}) {
 
 async function loadFollowedAccounts() {
     const tbody = document.getElementById('followTableBody');
-    const params = new URLSearchParams({ limit: 200, offset: 0 });
+    const params = new URLSearchParams({
+        limit: 200,
+        offset: 0,
+        sort_by: currentSort.by,
+        sort_dir: currentSort.dir,
+    });
     const filters = collectFilters();
     Object.keys(filters).forEach(k => params.set(k, filters[k]));
     try {
@@ -673,76 +723,81 @@ async function loadFollowedAccounts() {
         const total = result.data?.total || 0;
         document.getElementById('followCount').textContent = '共 ' + total + ' 个账号';
 
-        if (items.length === 0) {
-            currentFollowedItems = [];
-            tbody.innerHTML = '<tr><td colspan="20" class="text-center text-muted py-4">暂无关注账号</td></tr>';
-            return;
-        }
-
-        tbody.innerHTML = items.map((item, idx) => {
-            const wallet = item.proxy_wallet || '';
-            const name = item.user_name || fmtAddr(wallet);
-            const accountName = String(item.user_name || '').replace(/^@+/, '');
-            const safeName = safeText(name);
-            const safeAccountName = safeText(accountName);
-            const safeNote = safeText(item.note || '-');
-            const polyUrl = 'https://polymarket.com/profile/' + encodeURIComponent(wallet);
-            const avatar = item.profile_image
-                ? `<img class="follow-avatar" src="${safeText(item.profile_image)}" alt="">`
-                : '<span class="follow-avatar"></span>';
-            const nextStatus = item.status === 'disabled' ? 'enabled' : 'disabled';
-            const nextLabel = item.status === 'disabled' ? '启用' : '停用';
-            return `<tr>
-                <td>
-                    <span class="action-number" title="账号操作">
-                        <span>${idx + 1}</span>
-                        <i class="bi bi-chevron-down"></i>
-                        <span class="action-menu">
-                            <button type="button" onclick="refreshFollowedAccount('${wallet}', event)">刷新</button>
-                            <button type="button" onclick="toggleAccountStatus('${wallet}', '${nextStatus}', event)">${nextLabel}</button>
-                            <button type="button" class="danger" onclick="deleteAccount('${wallet}', event)">删除账号</button>
-                        </span>
-                    </span>
-                </td>
-                <td>${fmtStatus(item.status)}</td>
-                <td class="name-col">
-                    <span class="account-name-wrap">
-                        <a href="${polyUrl}" target="_blank" rel="noopener" class="follow-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
-                            ${avatar}
-                            <span class="follow-name">${safeName}</span>
-                            <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
-                        </a>
-                        <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${wallet}', event)">
-                            <i class="bi bi-copy"></i>
-                        </button>
-                        <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="copyAccountName(this, event)">
-                            <i class="bi bi-at"></i>
-                        </button>
-                    </span>
-                </td>
-                <td>${fmtSource(item.source)}</td>
-                <td><span class="note-text" title="${safeNote}">${safeNote}</span></td>
-                <td>${fmtDateTime(item.followed_at)}</td>
-                <td>${fmtDateTime(item.refresh_at)}</td>
-                <td>${fmtInt(item.total_predictions)}</td>
-                <td>${fmtInt(item.profile_views)}</td>
-                <td>${fmtPositions(item.active_positions)}</td>
-                <td>${fmtMoney(item.position_value)}</td>
-                <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
-                <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
-                <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
-                <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
-                <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
-                <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
-                <td style="font-size:0.85rem; white-space:nowrap;">${fmtDate(item.join_time)}</td>
-                <td>${fmtMoney(item.max_trade_amount)}</td>
-                <td>${fmtMoney(item.core_median_amount)}</td>
-            </tr>`;
-        }).join('');
+        renderFollowedRows(items);
     } catch (e) {
         currentFollowedItems = [];
         tbody.innerHTML = '<tr><td colspan="20" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
     }
+}
+
+function renderFollowedRows(items) {
+    const tbody = document.getElementById('followTableBody');
+    if (!items || items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="20" class="text-center text-muted py-4">暂无关注账号</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = items.map((item, idx) => {
+        const wallet = item.proxy_wallet || '';
+        const safeWallet = safeText(wallet);
+        const name = item.user_name || fmtAddr(wallet);
+        const accountName = String(item.user_name || '').replace(/^@+/, '');
+        const safeName = safeText(displayAccountName(name));
+        const safeAccountName = safeText(accountName);
+        const safeNote = safeText(item.note || '-');
+        const polyUrl = 'https://polymarket.com/profile/' + encodeURIComponent(wallet);
+        const avatar = item.profile_image
+            ? `<img class="follow-avatar" src="${safeText(item.profile_image)}" alt="">`
+            : '<span class="follow-avatar"></span>';
+        const nextStatus = item.status === 'disabled' ? 'enabled' : 'disabled';
+        const nextLabel = item.status === 'disabled' ? '启用' : '停用';
+        return `<tr>
+            <td>
+                <span class="action-number" title="账号操作">
+                    <span>${idx + 1}</span>
+                    <i class="bi bi-chevron-down"></i>
+                    <span class="action-menu">
+                        <button type="button" onclick="refreshFollowedAccount('${safeWallet}', event)">刷新</button>
+                        <button type="button" onclick="toggleAccountStatus('${safeWallet}', '${nextStatus}', event)">${nextLabel}</button>
+                        <button type="button" class="danger" onclick="deleteAccount('${safeWallet}', event)">删除账号</button>
+                    </span>
+                </span>
+            </td>
+            <td>${fmtStatus(item.status)}</td>
+            <td class="name-col">
+                <span class="account-name-wrap">
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="follow-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
+                        ${avatar}
+                        <span class="follow-name">${safeName}</span>
+                        <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                    </a>
+                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${safeWallet}', event)">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="copyAccountName(this, event)">
+                        <i class="bi bi-at"></i>
+                    </button>
+                </span>
+            </td>
+            <td>${fmtSource(item.source)}</td>
+            <td><span class="note-text" title="${safeNote}">${safeNote}</span></td>
+            <td>${fmtDateTime(item.followed_at)}</td>
+            <td>${fmtDateTime(item.refresh_at)}</td>
+            <td>${fmtInt(item.total_predictions)}</td>
+            <td>${fmtInt(item.profile_views)}</td>
+            <td>${fmtPositions(item.active_positions)}</td>
+            <td>${fmtMoney(item.position_value)}</td>
+            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
+            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+            <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
+            <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
+            <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
+            <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
+            <td style="font-size:0.85rem; white-space:nowrap;">${fmtDate(item.join_time)}</td>
+            <td>${fmtMoney(item.max_trade_amount)}</td>
+            <td>${fmtMoney(item.core_median_amount)}</td>
+        </tr>`;
+    }).join('');
 }
 
 async function refreshPositionValues(event) {
@@ -909,6 +964,28 @@ async function refreshFollowedAccount(wallet, event) {
     }
 }
 
-document.addEventListener('DOMContentLoaded', loadFollowedAccounts);
+function updateSortIcons() {
+    document.querySelectorAll('.sort-icon').forEach(i => i.className = 'bi bi-arrow-down-up sort-icon');
+    const icon = document.getElementById('sortIcon-' + currentSort.by);
+    if (icon) {
+        icon.className = currentSort.dir === 'desc' ? 'bi bi-arrow-down sort-icon' : 'bi bi-arrow-up sort-icon';
+    }
+}
+
+function sortBy(field) {
+    if (currentSort.by === field) {
+        currentSort.dir = currentSort.dir === 'desc' ? 'asc' : 'desc';
+    } else {
+        currentSort.by = field;
+        currentSort.dir = 'desc';
+    }
+    updateSortIcons();
+    loadFollowedAccounts();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    updateSortIcons();
+    loadFollowedAccounts();
+});
 </script>
 {% endblock %}

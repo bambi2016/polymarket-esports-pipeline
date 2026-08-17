@@ -441,6 +441,8 @@ def _fmt_leaderboard_record(record: Dict) -> Dict:
 @router.get("/api/followed-accounts/list", tags=["followed_accounts"])
 async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
                                  offset: int = Query(default=0, ge=0),
+                                 sort_by: str = Query(default="day_roi", description="排序字段"),
+                                 sort_dir: str = Query(default="desc", description="排序方向 asc/desc"),
                                  status: str = Query(default="", description="状态 enabled/disabled"),
                                  source: str = Query(default="", description="关注来源"),
                                  note: str = Query(default="", description="备注关键词"),
@@ -480,6 +482,8 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
         data = db.list_followed_accounts(
             limit=limit,
             offset=offset,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
             status=status,
             source=source,
             note=note,

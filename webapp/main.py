@@ -30,11 +30,12 @@ from webapp.settings import (
 # ── 服务层 ──────────────────────────────────────────────────────────────
 from webapp.services.stats import StatsService
 from webapp.services.admin_store import AdminStore
+from webapp.services.scheduled_tasks import ScheduledTaskManager
 from webapp.jobs.collector import Collector
 from webapp.jobs.followed_position_monitor import FollowedPositionMonitor
 
 # ── 路由 ────────────────────────────────────────────────────────────────
-from webapp.routers import dashboard, collect, hotdata, pm_sync, leaderboard_tracker
+from webapp.routers import dashboard, collect, hotdata, pm_sync, leaderboard_tracker, scheduled_tasks
 
 
 # ── Jinja2 模板引擎 ─────────────────────────────────────────────────────
@@ -51,6 +52,7 @@ class AppContainer:
         self.admin_store: AdminStore = None
         self.collector: Collector = None
         self.followed_position_monitor: FollowedPositionMonitor = None
+        self.scheduled_task_manager: ScheduledTaskManager = None
         self.templates: Jinja2Templates = None
 
 
@@ -68,6 +70,16 @@ async def lifespan(app: FastAPI):
     container.admin_store = AdminStore(db_path=ADMIN_DB_PATH)
     container.collector = Collector(store=container.admin_store)
     container.followed_position_monitor = FollowedPositionMonitor(db_path=db_path)
+    container.scheduled_task_manager = ScheduledTaskManager(
+        store=container.admin_store,
+        followed_position_monitor=container.followed_position_monitor,
+    )
+    container.followed_position_monitor.set_run_dispatcher(
+        lambda: container.scheduled_task_manager.run_task_sync(
+            "followed_position_monitor",
+            trigger_type="scheduled",
+        )
+    )
     container.templates = _build_templates()
 
     # 注入到各路由模块
@@ -86,6 +98,7 @@ async def lifespan(app: FastAPI):
     hotdata.init(container.templates, container.stats_service)
     pm_sync.init(container.templates, container.stats_service)
     leaderboard_tracker.init(container.templates, container.stats_service)
+    scheduled_tasks.init(container.scheduled_task_manager, container.templates)
     container.followed_position_monitor.start()
 
     try:
@@ -147,6 +160,7 @@ app.include_router(collect.router)
 app.include_router(hotdata.router)
 app.include_router(pm_sync.router)
 app.include_router(leaderboard_tracker.router)
+app.include_router(scheduled_tasks.router)
 
 
 # ── 请求体校验异常处理器（捕获 422/400 校验失败）────────────────────

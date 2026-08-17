@@ -1142,6 +1142,7 @@ class Database:
             conn.close()
 
     def list_followed_accounts(self, limit: int = 200, offset: int = 0,
+                               sort_by: str = "day_roi", sort_dir: str = "desc",
                                status: str = "", source: str = "", note: str = "",
                                followed_after: str = "", followed_before: str = "",
                                refresh_after: str = "", refresh_before: str = "",
@@ -1225,6 +1226,30 @@ class Database:
                 conditions.append("substr(COALESCE(lt.join_time, ''), 1, 10) <= ?")
                 params.append(join_before)
             where_sql = "WHERE " + " AND ".join(conditions) if conditions else ""
+            sort_fields = {
+                "status": "fa.status",
+                "user_name": "COALESCE(NULLIF(lt.user_name, ''), fa.user_name, '')",
+                "source": "fa.source",
+                "note": "fa.note",
+                "followed_at": "fa.created_at",
+                "refresh_at": "fa.refresh_at",
+                "total_predictions": "COALESCE(lt.total_predictions, 0)",
+                "profile_views": "COALESCE(lt.profile_views, 0)",
+                "active_positions": "COALESCE(lt.active_positions, 0)",
+                "position_value": "COALESCE(lt.position_value, 0)",
+                "max_profit": "COALESCE(lt.max_profit, 0)",
+                "total_profit": "COALESCE(lt.total_profit, 0)",
+                "day_roi": "COALESCE(lt.day_roi, 0)",
+                "week_roi": "COALESCE(lt.week_roi, 0)",
+                "month_roi": "COALESCE(lt.month_roi, 0)",
+                "all_roi": "COALESCE(lt.all_roi, 0)",
+                "join_time": "COALESCE(lt.join_time, '')",
+                "max_trade_amount": "COALESCE(lt.max_trade_amount, 0)",
+                "core_median_amount": "COALESCE(lt.core_median_amount, 0)",
+            }
+            sort_expr = sort_fields.get(sort_by, sort_fields["day_roi"])
+            sort_direction = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
+            order_sql = f"{sort_expr} {sort_direction}, fa.created_at DESC, fa.id DESC"
             from_sql = """
                 FROM followed_accounts fa
                 LEFT JOIN leaderboard_trackers lt
@@ -1263,7 +1288,7 @@ class Database:
                     COALESCE(lt.created_at, '') AS tracker_updated_at
                 {from_sql}
                 {where_sql}
-                ORDER BY COALESCE(lt.day_roi, 0) DESC, fa.created_at DESC, fa.id DESC
+                ORDER BY {order_sql}
                 LIMIT ? OFFSET ?
             """, tuple(params) + (limit, offset))
             return {

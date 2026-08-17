@@ -30,16 +30,16 @@ SCHEDULED_COLLECT_GAMES = ["lol", "dota2", "cs2"]
 ENABLE_FOLLOWED_POSITION_MONITOR = True
 FOLLOWED_POSITION_MONITOR_INTERVAL_MINS = 30
 # 触发阈值：abs(本次持仓价值 - 上次持仓价值) >= max_profit * 0.1
-FOLLOWED_POSITION_ALERT_RATIO = 0.1
+FOLLOWED_POSITION_ALERT_RATIO = 0.0000001
 
 # 邮箱配置：也可通过环境变量覆盖，多个收件人用英文逗号分隔
-EMAIL_SMTP_HOST = os.getenv("POLY_EMAIL_SMTP_HOST", "")
+EMAIL_SMTP_HOST = os.getenv("POLY_EMAIL_SMTP_HOST", "smtp.qq.com")
 EMAIL_SMTP_PORT = int(os.getenv("POLY_EMAIL_SMTP_PORT", "465"))
 EMAIL_USE_SSL = os.getenv("POLY_EMAIL_USE_SSL", "1") != "0"
-EMAIL_SENDER = os.getenv("POLY_EMAIL_SENDER", "")
-EMAIL_AUTH_CODE = os.getenv("POLY_EMAIL_AUTH_CODE", "")
+EMAIL_SENDER = os.getenv("POLY_EMAIL_SENDER", "310686540@qq.com")
+EMAIL_AUTH_CODE = os.getenv("POLY_EMAIL_AUTH_CODE", "wzdoblkronsscajg")
 EMAIL_RECIPIENTS = [
     item.strip()
-    for item in os.getenv("POLY_EMAIL_RECIPIENTS", "").split(",")
+    for item in os.getenv("POLY_EMAIL_RECIPIENTS", "310686540@qq.com").split(",")
     if item.strip()
 ]

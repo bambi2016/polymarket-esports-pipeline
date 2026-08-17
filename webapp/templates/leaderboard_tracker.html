@@ -80,13 +80,13 @@
         overflow-x: auto;
     }
     .tracker-table {
-        min-width: 1688px;
+        min-width: 1768px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
     }
     .tracker-table col.col-rank { width: 46px; }
-    .tracker-table col.col-name { width: 178px; }
+    .tracker-table col.col-name { width: 258px; }
     .tracker-table col.col-number { width: 96px; }
     .tracker-table col.col-money { width: 106px; }
     .tracker-table col.col-roi { width: 88px; }
@@ -117,6 +117,19 @@
         min-height: 50px;
         color: #1f2937;
         font-weight: 700;
+        white-space: nowrap;
+    }
+    .name-filter-cell {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        min-height: 50px;
+    }
+    .name-privacy-toggle {
+        min-width: 52px;
+        padding: 0.14rem 0.42rem;
+        font-size: 0.7rem;
         white-space: nowrap;
     }
     .range-filter {
@@ -228,14 +241,12 @@
         display: inline-flex;
         align-items: center;
         gap: 0.35rem;
-        max-width: 128px;
         vertical-align: middle;
     }
     .account-name-wrap {
         display: inline-flex;
         align-items: center;
         gap: 0.25rem;
-        max-width: 172px;
     }
     .tracker-avatar {
         width: 22px;
@@ -247,9 +258,6 @@
     }
     .user-link {
         font-size: 0.8rem;
-        max-width: 62px;
-        overflow: hidden;
-        text-overflow: ellipsis;
         white-space: nowrap;
         display: inline-block;
         vertical-align: middle;
@@ -273,7 +281,7 @@
         border-color: #00317c;
         color: #fff;
     }
-    .name-col { max-width: 155px; overflow: hidden; }
+    .name-col { min-width: 230px; }
     .profit-pos { color: #155724; font-weight: 600; }
     .profit-neg { color: #721c24; }
     .sortable {
@@ -385,7 +393,12 @@
             <thead>
                 <tr class="filter-row">
                     <th colspan="2">
-                        <span class="result-count" id="queryResultCount">查询结果：5</span>
+                        <div class="name-filter-cell">
+                            <span class="result-count" id="queryResultCount">查询结果：5</span>
+                            <button class="btn btn-sm btn-outline-secondary name-privacy-toggle" type="button" id="trackerNamePrivacyBtn" onclick="toggleNamePrivacy()">
+                                加密
+                            </button>
+                        </div>
                     </th>
                     <th>
                         <div class="range-filter">
@@ -804,6 +817,7 @@
 // ── 状态 ──
 let currentSort = { by: 'day_roi', dir: 'desc' };
 let currentTrackerItems = [];
+let namePrivacyEnabled = false;
 
 // ── 工具函数 ──
 function fmtAddr(addr) {
@@ -819,6 +833,25 @@ function safeText(v) {
         '"': '&quot;',
         "'": '&#39;',
     }[ch]));
+}
+
+function maskAccountName(name) {
+    const text = String(name || '').trim();
+    if (!text || text === '-') return text || '-';
+    if (text.length <= 2) return text[0] + '*';
+    if (text.length <= 4) return text[0] + '**' + text.slice(-1);
+    return text.slice(0, 2) + '***' + text.slice(-2);
+}
+
+function displayAccountName(name) {
+    return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function toggleNamePrivacy() {
+    namePrivacyEnabled = !namePrivacyEnabled;
+    const btn = document.getElementById('trackerNamePrivacyBtn');
+    if (btn) btn.textContent = namePrivacyEnabled ? '显示全名' : '加密';
+    renderTrackerRows(currentTrackerItems);
 }
 
 async function copyTextToClipboard(text) {
@@ -1124,66 +1157,7 @@ async function loadEvents() {
             ? '数据更新时间：' + updatedAt
             : '数据更新时间：--';
 
-        // 表格
-        const tbody = document.getElementById('tableBody');
-        if (items.length === 0) {
-            currentTrackerItems = [];
-            tbody.innerHTML = '<tr><td colspan="16" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
-            return;
-        }
-
-        let html = '';
-        items.forEach((item, idx) => {
-            const polyUrl = `https://polymarket.com/profile/${item.proxy_wallet}`;
-            const displayName = item.user_name || fmtAddr(item.proxy_wallet);
-            const accountName = String(item.user_name || '').replace(/^@+/, '');
-            const safeName = safeText(displayName);
-            const safeAccountName = safeText(accountName);
-            const avatarHtml = item.profile_image
-                ? `<img class="tracker-avatar" src="${safeText(item.profile_image)}" alt="">`
-                : '<span class="tracker-avatar"></span>';
-            html += `<tr>
-                <td>
-                    <span class="action-number" title="账号操作">
-                        <span>${idx + 1}</span>
-                        <i class="bi bi-chevron-down"></i>
-                        <span class="action-menu">
-                            <button type="button" onclick="addFollowAccount('${item.proxy_wallet}', event)">加入关注账号</button>
-                        </span>
-                    </span>
-                </td>
-                <td class="name-col">
-                    <span class="account-name-wrap">
-                        <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
-                            ${avatarHtml}
-                            <span class="user-link">${safeName}</span>
-                            <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
-                        </a>
-                        <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${item.proxy_wallet}', event)">
-                            <i class="bi bi-copy"></i>
-                        </button>
-                        <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="copyAccountName(this, event)">
-                            <i class="bi bi-at"></i>
-                        </button>
-                    </span>
-                </td>
-                <td>${fmtInt(item.total_predictions)}</td>
-                <td>${fmtInt(item.profile_views)}</td>
-                <td>${fmtPositions(item.active_positions)}</td>
-                <td>${fmtMoney(item.position_value)}</td>
-                <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
-                <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
-                <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
-                <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
-                <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
-                <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
-                <td>${fmtTrackerTags(item.tracker_tags)}</td>
-                <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
-                <td>${fmtMoney(item.max_trade_amount)}</td>
-                <td>${fmtMoney(item.core_median_amount)}</td>
-            </tr>`;
-        });
-        tbody.innerHTML = html;
+        renderTrackerRows(items);
     } catch (e) {
         console.error('加载数据失败', e);
         currentTrackerItems = [];
@@ -1191,6 +1165,68 @@ async function loadEvents() {
         document.getElementById('tableBody').innerHTML =
             '<tr><td colspan="16" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
+}
+
+function renderTrackerRows(items) {
+    const tbody = document.getElementById('tableBody');
+    if (!items || items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="16" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+        return;
+    }
+
+    let html = '';
+    items.forEach((item, idx) => {
+        const polyUrl = `https://polymarket.com/profile/${item.proxy_wallet}`;
+        const displayName = item.user_name || fmtAddr(item.proxy_wallet);
+        const accountName = String(item.user_name || '').replace(/^@+/, '');
+        const safeName = safeText(displayAccountName(displayName));
+        const safeAccountName = safeText(accountName);
+        const safeWallet = safeText(item.proxy_wallet || '');
+        const avatarHtml = item.profile_image
+            ? `<img class="tracker-avatar" src="${safeText(item.profile_image)}" alt="">`
+            : '<span class="tracker-avatar"></span>';
+        html += `<tr>
+            <td>
+                <span class="action-number" title="账号操作">
+                    <span>${idx + 1}</span>
+                    <i class="bi bi-chevron-down"></i>
+                    <span class="action-menu">
+                        <button type="button" onclick="addFollowAccount('${safeWallet}', event)">加入关注账号</button>
+                    </span>
+                </span>
+            </td>
+            <td class="name-col">
+                <span class="account-name-wrap">
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
+                        ${avatarHtml}
+                        <span class="user-link">${safeName}</span>
+                        <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                    </a>
+                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${safeWallet}', event)">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="copyAccountName(this, event)">
+                        <i class="bi bi-at"></i>
+                    </button>
+                </span>
+            </td>
+            <td>${fmtInt(item.total_predictions)}</td>
+            <td>${fmtInt(item.profile_views)}</td>
+            <td>${fmtPositions(item.active_positions)}</td>
+            <td>${fmtMoney(item.position_value)}</td>
+            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
+            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+            <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
+            <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
+            <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
+            <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
+            <td>${fmtTrackerTags(item.tracker_tags)}</td>
+            <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
+            <td>${fmtMoney(item.max_trade_amount)}</td>
+            <td>${fmtMoney(item.core_median_amount)}</td>
+        </tr>`;
+    });
+    tbody.innerHTML = html;
 }
 
 function showTrackerStatus(message, type = 'success', options = {}) {
