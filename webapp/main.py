@@ -1,6 +1,5 @@
 """Polymarket 电竞数据管线 - Web 后台管理系统入口"""
 import sys
-import os
 from pathlib import Path
 from contextlib import asynccontextmanager
 
@@ -31,11 +30,10 @@ from webapp.settings import (
 from webapp.services.stats import StatsService
 from webapp.services.admin_store import AdminStore
 from webapp.services.scheduled_tasks import ScheduledTaskManager
-from webapp.jobs.collector import Collector
 from webapp.jobs.followed_position_monitor import FollowedPositionMonitor
 
 # ── 路由 ────────────────────────────────────────────────────────────────
-from webapp.routers import dashboard, collect, hotdata, pm_sync, leaderboard_tracker, scheduled_tasks
+from webapp.routers import leaderboard_tracker, scheduled_tasks
 
 
 # ── Jinja2 模板引擎 ─────────────────────────────────────────────────────
@@ -50,7 +48,6 @@ class AppContainer:
     def __init__(self):
         self.stats_service: StatsService = None
         self.admin_store: AdminStore = None
-        self.collector: Collector = None
         self.followed_position_monitor: FollowedPositionMonitor = None
         self.scheduled_task_manager: ScheduledTaskManager = None
         self.templates: Jinja2Templates = None
@@ -68,7 +65,6 @@ async def lifespan(app: FastAPI):
 
     container.stats_service = StatsService(db_path=db_path)
     container.admin_store = AdminStore(db_path=ADMIN_DB_PATH)
-    container.collector = Collector(store=container.admin_store)
     container.followed_position_monitor = FollowedPositionMonitor(db_path=db_path)
     container.scheduled_task_manager = ScheduledTaskManager(
         store=container.admin_store,
@@ -83,20 +79,6 @@ async def lifespan(app: FastAPI):
     container.templates = _build_templates()
 
     # 注入到各路由模块
-    # dashboard.init 签名: (stats, store, collector, templates)
-    dashboard.init(
-        stats=container.stats_service,
-        store=container.admin_store,
-        collector=container.collector,
-        templates=container.templates,
-    )
-    collect.init(
-        collector=container.collector,
-        store=container.admin_store,
-        templates=container.templates,
-    )
-    hotdata.init(container.templates, container.stats_service)
-    pm_sync.init(container.templates, container.stats_service)
     leaderboard_tracker.init(container.templates, container.stats_service)
     scheduled_tasks.init(container.scheduled_task_manager, container.templates)
     container.scheduled_task_manager.start()
@@ -127,7 +109,7 @@ def _auto_discover_db() -> str:
 # ── FastAPI 应用 ────────────────────────────────────────────────────────
 app = FastAPI(
     title="Polymarket 数据后台",
-    description="采集任务管理 & 数据统计仪表盘",
+    description="跟单追踪、关注账号与定时任务管理",
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -157,10 +139,6 @@ async def catch_exceptions(request: Request, call_next):
 
 
 # 注册路由
-app.include_router(dashboard.router)
-app.include_router(collect.router)
-app.include_router(hotdata.router)
-app.include_router(pm_sync.router)
 app.include_router(leaderboard_tracker.router)
 app.include_router(scheduled_tasks.router)
 

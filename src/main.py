@@ -1,7 +1,6 @@
 """Polymarket 电竞赛事数据预测管线 - 主入口"""
 import argparse
 import sys
-import os
 from pathlib import Path
 
 # 确保项目根目录在路径中
@@ -19,10 +18,10 @@ def main():
     )
     parser.add_argument(
         "--mode", "-m",
-        choices=["full", "pre_match", "pre_10h", "live", "collect", "init_db"],
+        choices=["full", "pre_match", "pre_10h", "live", "init_db"],
         default="full",
         help="运行模式: full (全部), pre_match (赛前), pre_10h (赛前10小时), "
-             "live (比赛期间), collect (仅采集), init_db (初始化数据库)"
+             "live (比赛期间), init_db (初始化数据库)"
     )
     parser.add_argument(
         "--config", "-c",
@@ -61,10 +60,6 @@ def main():
                 scheduler.run_live()
                 import time
                 time.sleep(30)
-    elif args.mode == "collect":
-        scheduler.run_pre_match()
-        logger.info("collect mode completed")
-
     logger.info("pipeline finished", mode=args.mode)
 
 
