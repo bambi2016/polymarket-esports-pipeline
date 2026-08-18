@@ -68,7 +68,7 @@
     .follow-table col.col-status { width: 76px; }
     .follow-table col.col-name { width: 220px; }
     .follow-table col.col-source { width: 96px; }
-    .follow-table col.col-note { width: 138px; }
+    .follow-table col.col-note { width: calc(20em + 36px); }
     .follow-table col.col-threshold { width: 126px; }
     .follow-table col.col-date { width: 116px; }
     .follow-table col.col-number { width: 96px; }
@@ -271,6 +271,25 @@
         flex: 1 1 auto;
         min-width: 0;
         max-width: none;
+    }
+    .note-cell-editor {
+        width: calc(20em + 36px);
+        max-width: calc(20em + 36px);
+    }
+    .note-cell-editor .note-view {
+        flex: 0 0 20em;
+        width: 20em;
+        max-width: 20em;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+        line-height: 1.35;
+    }
+    .note-cell-editor .note-input {
+        flex: 0 0 20em;
+        width: 20em;
+        max-width: 20em;
     }
     .note-input,
     .threshold-input {
