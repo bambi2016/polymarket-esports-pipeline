@@ -64,24 +64,30 @@ def check_polymarket_connectivity() -> Dict[str, Any]:
             "error_msg": str(exc),
             "traceback": traceback.format_exc(),
         })
-        result.update(_send_connectivity_alert(result))
+        try:
+            result.update(_send_connectivity_alert(result))
+        except Exception as alert_exc:
+            result.update({
+                "email_sent": False,
+                "email_error": f"{type(alert_exc).__name__}: {alert_exc}",
+            })
         return result
 
 
 def _send_connectivity_alert(result: Dict[str, Any]) -> Dict[str, Any]:
-    if not _email_config_ready():
-        return {
-            "email_sent": False,
-            "email_error": "邮箱配置不完整，跳过发送",
-        }
-
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = ALERT_SUBJECT
-    msg["From"] = EMAIL_SENDER
-    msg["To"] = ", ".join(EMAIL_RECIPIENTS)
-    msg.attach(MIMEText(_build_email_html(result), "html", "utf-8"))
-
     try:
+        if not _email_config_ready():
+            return {
+                "email_sent": False,
+                "email_error": "邮箱配置不完整，跳过发送",
+            }
+
+        msg = MIMEMultipart("alternative")
+        msg["Subject"] = ALERT_SUBJECT
+        msg["From"] = EMAIL_SENDER
+        msg["To"] = ", ".join(EMAIL_RECIPIENTS)
+        msg.attach(MIMEText(_build_email_html(result), "html", "utf-8"))
+
         if EMAIL_USE_SSL:
             smtp = smtplib.SMTP_SSL(EMAIL_SMTP_HOST, EMAIL_SMTP_PORT, timeout=20)
         else:
@@ -96,7 +102,7 @@ def _send_connectivity_alert(result: Dict[str, Any]) -> Dict[str, Any]:
     except Exception as exc:
         return {
             "email_sent": False,
-            "email_error": str(exc),
+            "email_error": f"{type(exc).__name__}: {exc}",
         }
 
 
