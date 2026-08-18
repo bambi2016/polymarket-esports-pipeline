@@ -214,9 +214,19 @@
                 <div class="task-title">运行轨迹</div>
                 <div class="task-subtle" id="historyCount">共 0 条记录</div>
             </div>
-            <button class="btn btn-sm btn-outline-primary" type="button" onclick="loadHistory()">
-                <i class="bi bi-arrow-clockwise me-1"></i>刷新历史
-            </button>
+            <div class="head-actions">
+                <input class="form-control form-control-sm" type="text" id="historyResultKeyword"
+                       placeholder="结果关键字" onkeydown="if(event.key==='Enter') searchHistory()">
+                <button class="btn btn-sm btn-primary" type="button" onclick="searchHistory()">
+                    <i class="bi bi-search me-1"></i>查询
+                </button>
+                <button class="btn btn-sm btn-secondary" type="button" onclick="resetHistorySearch()">
+                    <i class="bi bi-arrow-counterclockwise me-1"></i>重置
+                </button>
+                <button class="btn btn-sm btn-outline-primary" type="button" onclick="loadHistory()">
+                    <i class="bi bi-arrow-clockwise me-1"></i>刷新历史
+                </button>
+            </div>
         </div>
         <div class="task-table-wrap">
             <table class="table table-hover align-middle task-table">
@@ -503,6 +513,8 @@ async function loadHistory() {
         page: historyPage,
         per_page: HISTORY_LIMIT,
     });
+    const resultKeyword = (document.getElementById('historyResultKeyword').value || '').trim();
+    if (resultKeyword) params.set('result_keyword', resultKeyword);
     const resp = await fetch('/api/scheduled-tasks/history?' + params.toString());
     const result = await resp.json();
     if (result.code !== 0) {
@@ -529,6 +541,17 @@ async function loadHistory() {
             </button>
         </td>
     </tr>`).join('');
+}
+
+function searchHistory() {
+    historyPage = 1;
+    loadHistory();
+}
+
+function resetHistorySearch() {
+    document.getElementById('historyResultKeyword').value = '';
+    historyPage = 1;
+    loadHistory();
 }
 
 async function viewTrace(runId) {

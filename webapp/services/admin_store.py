@@ -266,35 +266,47 @@ class AdminStore:
             conn.close()
 
     def list_scheduled_task_runs(self, task_id: str = "", limit: int = 20,
-                                 offset: int = 0) -> List[Dict[str, Any]]:
+                                 offset: int = 0, result_keyword: str = "") -> List[Dict[str, Any]]:
         conn = self._get_conn()
         try:
+            limit = max(1, min(int(limit or 20), 300))
+            offset = max(0, int(offset or 0))
+            conditions = []
+            params: list = []
             if task_id:
-                cur = conn.execute(
-                    "SELECT * FROM scheduled_task_runs WHERE task_id = ? "
-                    "ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                    (task_id, limit, offset),
-                )
-            else:
-                cur = conn.execute(
-                    "SELECT * FROM scheduled_task_runs "
-                    "ORDER BY created_at DESC LIMIT ? OFFSET ?",
-                    (limit, offset),
-                )
+                conditions.append("task_id = ?")
+                params.append(task_id)
+            if result_keyword:
+                conditions.append("COALESCE(result_json, '') LIKE ?")
+                params.append(f"%{result_keyword}%")
+            where_sql = " WHERE " + " AND ".join(conditions) if conditions else ""
+            params.extend([limit, offset])
+            cur = conn.execute(
+                "SELECT * FROM scheduled_task_runs"
+                f"{where_sql} "
+                "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                tuple(params),
+            )
             return [self._decode_scheduled_task_run(r) for r in cur.fetchall()]
         finally:
             conn.close()
 
-    def total_scheduled_task_runs(self, task_id: str = "") -> int:
+    def total_scheduled_task_runs(self, task_id: str = "", result_keyword: str = "") -> int:
         conn = self._get_conn()
         try:
+            conditions = []
+            params: list = []
             if task_id:
-                cur = conn.execute(
-                    "SELECT COUNT(*) AS c FROM scheduled_task_runs WHERE task_id = ?",
-                    (task_id,),
-                )
-            else:
-                cur = conn.execute("SELECT COUNT(*) AS c FROM scheduled_task_runs")
+                conditions.append("task_id = ?")
+                params.append(task_id)
+            if result_keyword:
+                conditions.append("COALESCE(result_json, '') LIKE ?")
+                params.append(f"%{result_keyword}%")
+            where_sql = " WHERE " + " AND ".join(conditions) if conditions else ""
+            cur = conn.execute(
+                f"SELECT COUNT(*) AS c FROM scheduled_task_runs{where_sql}",
+                tuple(params),
+            )
             row = cur.fetchone()
             return row["c"] if row else 0
         finally:

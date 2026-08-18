@@ -28,7 +28,7 @@ FOLLOWED_POSITION_ALERT_RATIO = 0.1
 POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS = 5
 POLYMARKET_CONNECTIVITY_TEST_URL = (
     "https://data-api.polymarket.com/v1/user-stats?proxyAddress="
-    "0x8370cbeb7b508ef99ac6b7a07a6b1b52a4facd4f"
+    "0x204f72f35326db932158cba6adff0b9a1da95e14"
 )
 
 # 邮箱配置：也可通过环境变量覆盖，多个收件人用英文逗号分隔

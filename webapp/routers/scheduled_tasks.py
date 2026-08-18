@@ -112,7 +112,8 @@ async def update_scheduled_tasks_global_enabled(req: ScheduledTaskGlobalRequest)
 @router.get("/api/scheduled-tasks/history")
 async def scheduled_task_history(task_id: str = Query(default=""),
                                  page: int = Query(default=1, ge=1),
-                                 per_page: int = Query(default=20, ge=1, le=100)):
+                                 per_page: int = Query(default=20, ge=1, le=300),
+                                 result_keyword: str = Query(default="", description="结果模糊匹配关键字")):
     if not _manager:
         return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
     try:
@@ -121,8 +122,12 @@ async def scheduled_task_history(task_id: str = Query(default=""),
             task_id=task_id,
             limit=per_page,
             offset=offset,
+            result_keyword=result_keyword.strip(),
         )
-        total = _manager.store.total_scheduled_task_runs(task_id=task_id)
+        total = _manager.store.total_scheduled_task_runs(
+            task_id=task_id,
+            result_keyword=result_keyword.strip(),
+        )
         return {
             "code": 0,
             "data": {
