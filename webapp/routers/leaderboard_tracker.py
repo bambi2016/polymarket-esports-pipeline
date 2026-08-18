@@ -214,6 +214,32 @@ async def leaderboard_tracker_refresh_position_values_status():
     return {"code": 0, "data": _position_refresh_task}
 
 
+@router.post("/api/leaderboard-tracker/clear-latest-insert-tags", tags=["leaderboard_tracker"])
+async def leaderboard_tracker_clear_latest_insert_tags(payload: Dict[str, Any] = Body(...)):
+    """清除指定账号中的“最新插入”标签。"""
+    try:
+        from src.utils.database import Database
+
+        raw_wallets = payload.get("wallets") if isinstance(payload, dict) else []
+        if isinstance(raw_wallets, str):
+            raw_wallets = [raw_wallets]
+        wallets = [
+            str(wallet or "").strip().lower()
+            for wallet in raw_wallets or []
+            if str(wallet or "").strip().lower().startswith("0x")
+        ]
+        data_date = str(payload.get("data_date") or "").strip() if isinstance(payload, dict) else ""
+        updated = Database().clear_latest_insert_tags_for_wallets(wallets, data_date=data_date)
+        return {
+            "code": 0,
+            "msg": f"已清除 {updated} 条最新插入标签",
+            "data": {"updated": updated, "requested": len(wallets)},
+        }
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
 def _normalize_position_refresh_accounts(payload: Dict[str, Any]) -> list:
     accounts = payload.get("accounts") if isinstance(payload, dict) else []
     if not isinstance(accounts, list):

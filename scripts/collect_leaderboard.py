@@ -666,8 +666,7 @@ def run_collect(
 
     # ── 3. 标记数据日期 ──
     existing_wallets = db.get_leaderboard_tracker_wallets() if db else set()
-    if db:
-        db.clear_latest_insert_tags()
+    latest_insert_wallets = db.get_leaderboard_tracker_latest_insert_wallets() if db else set()
     final_users = list(all_candidates.values())
     for entry in final_users:
         entry["data_date"] = today
@@ -675,9 +674,10 @@ def run_collect(
         entry["proxy_wallet"] = wallet
         source_periods = entry.pop("_source_periods", [])
         period_ranks = entry.pop("_period_ranks", {})
+        keep_latest_insert_tag = wallet not in existing_wallets or wallet in latest_insert_wallets
         entry["tracker_tags"] = _format_tracker_tags(
             source_periods,
-            wallet not in existing_wallets,
+            keep_latest_insert_tag,
             period_ranks,
         )
 

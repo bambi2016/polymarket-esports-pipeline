@@ -726,6 +726,26 @@ class Database:
         finally:
             conn.close()
 
+    def get_leaderboard_tracker_latest_insert_wallets(self, data_date: str = "") -> set:
+        """返回仍带有“最新插入”标签的跟单追踪钱包集合。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            if data_date:
+                cursor.execute(
+                    "SELECT proxy_wallet FROM leaderboard_trackers "
+                    "WHERE data_date = ? AND tracker_tags LIKE '%最新插入%'",
+                    (data_date,),
+                )
+            else:
+                cursor.execute(
+                    "SELECT proxy_wallet FROM leaderboard_trackers "
+                    "WHERE tracker_tags LIKE '%最新插入%'"
+                )
+            return {str(r["proxy_wallet"]).lower() for r in cursor.fetchall()}
+        finally:
+            conn.close()
+
     def clear_latest_insert_tags(self) -> bool:
         """清理上一次采集留下的“最新插入”标签。"""
         conn = self._get_conn()
@@ -744,6 +764,52 @@ class Database:
         except Exception as e:
             print(f"Clear latest insert tags error: {e}")
             return False
+        finally:
+            conn.close()
+
+    def clear_latest_insert_tags_for_wallets(self, proxy_wallets: List[str], data_date: str = "") -> int:
+        """按钱包清除“最新插入”标签，只影响指定账号和可选日期。"""
+        wallets = [
+            str(wallet or "").strip().lower()
+            for wallet in proxy_wallets
+            if str(wallet or "").strip()
+        ]
+        if not wallets:
+            return 0
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            placeholders = ",".join("?" for _ in wallets)
+            params = list(wallets)
+            date_filter = ""
+            if data_date:
+                date_filter = " AND data_date = ?"
+                params.append(data_date)
+            cursor.execute(f"""
+                UPDATE leaderboard_trackers
+                SET tracker_tags = CASE
+                    WHEN tracker_tags = '最新插入' THEN ''
+                    ELSE TRIM(
+                        REPLACE(
+                            REPLACE(
+                                REPLACE(tracker_tags, '，最新插入', ''),
+                                '最新插入，', ''
+                            ),
+                            '最新插入',
+                            ''
+                        ),
+                        '，, '
+                    )
+                END
+                WHERE proxy_wallet IN ({placeholders})
+                  AND tracker_tags LIKE '%最新插入%'
+                  {date_filter}
+            """, tuple(params))
+            conn.commit()
+            return max(cursor.rowcount, 0)
+        except Exception as e:
+            print(f"Clear latest insert tags by wallet error: {e}")
+            return 0
         finally:
             conn.close()
 

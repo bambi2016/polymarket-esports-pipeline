@@ -150,9 +150,15 @@
         grid-template-rows: 24px 24px;
         gap: 0.18rem;
     }
+    .tag-filter {
+        display: grid;
+        grid-template-rows: 24px 24px;
+        gap: 0.18rem;
+    }
     .range-filter .form-select,
     .range-filter .form-control,
     .tag-filter .form-select,
+    .tag-filter .btn,
     .single-filter .form-control {
         min-height: 24px;
         padding: 0.12rem 0.3rem;
@@ -646,6 +652,9 @@
                     </th>
                     <th>
                         <div class="tag-filter">
+                            <button class="btn btn-sm btn-outline-warning" type="button" onclick="clearCurrentLatestInsertTags()">
+                                清除新增标签
+                            </button>
                             <select class="form-select form-select-sm" id="trackerTag">
                                 <option value="">全部标签</option>
                                 <option value="日排行">日排行</option>
@@ -841,6 +850,7 @@
 // ── 状态 ──
 let currentSort = { by: 'day_roi', dir: 'desc' };
 let currentTrackerItems = [];
+let currentTrackerDataDate = '';
 let namePrivacyEnabled = false;
 const roiHeaderLabels = {
     dayRoiHeaderText: ['日ROI', 'r**'],
@@ -999,6 +1009,70 @@ function fmtTrackerTags(tags) {
         .filter(Boolean)
         .map(t => `<span class="tracker-tag ${t === '最新插入' ? 'is-new' : ''}">${t}</span>`)
         .join('');
+}
+
+function hasLatestInsertTag(tags) {
+    return String(tags || '').includes('最新插入');
+}
+
+function removeLatestInsertTag(tags) {
+    return String(tags || '')
+        .split(/[，,]/)
+        .map(t => t.trim())
+        .filter(t => t && t !== '最新插入')
+        .join('，');
+}
+
+async function clearLatestInsertTagsByWallets(wallets, options = {}) {
+    const uniqueWallets = [...new Set((wallets || [])
+        .map(wallet => String(wallet || '').trim().toLowerCase())
+        .filter(wallet => wallet.startsWith('0x'))
+    )];
+    if (uniqueWallets.length === 0) return { updated: 0 };
+
+    const resp = await fetch('/api/leaderboard-tracker/clear-latest-insert-tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            wallets: uniqueWallets,
+            data_date: options.dataDate || currentTrackerDataDate || '',
+        }),
+    });
+    const result = await resp.json();
+    if (result.code !== 0) throw new Error(result.msg || '清除新增标签失败');
+
+    currentTrackerItems.forEach(item => {
+        if (uniqueWallets.includes(String(item.proxy_wallet || '').toLowerCase())) {
+            item.tracker_tags = removeLatestInsertTag(item.tracker_tags);
+        }
+    });
+    return result.data || { updated: 0 };
+}
+
+async function clearCurrentLatestInsertTags() {
+    const wallets = currentTrackerItems
+        .filter(item => hasLatestInsertTag(item.tracker_tags))
+        .map(item => item.proxy_wallet);
+    if (wallets.length === 0) {
+        showTrackerStatus('当前列表没有“最新插入”标签', 'warning');
+        return;
+    }
+    try {
+        const data = await clearLatestInsertTagsByWallets(wallets);
+        showTrackerStatus('已清除 ' + (data.updated || 0) + ' 条最新插入标签', 'success');
+        await loadEvents();
+    } catch (e) {
+        showTrackerStatus('清除新增标签失败: ' + e.message, 'danger');
+    }
+}
+
+function handleTrackerNameClick(wallet) {
+    const targetWallet = String(wallet || '').toLowerCase();
+    const item = currentTrackerItems.find(row => String(row.proxy_wallet || '').toLowerCase() === targetWallet);
+    if (!item || !hasLatestInsertTag(item.tracker_tags)) return;
+    clearLatestInsertTagsByWallets([targetWallet], { dataDate: item.data_date || currentTrackerDataDate })
+        .then(() => renderTrackerRows(currentTrackerItems))
+        .catch(e => console.warn('清除最新插入标签失败', e));
 }
 
 function fmtNum(n) {
@@ -1189,6 +1263,7 @@ async function loadEvents() {
         const data = result.data;
         const items = data.items || [];
         currentTrackerItems = items;
+        currentTrackerDataDate = data.data_date || '';
         const total = data.total || 0;
         const updatedAt = fmtUpdatedAt(data.updated_at || '');
 
@@ -1240,7 +1315,7 @@ function renderTrackerRows(items) {
             </td>
             <td class="name-col">
                 <span class="account-name-wrap">
-                    <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）" onclick="handleTrackerNameClick('${safeWallet}')">
                         ${avatarHtml}
                         <span class="user-link">${safeName}</span>
                         ${followedStar}
