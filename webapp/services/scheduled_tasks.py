@@ -55,6 +55,14 @@ class ScheduledTaskManager:
             enabled=True,
             runner=self._run_polymarket_connectivity_check,
         ))
+        self.register(ScheduledTask(
+            id="followed_accounts_refresh",
+            name="关注账号每日刷新",
+            description="每天 18 点遍历所有关注账号，逐个执行关注账号刷新接口，更新账号展示信息与刷新时间。",
+            default_cron="0 18 * * *",
+            enabled=True,
+            runner=self._run_followed_accounts_refresh,
+        ))
         if self.followed_position_monitor:
             self.register(ScheduledTask(
                 id="followed_position_monitor",
@@ -85,6 +93,12 @@ class ScheduledTaskManager:
         from webapp.jobs.polymarket_connectivity import check_polymarket_connectivity
 
         return check_polymarket_connectivity()
+
+    @staticmethod
+    def _run_followed_accounts_refresh() -> Dict[str, Any]:
+        from webapp.jobs.followed_accounts_refresh import refresh_all_followed_accounts
+
+        return refresh_all_followed_accounts()
 
     def register(self, task: ScheduledTask):
         self._tasks[task.id] = task
