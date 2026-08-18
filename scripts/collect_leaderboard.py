@@ -750,7 +750,7 @@ def run_collect(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Polymarket 跟单账号追踪数据采集")
-    parser.add_argument("--top-n-day", type=int, default=40, help="日排名查询前多少个用户")
+    parser.add_argument("--top-n-day", type=int, default=150, help="日排名查询前多少个用户")
     parser.add_argument("--top-n-week", type=int, default=100, help="星期排名查询前多少个用户")
     parser.add_argument("--top-n-month", type=int, default=150, help="月排名查询前多少个用户")
     args = parser.parse_args()

@@ -538,13 +538,25 @@ class StatsService:
             else:
                 order_sql = f"{sort_by} {dir_sql}"
 
-            items = conn.execute(
+            item_rows = conn.execute(
                 f"""SELECT * FROM leaderboard_trackers
                     WHERE {where_sql}
                     ORDER BY {order_sql}
                     LIMIT ? OFFSET ?""",
                 tuple(params) + (limit, offset),
             ).fetchall()
+            items = [dict(r) for r in item_rows]
+            wallets = [str(item.get("proxy_wallet") or "").lower() for item in items if item.get("proxy_wallet")]
+            followed_wallets = set()
+            if wallets:
+                placeholders = ",".join("?" for _ in wallets)
+                followed_rows = conn.execute(
+                    f"SELECT proxy_wallet FROM followed_accounts WHERE lower(proxy_wallet) IN ({placeholders})",
+                    tuple(wallets),
+                ).fetchall()
+                followed_wallets = {str(r["proxy_wallet"] or "").lower() for r in followed_rows}
+            for item in items:
+                item["is_followed"] = 1 if str(item.get("proxy_wallet") or "").lower() in followed_wallets else 0
 
             # 该日最新写入时间（精确到秒）
             ts_row = conn.execute(
@@ -554,7 +566,7 @@ class StatsService:
             updated_at = (ts_row["ts"] if ts_row else "") or ""
 
             return {
-                "items": [dict(r) for r in items],
+                "items": items,
                 "total": total,
                 "data_date": data_date,
                 "updated_at": updated_at,
@@ -568,4 +580,3 @@ class StatsService:
             "SELECT DISTINCT data_date FROM leaderboard_trackers ORDER BY data_date DESC"
         )
         return [r["data_date"] for r in rows]
-

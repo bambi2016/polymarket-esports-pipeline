@@ -313,7 +313,7 @@ def _run_position_refresh_task(accounts: list):
 
 @router.post("/api/leaderboard-tracker/refresh", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_refresh(
-    top_n_day: int = Query(default=80, ge=1, le=500, description="日排名查询前多少个用户"),
+    top_n_day: int = Query(default=150, ge=1, le=500, description="日排名查询前多少个用户"),
     top_n_week: int = Query(default=20, ge=1, le=500, description="星期排名查询前多少个用户"),
     top_n_month: int = Query(default=20, ge=1, le=500, description="月排名查询前多少个用户"),
 ):

@@ -269,6 +269,13 @@
         background: #eef2f7;
         flex: 0 0 auto;
     }
+    .followed-star {
+        color: #facc15;
+        font-size: 0.82rem;
+        line-height: 1;
+        flex: 0 0 auto;
+        text-shadow: 0 0 0 1px rgba(146, 64, 14, 0.35);
+    }
     .user-link {
         font-size: 0.8rem;
         max-width: 15ch;
@@ -782,7 +789,7 @@
                     <div class="col-12">
                         <div class="input-group input-group-sm">
                             <span class="input-group-text">日排名</span>
-                            <input type="number" class="form-control" id="topNDay" min="1" max="500" value="80">
+                            <input type="number" class="form-control" id="topNDay" min="1" max="500" value="150">
                             <span class="input-group-text">个</span>
                         </div>
                     </div>
@@ -1218,6 +1225,9 @@ function renderTrackerRows(items) {
         const avatarHtml = item.profile_image
             ? `<img class="tracker-avatar" src="${safeText(item.profile_image)}" alt="">`
             : '<span class="tracker-avatar"></span>';
+        const followedStar = item.is_followed
+            ? '<i class="bi bi-star-fill followed-star" title="已关注"></i>'
+            : '';
         html += `<tr>
             <td>
                 <span class="action-number" title="账号操作">
@@ -1233,7 +1243,7 @@ function renderTrackerRows(items) {
                     <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
                         ${avatarHtml}
                         <span class="user-link">${safeName}</span>
-                        <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                        ${followedStar}
                     </a>
                     <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${safeWallet}', event)">
                         <i class="bi bi-copy"></i>
@@ -1448,6 +1458,12 @@ async function addFollowAccount(wallet, event) {
         if (result.code !== 0) throw new Error(result.msg || '加入失败');
 
         showTrackerStatus(result.msg || '已加入关注账号', 'success', { id: 'followStatus' });
+        currentTrackerItems.forEach(item => {
+            if (String(item.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase()) {
+                item.is_followed = 1;
+            }
+        });
+        renderTrackerRows(currentTrackerItems);
     } catch (e) {
         alert('加入关注账号失败: ' + e.message);
     }
@@ -1509,7 +1525,7 @@ async function queryAccount() {
                             <th class="bg-light" style="width:120px;">用户名</th>
                             <td>
                                 <a href="${polyUrl}" target="_blank" rel="noopener" class="link-primary text-decoration-none">
-                                    ${displayName} <i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i>
+                                    ${displayName}
                                 </a>
                                 <span class="text-muted ms-2" style="font-size:0.75rem;font-family:monospace;">${fmtAddr(d.proxy_wallet)}</span>
                             </td>
