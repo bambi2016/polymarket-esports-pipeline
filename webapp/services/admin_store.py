@@ -1,6 +1,7 @@
 """后台管理系统数据库。"""
 import sqlite3
 import json
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
