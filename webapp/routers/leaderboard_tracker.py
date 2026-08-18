@@ -94,7 +94,7 @@ async def leaderboard_tracker_list(
     max_max_trade_amount: Optional[float] = Query(default=None, ge=0, description="近100笔最大额最大值"),
     min_core_median_amount: Optional[float] = Query(default=None, ge=0, description="核心中位金额最小值"),
     max_core_median_amount: Optional[float] = Query(default=None, ge=0, description="核心中位金额最大值"),
-    tracker_tag: str = Query(default="", description="标签筛选：日排行/周排行/月排行/最新插入"),
+    tracker_tag: str = Query(default="", description="标签筛选：日排行/周排行/月排行/最新插入，支持模糊匹配"),
 ):
     """获取跟单账号列表"""
     try:

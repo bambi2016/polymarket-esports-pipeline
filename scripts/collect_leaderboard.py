@@ -150,9 +150,20 @@ def _filter_valid(items: List[Dict]) -> List[Dict]:
     return result
 
 
-def _format_tracker_tags(periods: List[str], is_new: bool) -> str:
-    """生成前端展示的标签：日/周/月入选来源 + 本次最新插入。"""
-    tags = [PERIOD_TAG_LABELS[p] for p in ("day", "week", "month") if p in set(periods)]
+def _format_tracker_tags(
+    periods: List[str],
+    is_new: bool,
+    period_ranks: Optional[Dict[str, object]] = None,
+) -> str:
+    """生成前端展示的标签：日/周/月入选来源及排名 + 本次最新插入。"""
+    period_ranks = period_ranks or {}
+    period_set = set(periods)
+    tags = []
+    for period in ("day", "week", "month"):
+        if period not in period_set:
+            continue
+        rank = str(period_ranks.get(period) or "").strip()
+        tags.append(f"{PERIOD_TAG_LABELS[period]}:{rank}" if rank else PERIOD_TAG_LABELS[period])
     if is_new:
         tags.append("最新插入")
     return "，".join(tags)
@@ -266,6 +277,9 @@ def _build_entry(item: Dict, time_period: str) -> Dict:
         f"{time_period}_pnl": pnl,
         f"{time_period}_roi": roi,
         "_source_periods": [time_period],
+        "_period_ranks": {
+            time_period: str(item.get("rank") or "").strip(),
+        },
     }
 
 
@@ -277,6 +291,7 @@ def _merge_entry(base: Dict, item: Dict, time_period: str) -> Dict:
     base[f"{time_period}_vol"] = vol
     base[f"{time_period}_pnl"] = pnl
     base[f"{time_period}_roi"] = roi
+    base.setdefault("_period_ranks", {})[time_period] = str(item.get("rank") or "").strip()
     # 补全基础信息
     if not base.get("user_name"):
         base["user_name"] = item.get("userName", "")
@@ -659,7 +674,12 @@ def run_collect(
         wallet = (entry.get("proxy_wallet") or "").lower()
         entry["proxy_wallet"] = wallet
         source_periods = entry.pop("_source_periods", [])
-        entry["tracker_tags"] = _format_tracker_tags(source_periods, wallet not in existing_wallets)
+        period_ranks = entry.pop("_period_ranks", {})
+        entry["tracker_tags"] = _format_tracker_tags(
+            source_periods,
+            wallet not in existing_wallets,
+            period_ranks,
+        )
 
     # ── 4. 拉取持仓统计 & 个人资料 & 写入数据库 ──
     print(f"\n[3/3] 拉取用户统计、持仓、活动数据 & 写入数据库...")
