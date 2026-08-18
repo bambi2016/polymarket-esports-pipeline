@@ -28,6 +28,7 @@ class ScheduledTaskGlobalRequest(BaseModel):
 
 
 CRON_EXAMPLES = [
+    {"label": "每 5 分钟执行一次", "cron": "*/5 * * * *"},
     {"label": "每小时执行一次", "cron": "0 * * * *"},
     {"label": "每天 09:30 执行一次", "cron": "30 9 * * *"},
     {"label": "每 30 分钟执行一次", "cron": "*/30 * * * *"},

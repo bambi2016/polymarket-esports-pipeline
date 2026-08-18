@@ -24,6 +24,13 @@ FOLLOWED_POSITION_MONITOR_INTERVAL_MINS = 30
 # 触发阈值：abs(本次持仓价值 - 上次持仓价值) >= max_profit * 0.1
 FOLLOWED_POSITION_ALERT_RATIO = 0.1
 
+# Polymarket 联通性检查
+POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS = 5
+POLYMARKET_CONNECTIVITY_TEST_URL = (
+    "https://data-api.polymarket.com/v1/user-stats?proxyAddress="
+    "0x8370cbeb7b508ef99ac6b7a07a6b1b52a4facd4f"
+)
+
 # 邮箱配置：也可通过环境变量覆盖，多个收件人用英文逗号分隔
 EMAIL_SMTP_HOST = os.getenv("POLY_EMAIL_SMTP_HOST", "smtp.qq.com")
 EMAIL_SMTP_PORT = int(os.getenv("POLY_EMAIL_SMTP_PORT", "465"))

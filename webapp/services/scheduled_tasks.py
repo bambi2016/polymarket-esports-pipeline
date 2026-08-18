@@ -8,7 +8,10 @@ from typing import Any, Callable, Dict, List, Optional
 
 from apscheduler.triggers.cron import CronTrigger
 
-from webapp.settings import FOLLOWED_POSITION_MONITOR_INTERVAL_MINS
+from webapp.settings import (
+    FOLLOWED_POSITION_MONITOR_INTERVAL_MINS,
+    POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS,
+)
 
 
 @dataclass
@@ -44,6 +47,14 @@ class ScheduledTaskManager:
             enabled=True,
             runner=self._run_leaderboard_tracker_refresh,
         ))
+        self.register(ScheduledTask(
+            id="polymarket_connectivity_check",
+            name="Polymarket 网络联通性检查",
+            description="定时请求 Polymarket user-stats 接口，检查当前服务与 Polymarket 数据接口的网络联通性。",
+            default_cron=f"*/{POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS} * * * *",
+            enabled=True,
+            runner=self._run_polymarket_connectivity_check,
+        ))
         if self.followed_position_monitor:
             self.register(ScheduledTask(
                 id="followed_position_monitor",
@@ -68,6 +79,12 @@ class ScheduledTaskManager:
         output = {**result}
         output["status"] = "ok" if result.get("success") else "error"
         return output
+
+    @staticmethod
+    def _run_polymarket_connectivity_check() -> Dict[str, Any]:
+        from webapp.jobs.polymarket_connectivity import check_polymarket_connectivity
+
+        return check_polymarket_connectivity()
 
     def register(self, task: ScheduledTask):
         self._tasks[task.id] = task
