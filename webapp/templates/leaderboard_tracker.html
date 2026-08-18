@@ -404,17 +404,17 @@
             <colgroup>
                 <col class="col-rank">
                 <col class="col-name">
+                <col class="col-tags">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-money">
                 <col class="col-number">
                 <col class="col-views">
                 <col class="col-number">
                 <col class="col-money">
                 <col class="col-money">
-                <col class="col-money">
-                <col class="col-roi">
-                <col class="col-roi">
-                <col class="col-roi">
-                <col class="col-roi">
-                <col class="col-tags">
                 <col class="col-date">
                 <col class="col-money">
                 <col class="col-money">
@@ -431,118 +431,16 @@
                         </div>
                     </th>
                     <th>
-                        <div class="range-filter">
-                            <select class="form-select form-select-sm" id="predMax">
-                                <option value="">最大值</option>
-                                <option value="100">100</option>
-                                <option value="500">500</option>
-                                <option value="1000">1,000</option>
-                                <option value="3000">3,000</option>
-                                <option value="5000">5,000</option>
-                                <option value="10000">10,000</option>
-                                <option value="30000">30,000</option>
-                            </select>
-                            <select class="form-select form-select-sm" id="predMin">
-                                <option value="">最小值</option>
-                                <option value="100">100</option>
-                                <option value="500">500</option>
-                                <option value="1000">1,000</option>
-                                <option value="3000">3,000</option>
-                                <option value="5000">5,000</option>
-                                <option value="10000">10,000</option>
-                                <option value="30000">30,000</option>
-                            </select>
-                        </div>
-                    </th>
-                    <th>
-                        <div class="range-filter">
-                            <input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" list="viewsOptions" placeholder="最大值">
-                            <input type="number" class="form-control form-control-sm" id="viewsMin" min="0" step="1000" list="viewsOptions" placeholder="最小值">
-                            <datalist id="viewsOptions">
-                                <option value="1000" label="1,000"></option>
-                                <option value="5000" label="5,000"></option>
-                                <option value="10000" label="1万"></option>
-                                <option value="20000" label="2万"></option>
-                                <option value="50000" label="5万"></option>
-                                <option value="100000" label="10万"></option>
-                            </datalist>
-                        </div>
-                    </th>
-                    <th>
-                        <div class="range-filter">
-                            <select class="form-select form-select-sm" id="posMax">
-                                <option value="">最大值</option>
-                                <option value="1">1</option>
-                                <option value="5">5</option>
-                                <option value="10">10</option>
-                                <option value="20">20</option>
-                                <option value="50">50</option>
-                            </select>
-                            <select class="form-select form-select-sm" id="posMin">
-                                <option value="">最小值</option>
-                                <option value="1">1</option>
-                                <option value="5">5</option>
-                                <option value="10">10</option>
-                                <option value="20">20</option>
-                                <option value="50">50</option>
-                            </select>
-                        </div>
-                    </th>
-                    <th>
-                        <div class="range-filter">
-                            <input type="number" class="form-control form-control-sm" id="maxPositionValue" min="0" step="1000" placeholder="最大值">
-                            <input type="number" class="form-control form-control-sm" id="minPositionValue" min="0" step="1000" placeholder="最小值">
-                        </div>
-                    </th>
-                    <th>
-                        <div class="range-filter">
-                            <select class="form-select form-select-sm" id="maxMaxProfit">
-                                <option value="">最大值</option>
-                                <option value="100">100</option>
-                                <option value="500">500</option>
-                                <option value="1000">1,000</option>
-                                <option value="5000">5,000</option>
-                                <option value="10000">1万</option>
-                                <option value="50000">5万</option>
-                                <option value="100000">10万</option>
-                                <option value="500000">50万</option>
-                            </select>
-                            <select class="form-select form-select-sm" id="minMaxProfit">
-                                <option value="">最小值</option>
-                                <option value="100">100</option>
-                                <option value="500">500</option>
-                                <option value="1000">1,000</option>
-                                <option value="5000">5,000</option>
-                                <option value="10000">1万</option>
-                                <option value="50000">5万</option>
-                                <option value="100000">10万</option>
-                                <option value="500000">50万</option>
-                            </select>
-                        </div>
-                    </th>
-                    <th>
-                        <div class="range-filter">
-                            <select class="form-select form-select-sm" id="maxTotalProfit">
-                                <option value="">最大值</option>
-                                <option value="100">100</option>
-                                <option value="500">500</option>
-                                <option value="1000">1,000</option>
-                                <option value="5000">5,000</option>
-                                <option value="10000">1万</option>
-                                <option value="50000">5万</option>
-                                <option value="100000">10万</option>
-                                <option value="500000">50万</option>
-                            </select>
-                            <select class="form-select form-select-sm" id="minTotalProfit">
-                                <option value="">最小值</option>
-                                <option value="100">100</option>
-                                <option value="500">500</option>
-                                <option value="1000">1,000</option>
-                                <option value="5000">5,000</option>
-                                <option value="10000">1万</option>
-                                <option value="50000">5万</option>
-                                <option value="100000">10万</option>
-                                <option value="500000">50万</option>
+                        <div class="tag-filter">
+                            <button class="btn btn-sm btn-outline-warning" type="button" onclick="clearCurrentLatestInsertTags()">
+                                清除新增标签
+                            </button>
+                            <select class="form-select form-select-sm" id="trackerTag">
+                                <option value="">全部标签</option>
+                                <option value="日排行">日排行</option>
+                                <option value="周排行">周排行</option>
+                                <option value="月排行">月排行</option>
+                                <option value="最新插入">最新插入</option>
                             </select>
                         </div>
                     </th>
@@ -651,16 +549,118 @@
                         </div>
                     </th>
                     <th>
-                        <div class="tag-filter">
-                            <button class="btn btn-sm btn-outline-warning" type="button" onclick="clearCurrentLatestInsertTags()">
-                                清除新增标签
-                            </button>
-                            <select class="form-select form-select-sm" id="trackerTag">
-                                <option value="">全部标签</option>
-                                <option value="日排行">日排行</option>
-                                <option value="周排行">周排行</option>
-                                <option value="月排行">月排行</option>
-                                <option value="最新插入">最新插入</option>
+                        <div class="range-filter">
+                            <input type="number" class="form-control form-control-sm" id="maxPositionValue" min="0" step="1000" placeholder="最大值">
+                            <input type="number" class="form-control form-control-sm" id="minPositionValue" min="0" step="1000" placeholder="最小值">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="posMax">
+                                <option value="">最大值</option>
+                                <option value="1">1</option>
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="50">50</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="posMin">
+                                <option value="">最小值</option>
+                                <option value="1">1</option>
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="50">50</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" list="viewsOptions" placeholder="最大值">
+                            <input type="number" class="form-control form-control-sm" id="viewsMin" min="0" step="1000" list="viewsOptions" placeholder="最小值">
+                            <datalist id="viewsOptions">
+                                <option value="1000" label="1,000"></option>
+                                <option value="5000" label="5,000"></option>
+                                <option value="10000" label="1万"></option>
+                                <option value="20000" label="2万"></option>
+                                <option value="50000" label="5万"></option>
+                                <option value="100000" label="10万"></option>
+                            </datalist>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="predMax">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="3000">3,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">10,000</option>
+                                <option value="30000">30,000</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="predMin">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="3000">3,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">10,000</option>
+                                <option value="30000">30,000</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxMaxProfit">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minMaxProfit">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxTotalProfit">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minTotalProfit">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
                             </select>
                         </div>
                     </th>
@@ -726,29 +726,7 @@
                 <tr class="header-row">
                     <th>#</th>
                     <th class="name-col">用户名</th>
-                    <th class="sortable" onclick="sortBy('total_predictions')">
-                        总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-total_predictions"></i>
-                    </th>
-                    <th class="sortable" onclick="sortBy('profile_views')">
-                        浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
-                    </th>
-                    <th class="sortable" onclick="sortBy('active_positions')">
-                        生效持仓 <i class="bi bi-arrow-down-up" id="sortIcon-active_positions"></i>
-                    </th>
-                    <th class="sortable" onclick="sortBy('position_value')">
-                        <span class="position-header-cell">
-                            <span>持仓价值 <i class="bi bi-arrow-down-up" id="sortIcon-position_value"></i></span>
-                            <button type="button" class="position-refresh-btn" id="refreshTrackerPositionBtn" title="批量刷新当前列表持仓价值" onclick="refreshPositionValues(event)">
-                                <i class="bi bi-arrow-clockwise"></i>
-                            </button>
-                        </span>
-                    </th>
-                    <th class="sortable" onclick="sortBy('max_profit')">
-                        最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
-                    </th>
-                    <th class="sortable" onclick="sortBy('total_profit')">
-                        总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
-                    </th>
+                    <th>标签</th>
                     <th class="sortable roi-header" onclick="sortBy('day_roi')">
                         <span id="dayRoiHeaderText">日ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
                     </th>
@@ -761,7 +739,29 @@
                     <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
                         <span id="allRoiHeaderText">全部ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
                     </th>
-                    <th>标签</th>
+                    <th class="sortable" onclick="sortBy('position_value')">
+                        <span class="position-header-cell">
+                            <span>持仓价值 <i class="bi bi-arrow-down-up" id="sortIcon-position_value"></i></span>
+                            <button type="button" class="position-refresh-btn" id="refreshTrackerPositionBtn" title="批量刷新当前列表持仓价值" onclick="refreshPositionValues(event)">
+                                <i class="bi bi-arrow-clockwise"></i>
+                            </button>
+                        </span>
+                    </th>
+                    <th class="sortable" onclick="sortBy('active_positions')">
+                        生效持仓 <i class="bi bi-arrow-down-up" id="sortIcon-active_positions"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('profile_views')">
+                        浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('total_predictions')">
+                        总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-total_predictions"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('max_profit')">
+                        最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('total_profit')">
+                        总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
+                    </th>
                     <th class="sortable" onclick="sortBy('join_time')">
                         加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
                     </th>
@@ -1328,17 +1328,17 @@ function renderTrackerRows(items) {
                     </button>
                 </span>
             </td>
-            <td>${fmtInt(item.total_predictions)}</td>
-            <td>${fmtInt(item.profile_views)}</td>
-            <td>${fmtPositions(item.active_positions)}</td>
-            <td>${fmtMoney(item.position_value)}</td>
-            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
-            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+            <td>${fmtTrackerTags(item.tracker_tags)}</td>
             <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
             <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
             <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
             <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
-            <td>${fmtTrackerTags(item.tracker_tags)}</td>
+            <td>${fmtMoney(item.position_value)}</td>
+            <td>${fmtPositions(item.active_positions)}</td>
+            <td>${fmtInt(item.profile_views)}</td>
+            <td>${fmtInt(item.total_predictions)}</td>
+            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
+            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
             <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
             <td>${fmtMoney(item.max_trade_amount)}</td>
             <td>${fmtMoney(item.core_median_amount)}</td>
