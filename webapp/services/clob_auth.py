@@ -5,8 +5,6 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any, List
 
-import httpx
-
 from src.utils.config import config
 from webapp.settings import (
     POLYMARKET_CHAIN_ID,
@@ -15,7 +13,6 @@ from webapp.settings import (
     POLYMARKET_WALLET_ADDRESS,
 )
 
-CLOB_HTTP_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
 POLY_1271_SIGNATURE_TYPE = 3
 HEX_CHARS = set("0123456789abcdefABCDEF")
 
@@ -78,68 +75,33 @@ def clob_host() -> str:
 
 
 @lru_cache(maxsize=1)
-def _configure_sdk_http_timeout() -> None:
-    """Patch py_clob_client's shared HTTP client so network calls cannot hang."""
-    from py_clob_client.http_helpers import helpers
-
-    helpers._http_client = httpx.Client(http2=True, timeout=CLOB_HTTP_TIMEOUT)
-
-
-@lru_cache(maxsize=1)
-def _configure_order_signature_type_compat() -> None:
-    """Allow POLY_1271 signatureType=3 in the installed py_order_utils version."""
-    from py_order_utils.builders.order_builder import OrderBuilder
-    from py_order_utils.model.sides import BUY, SELL
-    from py_order_utils.model.signatures import EOA, POLY_GNOSIS_SAFE, POLY_PROXY
-
-    allowed_signature_types = {EOA, POLY_PROXY, POLY_GNOSIS_SAFE, POLY_1271_SIGNATURE_TYPE}
-
-    def _is_non_negative_int_text(value: object) -> bool:
-        text = str(value)
-        return text.isnumeric() and int(text) >= 0
-
-    def _validate_inputs(self, data) -> bool:
-        return not (
-            data.maker is None
-            or data.tokenId is None
-            or data.makerAmount is None
-            or data.takerAmount is None
-            or data.side is None
-            or data.side not in [BUY, SELL]
-            or not _is_non_negative_int_text(data.feeRateBps)
-            or not _is_non_negative_int_text(data.nonce)
-            or not _is_non_negative_int_text(data.expiration)
-            or data.signatureType is None
-            or int(data.signatureType) not in allowed_signature_types
-        )
-
-    OrderBuilder._validate_inputs = _validate_inputs
-
-
-@lru_cache(maxsize=1)
 def get_level_2_clob_client() -> Any:
-    """Build a Level 2 authenticated CLOB client.
-
-    API credentials are derived from the configured private key and kept in
-    this process memory cache. They are not stored in config, database, or files.
-    """
+    """Build the shared Level 2 authenticated py-clob-client-v2 client."""
     missing = missing_base_config()
     if missing:
         raise ValueError("CLOB 鉴权需要配置：" + "、".join(missing))
     _validate_base_config()
 
-    _configure_sdk_http_timeout()
-    _configure_order_signature_type_compat()
-
-    from py_clob_client.client import ClobClient
+    try:
+        from py_clob_client_v2 import ClobClient
+    except Exception as exc:
+        raise ImportError(
+            "服务端统一使用 CLOB V2 客户端，请先安装 py-clob-client-v2："
+            "python3 -m pip install --upgrade py-clob-client-v2"
+        ) from exc
 
     client = ClobClient(
-        clob_host(),
+        host=clob_host(),
         chain_id=POLYMARKET_CHAIN_ID,
         key=POLYMARKET_PRIVATE_KEY,
         signature_type=_signature_type(),
         funder=POLYMARKET_WALLET_ADDRESS,
     )
 
-    client.set_api_creds(client.create_or_derive_api_creds())
+    client.set_api_creds(client.create_or_derive_api_key())
     return client
+
+
+def get_level_2_clob_client_v2() -> Any:
+    """Backward-compatible alias; all CLOB Level 2 access now uses V2."""
+    return get_level_2_clob_client()

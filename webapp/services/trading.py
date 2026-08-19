@@ -337,45 +337,52 @@ class PolymarketTradingService:
             raise
 
     def _submit_with_clob_sdk(self, preview: Dict[str, Any]) -> Any:
-        """Use py-clob-client for signed order submission."""
+        """Use py-clob-client-v2 for signed order submission."""
         try:
-            from py_clob_client.clob_types import MarketOrderArgs, OrderArgs, OrderType
-            from webapp.services.clob_auth import get_level_2_clob_client
-        except Exception as exc:
+            from py_clob_client_v2 import MarketOrderArgs, OrderArgs, OrderType, PartialCreateOrderOptions, Side
+            from webapp.services.clob_auth import get_level_2_clob_client_v2
+        except ImportError as exc:
             raise TradingError(
-                "未安装 py-clob-client，请执行：python3 -m pip install -r requirements.txt；"
-                f"导入失败: {exc}"
+                "服务端要求最新订单版本，请先安装 py-clob-client-v2："
+                "python3 -m pip install --upgrade py-clob-client-v2；"
+                f"当前导入失败: {exc}"
             )
+        except Exception as exc:
+            raise TradingError(f"py-clob-client-v2 导入失败: {exc}")
 
         try:
-            client = get_level_2_clob_client()
+            client = get_level_2_clob_client_v2()
+            options = PartialCreateOrderOptions(
+                tick_size=str(preview.get("tick_size") or "0.01"),
+                neg_risk=bool(preview.get("neg_risk")),
+            )
             if preview["order_kind"] == "limit":
-                order = client.create_order(
+                return client.create_and_post_order(
                     OrderArgs(
                         token_id=preview["token_id"],
                         price=float(preview["price"]),
                         size=float(preview["size"]),
-                        side="BUY",
-                    )
+                        side=Side.BUY,
+                    ),
+                    options=options,
                 )
-                return client.post_order(order, OrderType.GTC)
 
             order_type = str(preview.get("order_type") or OrderType.FAK).upper()
             if order_type not in (OrderType.FAK, OrderType.FOK):
                 order_type = OrderType.FAK
-            order = client.create_market_order(
+            return client.create_and_post_market_order(
                 MarketOrderArgs(
                     token_id=preview["token_id"],
                     amount=float(preview["amount_usdc"]),
-                    side="BUY",
+                    side=Side.BUY,
                     price=float(preview["max_price"]),
                     order_type=order_type,
-                )
+                ),
+                options=options,
             )
-            return client.post_order(order, order_type)
         except TradingError:
             raise
         except ValueError as exc:
             raise TradingError(str(exc))
         except Exception as exc:
-            raise TradingError(f"py-clob-client 下单失败: {exc}")
+            raise TradingError(f"py-clob-client-v2 下单失败: {exc}")
