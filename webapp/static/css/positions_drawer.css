@@ -8,7 +8,7 @@
     }
     .positions-table {
         width: 100%;
-        min-width: 1260px;
+        min-width: 1360px;
         table-layout: fixed;
         margin-bottom: 0;
         font-size: 0.82rem;
@@ -22,6 +22,7 @@
     }
     .positions-col-action { width: 64px; }
     .positions-col-market { width: auto; }
+    .positions-col-type { width: 14ch; }
     .positions-col-direction { width: 20ch; }
     .positions-col-avg-price { width: 10ch; }
     .positions-col-current-price { width: 9ch; }
@@ -34,8 +35,8 @@
     .positions-table td:nth-child(1) { width: 64px; }
     .positions-table th:nth-child(3),
     .positions-table td:nth-child(3),
-    .positions-table th:nth-child(9),
-    .positions-table td:nth-child(9) {
+    .positions-table th:nth-child(10),
+    .positions-table td:nth-child(10) {
         width: 20ch;
         min-width: 20ch;
         max-width: 20ch;
@@ -57,8 +58,16 @@
     .positions-table td:nth-child(7) { width: 10ch; }
     .positions-table th:nth-child(8),
     .positions-table td:nth-child(8) { width: 10ch; }
-    .positions-table th:nth-child(10),
-    .positions-table td:nth-child(10) { width: 16ch; }
+    .positions-table th:nth-child(9),
+    .positions-table td:nth-child(9) {
+        width: 14ch;
+        min-width: 14ch;
+        max-width: 14ch;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .positions-table th:nth-child(11),
+    .positions-table td:nth-child(11) { width: 16ch; }
     .positions-table th:nth-child(2),
     .positions-table td:nth-child(2) {
         white-space: normal;

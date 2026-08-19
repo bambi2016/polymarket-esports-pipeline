@@ -310,6 +310,7 @@ function renderPositionRows(items) {
         const isSelected = positionKey === selectedPositionRowKey;
         const marketRaw = pickPositionText(pos, ['title', 'question', 'market_name', 'marketName', 'asset_name', 'assetName', 'token_name', 'tokenName', 'slug', 'market'], '-');
         const market = positionSafeText(marketRaw);
+        const marketType = positionSafeText(pickPositionText(pos, ['marketType', 'market_type'], '-'));
         const marketIcon = String(pos?.icon || pos?.market_icon || pos?.marketIcon || '').trim();
         const marketSlug = String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
         const marketUrl = marketSlug ? `https://polymarket.com/zh/event/${encodeURIComponent(marketSlug)}` : 'https://polymarket.com/zh/events';
@@ -331,7 +332,7 @@ function renderPositionRows(items) {
             : (curPriceNum - avgPriceNum) / avgPriceNum;
         const pnlRatio = pnlRatioValue == null ? '-' : fmtPctValue(pnlRatioValue);
         const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
-        return `<tr data-position-index="${idx}" data-position-key="${positionSafeText(positionKey)}" data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw ? '1' : '0'}" class="${isSelected ? 'position-row-selected' : ''}" onclick="selectPositionRow(this)">
+        return `<tr data-position-index="${idx}" data-position-key="${positionSafeText(positionKey)}" data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw && marketType !== '-' ? '1' : '0'}" class="${isSelected ? 'position-row-selected' : ''}" onclick="selectPositionRow(this)">
             <td>
                 <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
             </td>
@@ -352,8 +353,9 @@ function renderPositionRows(items) {
             <td class="text-end"><span class="${pnlRatioClass}">${positionSafeText(pnlRatio)}</span></td>
             <td class="text-end">${buyValue}</td>
             <td class="text-end">${currentValue}</td>
+            <td class="position-type-cell">${marketType}</td>
             <td class="position-status-cell" data-event-start-time="${positionSafeText(eventStartRaw)}" data-cur-price="${positionSafeText(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? '')}">${renderPositionStatusHtml(pos)}</td>
-            <td>${eventStartTime}</td>
+            <td class="position-start-time-cell">${eventStartTime}</td>
         </tr>`;
     }).join('');
     schedulePositionMetaBatchLoad();
@@ -944,9 +946,13 @@ function applyPositionMetaMap(metaMap) {
         if (!meta) return;
         const titleCell = row.querySelector('.position-market-link .position-title');
         const iconCell = row.querySelector('.position-market-icon');
+        const typeCell = row.querySelector('.position-type-cell');
         const statusCell = row.querySelector('.position-status-cell');
-        const startCell = row.children[9];
+        const startCell = row.querySelector('.position-start-time-cell');
         if (meta.title && titleCell) titleCell.textContent = meta.title;
+        if ((meta.marketType || meta.market_type) && typeCell) {
+            typeCell.textContent = meta.marketType || meta.market_type;
+        }
         if (meta.icon && !iconCell) {
             const marketCell = row.querySelector('.position-market-cell');
             if (marketCell) {

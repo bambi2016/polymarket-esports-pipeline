@@ -15,6 +15,12 @@ import requests
 from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
 
+try:
+    from src.utils.slug_type import classify_slug
+except Exception as exc:
+    classify_slug = None
+    print(f"Load slug classifier failed: {exc}")
+
 router = APIRouter()
 
 templates = None
@@ -54,6 +60,33 @@ def _extract_market_slug(position: Dict[str, Any]) -> str:
     ).strip()
 
 
+def _market_raw_text(raw_data: Any) -> str:
+    if isinstance(raw_data, str):
+        return raw_data
+    try:
+        return json.dumps(raw_data or {}, ensure_ascii=False)
+    except Exception:
+        return "{}"
+
+
+def _classify_position_market_type(raw_data: Any) -> str:
+    if classify_slug is None:
+        return "其他"
+    try:
+        market_type = str(classify_slug(_market_raw_text(raw_data)) or "").strip()
+        return market_type or "其他"
+    except Exception as exc:
+        print(f"Classify market type failed: {exc}")
+        return "其他"
+
+
+def _has_market_raw_data(meta: Dict[str, Any]) -> bool:
+    raw_data = (meta or {}).get("raw_data")
+    if isinstance(raw_data, str):
+        return raw_data.strip() not in ("", "{}", "[]", "null")
+    return bool(raw_data)
+
+
 def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
     slug = str(slug or "").strip()
     if not slug:
@@ -67,6 +100,7 @@ def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
             print(f"Fetch market meta skipped: {slug} 404 Not Found")
             return None
         resp.raise_for_status()
+        raw_text = resp.text
         data = resp.json()
         if isinstance(data, list):
             data = data[0] if data else {}
@@ -80,6 +114,7 @@ def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
             "market_id": str(data.get("id") or data.get("market_id") or "").strip(),
             "title": str(data.get("title") or "").strip(),
             "event_start_time": event_start_time,
+            "market_type": _classify_position_market_type(raw_text),
             "raw_data": data,
         }
     except Exception as exc:
@@ -101,7 +136,7 @@ def _attach_market_meta_to_positions(db, positions: list) -> list:
     missing_slugs = []
     for slug in slugs:
         meta = meta_map.get(slug) or {}
-        if not meta.get("event_start_time"):
+        if not meta.get("event_start_time") or not _has_market_raw_data(meta):
             missing_slugs.append(slug)
 
     for slug in missing_slugs:
@@ -121,6 +156,7 @@ def _attach_market_meta_to_positions(db, positions: list) -> list:
             start_time = meta.get("event_start_time") or ""
             if start_time:
                 item["eventStartTime"] = start_time
+            item["marketType"] = str(meta.get("market_type") or "").strip() or _classify_position_market_type(meta.get("raw_data"))
             raw_data = meta.get("raw_data")
             if raw_data:
                 try:
@@ -139,6 +175,7 @@ def _attach_market_meta_to_positions(db, positions: list) -> list:
 def _format_position_market_meta(slug: str, meta: Dict[str, Any]) -> Dict[str, Any]:
     """转换为前端可直接合并到持仓行里的市场静态信息。"""
     raw_data = meta.get("raw_data") or {}
+    market_type = str(meta.get("market_type") or "").strip() or _classify_position_market_type(raw_data)
     if isinstance(raw_data, str):
         try:
             raw_data = json.loads(raw_data)
@@ -156,6 +193,8 @@ def _format_position_market_meta(slug: str, meta: Dict[str, Any]) -> Dict[str, A
         "eventStartTime": event_start_time,
         "event_start_time": event_start_time,
         "icon": icon,
+        "marketType": market_type,
+        "market_type": market_type,
     }
 
 
@@ -173,7 +212,7 @@ def _load_position_market_meta_batch(db, slugs: list) -> Dict[str, Dict[str, Any
     meta_map = db.get_position_market_meta_map(deduped_slugs)
     for slug in deduped_slugs:
         meta = meta_map.get(slug) or {}
-        if meta.get("event_start_time"):
+        if meta.get("event_start_time") and _has_market_raw_data(meta):
             continue
         fetched = _fetch_market_static_meta(slug)
         if fetched:
