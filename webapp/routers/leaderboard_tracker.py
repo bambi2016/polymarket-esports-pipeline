@@ -63,6 +63,9 @@ def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
             _GAMMA_MARKET_BY_SLUG_API + quote(slug, safe=""),
             timeout=20,
         )
+        if resp.status_code == 404:
+            print(f"Fetch market meta skipped: {slug} 404 Not Found")
+            return None
         resp.raise_for_status()
         data = resp.json()
         if isinstance(data, list):
@@ -131,6 +134,57 @@ def _attach_market_meta_to_positions(db, positions: list) -> list:
             item["marketSlug"] = slug
         enriched.append(item)
     return enriched
+
+
+def _format_position_market_meta(slug: str, meta: Dict[str, Any]) -> Dict[str, Any]:
+    """转换为前端可直接合并到持仓行里的市场静态信息。"""
+    raw_data = meta.get("raw_data") or {}
+    if isinstance(raw_data, str):
+        try:
+            raw_data = json.loads(raw_data)
+        except Exception:
+            raw_data = {}
+    if not isinstance(raw_data, dict):
+        raw_data = {}
+    event_start_time = str(meta.get("event_start_time") or "").strip()
+    icon = str(raw_data.get("icon") or "").strip()
+    return {
+        "marketSlug": slug,
+        "market_slug": slug,
+        "marketId": str(meta.get("market_id") or "").strip(),
+        "title": str(meta.get("title") or "").strip(),
+        "eventStartTime": event_start_time,
+        "event_start_time": event_start_time,
+        "icon": icon,
+    }
+
+
+def _load_position_market_meta_batch(db, slugs: list) -> Dict[str, Dict[str, Any]]:
+    """按 slug 批量加载市场静态信息；缺失时再请求 Gamma 并缓存。"""
+    deduped_slugs = []
+    for slug in slugs or []:
+        slug = str(slug or "").strip()
+        if slug and slug not in deduped_slugs:
+            deduped_slugs.append(slug)
+
+    if not deduped_slugs:
+        return {}
+
+    meta_map = db.get_position_market_meta_map(deduped_slugs)
+    for slug in deduped_slugs:
+        meta = meta_map.get(slug) or {}
+        if meta.get("event_start_time"):
+            continue
+        fetched = _fetch_market_static_meta(slug)
+        if fetched:
+            db.upsert_position_market_meta(fetched)
+            meta_map[slug] = fetched
+
+    return {
+        slug: _format_position_market_meta(slug, meta)
+        for slug, meta in meta_map.items()
+        if meta
+    }
 
 
 @router.get("/leaderboard-tracker", tags=["leaderboard_tracker"])
@@ -859,19 +913,37 @@ async def followed_accounts_refresh(wallet: str = Query(..., description="钱包
 
 @router.get("/api/followed-accounts/positions", tags=["followed_accounts"])
 async def followed_accounts_positions(wallet: str = Query(..., description="钱包地址 0x...")):
-    """查询指定关注账号的生效持仓列表。"""
+    """查询指定关注账号的生效持仓列表；只返回原始持仓，市场静态信息由单独接口补齐。"""
     try:
         from scripts.collect_leaderboard import _fetch_active_positions
-        from src.utils.database import Database
 
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
 
         positions = _fetch_active_positions(wallet)
+        return {"code": 0, "data": positions or []}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.post("/api/followed-accounts/positions/meta", tags=["followed_accounts"])
+async def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)):
+    """按市场 slug 批量补齐持仓市场静态信息，如事件开始时间、图标等。"""
+    try:
+        from src.utils.database import Database
+
+        slugs = payload.get("slugs") or []
+        if not isinstance(slugs, list):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "slugs 必须是数组"})
+        slugs = [str(x or "").strip() for x in slugs if str(x or "").strip()]
+        if len(slugs) > 20:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "单次最多查询 20 个市场"})
+
         db = Database()
-        enriched_positions = _attach_market_meta_to_positions(db, positions or [])
-        return {"code": 0, "data": enriched_positions}
+        meta_map = _load_position_market_meta_batch(db, slugs)
+        return {"code": 0, "data": meta_map}
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
