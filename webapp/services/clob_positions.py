@@ -19,6 +19,8 @@ from webapp.services.clob_auth import get_level_2_clob_client
 BEIJING_TZ = timezone(timedelta(hours=8))
 POSITION_EPSILON = Decimal("0.000001")
 CLOB_HTTP_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
+PUBLIC_POSITIONS_API = "https://data-api.polymarket.com/positions"
+PUBLIC_POSITIONS_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
 MAX_TRADE_PAGES = 8
 MAX_POSITION_ROWS = 120
 
@@ -371,6 +373,42 @@ def _fetch_wallet_trades(client: Any, wallet: str) -> Tuple[List[Dict[str, Any]]
         trades, maker_limited = _fetch_trades_limited(client, TradeParams(maker_address=wallet))
         limited = limited or maker_limited
     return trades, limited
+
+
+def fetch_public_positions(wallet: str) -> Dict[str, Any]:
+    """Fetch the wallet's live positions from Polymarket's public Data API.
+
+    This endpoint is read-only and does not require a private key or CLOB API
+    credentials, which makes it suitable for the account positions page.
+    """
+    wallet = _normalize_wallet(wallet)
+    if not wallet.startswith("0x"):
+        raise ValueError("钱包地址格式无效")
+    params = {
+        "user": wallet,
+        "sortBy": "CURRENT",
+        "sortDirection": "DESC",
+        "sizeThreshold": 0.1,
+        "limit": MAX_POSITION_ROWS,
+        "redeemable": "false",
+    }
+    with httpx.Client(timeout=PUBLIC_POSITIONS_TIMEOUT, follow_redirects=True) as http:
+        response = http.get(PUBLIC_POSITIONS_API, params=params)
+        response.raise_for_status()
+        payload = response.json()
+    rows = payload if isinstance(payload, list) else []
+    positions = [row for row in rows if isinstance(row, dict)]
+    positions_value = sum(
+        float(_decimal(row.get("currentValue")) or 0)
+        for row in positions
+    )
+    return {
+        "positions": positions,
+        "positions_value_usdc": positions_value,
+        "trades_count": 0,
+        "trades_limited": False,
+        "positions_limited": len(positions) >= MAX_POSITION_ROWS,
+    }
 
 
 def fetch_realtime_positions(wallet: str) -> Dict[str, Any]:
