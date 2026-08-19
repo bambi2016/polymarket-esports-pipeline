@@ -47,6 +47,8 @@ let currentPositionsWallet = '';
 let currentPositionsName = '';
 let currentPositionsItems = [];
 let positionsStatusTimer = null;
+let positionsRefreshTimer = null;
+let positionsRequestInFlight = false;
 let selectedOrderPosition = null;
 let selectedOrderPreview = null;
 let orderPreviewTimer = null;
@@ -191,6 +193,22 @@ function stopPositionStatusTimer() {
     if (positionsStatusTimer) {
         clearInterval(positionsStatusTimer);
         positionsStatusTimer = null;
+    }
+}
+
+function startPositionsRefreshTimer() {
+    stopPositionsRefreshTimer();
+    positionsRefreshTimer = setInterval(() => {
+        if (currentPositionsWallet && !positionsRequestInFlight) {
+            loadPositions({ silent: true }).catch(() => {});
+        }
+    }, 2000);
+}
+
+function stopPositionsRefreshTimer() {
+    if (positionsRefreshTimer) {
+        clearInterval(positionsRefreshTimer);
+        positionsRefreshTimer = null;
     }
 }
 
@@ -793,13 +811,17 @@ async function viewPositions(wallet, userName, event) {
     const modal = bootstrap.Offcanvas.getOrCreateInstance(modalEl);
     document.getElementById('positionsModalTitle').textContent = currentPositionsName ? `${currentPositionsName} 的生效持仓` : '生效持仓列表';
     modal.show();
+    startPositionsRefreshTimer();
     await loadPositions();
 }
 
-async function loadPositions() {
-    if (!currentPositionsWallet) return;
-    hidePositionPanels();
-    document.getElementById('positionsLoading').classList.remove('d-none');
+async function loadPositions({ silent = false } = {}) {
+    if (!currentPositionsWallet || positionsRequestInFlight) return;
+    positionsRequestInFlight = true;
+    if (!silent) {
+        hidePositionPanels();
+        document.getElementById('positionsLoading').classList.remove('d-none');
+    }
 
     try {
         const resp = await fetch('/api/followed-accounts/positions?wallet=' + encodeURIComponent(currentPositionsWallet));
@@ -812,10 +834,14 @@ async function loadPositions() {
         startPositionStatusTimer();
         schedulePositionMetaBatchLoad();
     } catch (e) {
-        document.getElementById('positionsLoading').classList.add('d-none');
-        const errorBox = document.getElementById('positionsError');
-        errorBox.textContent = '加载持仓失败: ' + e.message;
-        errorBox.classList.remove('d-none');
+        if (!silent) {
+            document.getElementById('positionsLoading').classList.add('d-none');
+            const errorBox = document.getElementById('positionsError');
+            errorBox.textContent = '加载持仓失败: ' + e.message;
+            errorBox.classList.remove('d-none');
+        }
+    } finally {
+        positionsRequestInFlight = false;
     }
 }
 
@@ -838,6 +864,7 @@ async function refreshPositions(event) {
 }
 
 document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas', () => {
+    stopPositionsRefreshTimer();
     stopPositionStatusTimer();
     closePositionOrderPanel();
     stopPositionMetaBatchTimer();

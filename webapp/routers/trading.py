@@ -65,11 +65,11 @@ async def order_preview(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/api/trading/place-order")
-async def place_order(payload: Dict[str, Any] = Body(...)):
+def place_order(payload: Dict[str, Any] = Body(...)):
     try:
         if _service is None:
             init()
-        result = await _service.place_order(payload)
+        result = _service.place_order(payload)
         return {"code": 0, "msg": "下单请求已提交", "data": result}
     except TradingError as e:
         return JSONResponse(status_code=400, content={"code": 1, "msg": str(e)})

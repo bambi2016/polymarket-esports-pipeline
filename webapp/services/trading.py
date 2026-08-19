@@ -3,7 +3,6 @@
 默认只做订单簿预览；真实交易必须显式打开环境变量开关。
 """
 import json
-import inspect
 from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_UP
 from typing import Any, Dict, List, Optional
 
@@ -262,7 +261,7 @@ class PolymarketTradingService:
             "estimated_price": spent / got_size if got_size > 0 else None,
         }
 
-    async def place_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def place_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         preview = self.preview_order(payload)
         if not bool(payload.get("confirm")):
             raise TradingError("请先确认下单风险")
@@ -300,7 +299,7 @@ class PolymarketTradingService:
             raise TradingError("交易密钥或钱包地址未配置")
 
         try:
-            response = await self._submit_with_official_sdk(preview)
+            response = self._submit_with_clob_sdk(preview)
             response_data = _serialize_response(response)
             order_id = _pick_order_id(response_data)
             response_ok = response_data.get("ok")
@@ -337,53 +336,46 @@ class PolymarketTradingService:
             self.db.insert_polymarket_order_attempt(record)
             raise
 
-    async def _submit_with_official_sdk(self, preview: Dict[str, Any]) -> Any:
+    def _submit_with_clob_sdk(self, preview: Dict[str, Any]) -> Any:
+        """Use py-clob-client for signed order submission."""
         try:
-            from polymarket import AsyncSecureClient
+            from py_clob_client.clob_types import MarketOrderArgs, OrderArgs, OrderType
+            from webapp.services.clob_auth import get_level_2_clob_client
         except Exception as exc:
-            raise TradingError(f"未安装官方 Polymarket SDK（polymarket-client）或导入失败: {exc}")
+            raise TradingError(
+                "未安装 py-clob-client，请执行：python3 -m pip install -r requirements.txt；"
+                f"导入失败: {exc}"
+            )
 
-        client = await AsyncSecureClient.create(
-            private_key=POLYMARKET_PRIVATE_KEY,
-            wallet=POLYMARKET_WALLET_ADDRESS,
-        )
         try:
+            client = get_level_2_clob_client()
             if preview["order_kind"] == "limit":
-                kwargs = {
-                    "token_id": preview["token_id"],
-                    "side": "BUY",
-                    "price": str(preview["price"]),
-                    "size": str(preview["size"]),
-                }
-                return await self._call_sdk_method(client.place_limit_order, kwargs)
+                order = client.create_order(
+                    OrderArgs(
+                        token_id=preview["token_id"],
+                        price=float(preview["price"]),
+                        size=float(preview["size"]),
+                        side="BUY",
+                    )
+                )
+                return client.post_order(order, OrderType.GTC)
 
-            kwargs = {
-                "token_id": preview["token_id"],
-                "side": "BUY",
-                "amount": str(preview["amount_usdc"]),
-                "max_price": str(preview["max_price"]),
-                "order_type": preview["order_type"],
-            }
-            return await self._call_sdk_method(client.place_market_order, kwargs)
-        finally:
-            close = getattr(client, "close", None)
-            if callable(close):
-                result = close()
-                if hasattr(result, "__await__"):
-                    await result
-
-    @staticmethod
-    async def _call_sdk_method(method: Any, kwargs: Dict[str, Any]) -> Any:
-        """按已安装 SDK 的签名提交，避免不同版本因额外参数直接失败。"""
-        try:
-            sig = inspect.signature(method)
-            accepts_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-            if not accepts_kwargs:
-                kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
-        except (TypeError, ValueError):
-            pass
-
-        result = method(**kwargs)
-        if hasattr(result, "__await__"):
-            return await result
-        return result
+            order_type = str(preview.get("order_type") or OrderType.FAK).upper()
+            if order_type not in (OrderType.FAK, OrderType.FOK):
+                order_type = OrderType.FAK
+            order = client.create_market_order(
+                MarketOrderArgs(
+                    token_id=preview["token_id"],
+                    amount=float(preview["amount_usdc"]),
+                    side="BUY",
+                    price=float(preview["max_price"]),
+                    order_type=order_type,
+                )
+            )
+            return client.post_order(order, order_type)
+        except TradingError:
+            raise
+        except ValueError as exc:
+            raise TradingError(str(exc))
+        except Exception as exc:
+            raise TradingError(f"py-clob-client 下单失败: {exc}")
