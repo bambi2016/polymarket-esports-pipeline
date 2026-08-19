@@ -8,15 +8,12 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from webapp.services.clob_positions import fetch_public_positions
+from webapp.services.clob_positions import fetch_realtime_positions
 from webapp.services.clob_auth import (
     get_level_2_clob_client,
     missing_base_config,
 )
-from webapp.settings import (
-    POLYMARKET_SIGNATURE_TYPE,
-    POLYMARKET_WALLET_ADDRESS,
-)
+from webapp.settings import POLYMARKET_SIGNATURE_TYPE, POLYMARKET_WALLET_ADDRESS
 
 router = APIRouter(tags=["positions_management"])
 
@@ -73,7 +70,13 @@ def _fetch_clob_cash_balance() -> Dict[str, Any]:
             "msg": "CLOB 实时余额需要配置：" + "、".join(missing),
         }
 
-    from py_clob_client.clob_types import AssetType, BalanceAllowanceParams
+    try:
+        from py_clob_client_v2 import AssetType, BalanceAllowanceParams
+    except Exception as exc:
+        raise ImportError(
+            "CLOB V2 客户端未安装，无法获取实时余额："
+            "python3 -m pip install --upgrade py-clob-client-v2"
+        ) from exc
 
     client = get_level_2_clob_client()
     params = BalanceAllowanceParams(
@@ -111,8 +114,7 @@ async def positions_management_list():
                 content={"code": 1, "msg": "未配置 POLYMARKET_WALLET_ADDRESS，无法获取自己的持仓"},
             )
 
-        # 余额需要 CLOB Level 2 鉴权；持仓仍使用无需私钥的公开 Data API。
-        # 两个请求放到线程中执行，并限制余额请求的等待时间，避免页面再次卡死。
+        # 余额和持仓都统一使用 CLOB V2 鉴权链路；两边都放到线程里避免页面卡死。
         balance = {
             "cash_usdc": None,
             "allowance_usdc": None,
@@ -138,7 +140,7 @@ async def positions_management_list():
         positions_msg = ""
         try:
             realtime_positions = await asyncio.wait_for(
-                asyncio.to_thread(fetch_public_positions, wallet),
+                asyncio.to_thread(fetch_realtime_positions, wallet),
                 timeout=12.0,
             )
             positions = realtime_positions["positions"]
@@ -154,13 +156,13 @@ async def positions_management_list():
         except asyncio.TimeoutError:
             positions_msg = "Polymarket 实时持仓请求超时"
         except Exception as pos_exc:
-            print(f"Fetch public positions failed: {pos_exc}")
-            positions_msg = f"Polymarket 实时持仓获取失败：{pos_exc}"
+            print(f"Fetch CLOB V2 positions failed: {pos_exc}")
+            positions_msg = f"CLOB V2 实时持仓获取失败：{pos_exc}"
         return {
             "code": 0,
             "data": {
                 "wallet": wallet,
-                "source": "clob",
+                "source": "clob_v2",
                 "balance": {
                     "cash_usdc": balance.get("cash_usdc"),
                     "allowance_usdc": balance.get("allowance_usdc"),

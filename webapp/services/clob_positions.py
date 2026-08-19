@@ -6,27 +6,14 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Tuple
 
-import httpx
-from py_clob_client.client import create_level_2_headers
-from py_clob_client.clob_types import RequestArgs
-from py_clob_client.clob_types import TradeParams
-from py_clob_client.constants import END_CURSOR
-from py_clob_client.endpoints import TRADES
-from py_clob_client.http_helpers.helpers import add_query_trade_params
-
 from webapp.services.clob_auth import get_level_2_clob_client
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 POSITION_EPSILON = Decimal("0.000001")
-CLOB_HTTP_TIMEOUT = httpx.Timeout(8.0, connect=4.0)
-PUBLIC_POSITIONS_API = "https://data-api.polymarket.com/positions"
-PUBLIC_POSITIONS_TIMEOUT = httpx.Timeout(10.0, connect=4.0)
+CLOB_INITIAL_CURSOR = "MA=="
+CLOB_END_CURSOR = "LTE="
 MAX_TRADE_PAGES = 8
 MAX_POSITION_ROWS = 120
-
-
-class PositionsFetchTimeout(RuntimeError):
-    """Raised when CLOB data fetching is intentionally stopped early."""
 
 
 def _decimal(value: Any) -> Decimal | None:
@@ -324,91 +311,64 @@ def _enrich_market_meta(client: Any, pos: Dict[str, Any], current_price: Decimal
     }
 
 
-def _auth_headers(client: Any) -> Dict[str, str]:
-    client.assert_level_2_auth()
-    request_args = RequestArgs(method="GET", request_path=TRADES)
-    headers = create_level_2_headers(client.signer, client.creds, request_args)
-    headers["User-Agent"] = "py_clob_client"
-    headers["Accept"] = "*/*"
-    headers["Accept-Encoding"] = "gzip"
-    headers["Connection"] = "keep-alive"
-    headers["Content-Type"] = "application/json"
-    return headers
+def _trade_params(**kwargs: Any) -> Any:
+    try:
+        from py_clob_client_v2 import TradeParams
+    except Exception as exc:
+        raise ImportError(
+            "CLOB V2 客户端未安装，无法获取实时成交并重建持仓："
+            "python3 -m pip install --upgrade py-clob-client-v2"
+        ) from exc
+    return TradeParams(**kwargs)
+
+
+def _trades_from_page(payload: Any) -> Tuple[List[Dict[str, Any]], str]:
+    if isinstance(payload, dict):
+        raw_rows = payload.get("trades") or payload.get("data") or []
+        next_cursor = str(payload.get("next_cursor") or CLOB_END_CURSOR)
+    else:
+        raw_rows = payload if isinstance(payload, list) else []
+        next_cursor = CLOB_END_CURSOR
+    rows = [row for row in raw_rows if isinstance(row, dict)]
+    return rows, next_cursor
 
 
 def _fetch_trades_limited(
     client: Any,
-    params: TradeParams | None = None,
+    params: Any = None,
     max_pages: int = MAX_TRADE_PAGES,
 ) -> Tuple[List[Dict[str, Any]], bool]:
-    """Fetch CLOB trades with a hard page cap and per-request timeout."""
-    headers = _auth_headers(client)
-    next_cursor = "MA=="
+    """Fetch CLOB V2 trades with a hard page cap."""
+    next_cursor = CLOB_INITIAL_CURSOR
     trades: List[Dict[str, Any]] = []
-    pages = 0
 
-    with httpx.Client(http2=True, timeout=CLOB_HTTP_TIMEOUT) as http:
-        while next_cursor != END_CURSOR and pages < max_pages:
-            url = add_query_trade_params(f"{client.host}{TRADES}", params, next_cursor)
-            resp = http.get(url, headers=headers)
-            resp.raise_for_status()
-            payload = resp.json()
-            if not isinstance(payload, dict):
-                break
-            page_rows = payload.get("data") or []
-            if isinstance(page_rows, list):
-                trades.extend([row for row in page_rows if isinstance(row, dict)])
-            next_cursor = payload.get("next_cursor") or END_CURSOR
-            pages += 1
+    for _ in range(max_pages):
+        if hasattr(client, "get_trades_paginated"):
+            payload = client.get_trades_paginated(params=params, next_cursor=next_cursor)
+        else:
+            payload = client.get_trades(
+                params=params,
+                next_cursor=next_cursor,
+                only_first_page=True,
+            )
+        page_rows, page_cursor = _trades_from_page(payload)
+        trades.extend(page_rows)
+        if not page_cursor or page_cursor == CLOB_END_CURSOR or page_cursor == next_cursor:
+            return trades, False
+        next_cursor = page_cursor
 
-    return trades, next_cursor != END_CURSOR
+    return trades, next_cursor != CLOB_END_CURSOR
 
 
 def _fetch_wallet_trades(client: Any, wallet: str) -> Tuple[List[Dict[str, Any]], bool]:
     try:
         trades, limited = _fetch_trades_limited(client)
     except Exception:
-        trades, limited = _fetch_trades_limited(client, TradeParams(maker_address=wallet))
+        trades, limited = _fetch_trades_limited(client, _trade_params(maker_address=wallet))
     if not trades:
-        trades, maker_limited = _fetch_trades_limited(client, TradeParams(maker_address=wallet))
+        trades, maker_limited = _fetch_trades_limited(client, _trade_params(maker_address=wallet))
         limited = limited or maker_limited
     return trades, limited
-
-
-def fetch_public_positions(wallet: str) -> Dict[str, Any]:
-    """Fetch the wallet's live positions from Polymarket's public Data API.
-
-    This endpoint is read-only and does not require a private key or CLOB API
-    credentials, which makes it suitable for the account positions page.
-    """
-    wallet = _normalize_wallet(wallet)
-    if not wallet.startswith("0x"):
-        raise ValueError("钱包地址格式无效")
-    params = {
-        "user": wallet,
-        "sortBy": "CURRENT",
-        "sortDirection": "DESC",
-        "sizeThreshold": 0.1,
-        "limit": MAX_POSITION_ROWS,
-        "redeemable": "false",
-    }
-    with httpx.Client(timeout=PUBLIC_POSITIONS_TIMEOUT, follow_redirects=True) as http:
-        response = http.get(PUBLIC_POSITIONS_API, params=params)
-        response.raise_for_status()
-        payload = response.json()
-    rows = payload if isinstance(payload, list) else []
-    positions = [row for row in rows if isinstance(row, dict)]
-    positions_value = sum(
-        float(_decimal(row.get("currentValue")) or 0)
-        for row in positions
-    )
-    return {
-        "positions": positions,
-        "positions_value_usdc": positions_value,
-        "trades_count": 0,
-        "trades_limited": False,
-        "positions_limited": len(positions) >= MAX_POSITION_ROWS,
-    }
 
 
 def fetch_realtime_positions(wallet: str) -> Dict[str, Any]:
