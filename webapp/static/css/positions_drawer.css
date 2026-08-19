@@ -20,33 +20,45 @@
         white-space: nowrap;
         line-height: 1.35;
     }
+    .positions-col-action { width: 64px; }
+    .positions-col-market { width: auto; }
+    .positions-col-direction { width: 20ch; }
+    .positions-col-avg-price { width: 10ch; }
+    .positions-col-current-price { width: 9ch; }
+    .positions-col-change { width: 9ch; }
+    .positions-col-buy-value { width: 10ch; }
+    .positions-col-current-value { width: 10ch; }
+    .positions-col-status { width: 20ch; }
+    .positions-col-start-time { width: 16ch; }
     .positions-table th:nth-child(1),
-    .positions-table td:nth-child(1) { width: 6%; }
-    .positions-table th:nth-child(2),
-    .positions-table td:nth-child(2) { width: 20%; }
+    .positions-table td:nth-child(1) { width: 64px; }
     .positions-table th:nth-child(3),
-    .positions-table td:nth-child(3) {
-        width: 12ch;
-        min-width: 12ch;
-        text-align: right;
+    .positions-table td:nth-child(3),
+    .positions-table th:nth-child(9),
+    .positions-table td:nth-child(9) {
+        width: 20ch;
+        min-width: 20ch;
+        max-width: 20ch;
         white-space: normal;
         overflow-wrap: anywhere;
         word-break: break-word;
     }
+    .positions-table th:nth-child(3),
+    .positions-table td:nth-child(3) {
+        text-align: right;
+    }
     .positions-table th:nth-child(4),
-    .positions-table td:nth-child(4) { width: 8%; }
+    .positions-table td:nth-child(4) { width: 10ch; }
     .positions-table th:nth-child(5),
-    .positions-table td:nth-child(5) { width: 7%; }
+    .positions-table td:nth-child(5) { width: 9ch; }
     .positions-table th:nth-child(6),
-    .positions-table td:nth-child(6) { width: 8%; }
+    .positions-table td:nth-child(6) { width: 9ch; }
     .positions-table th:nth-child(7),
-    .positions-table td:nth-child(7) { width: 7%; }
+    .positions-table td:nth-child(7) { width: 10ch; }
     .positions-table th:nth-child(8),
-    .positions-table td:nth-child(8) { width: 8%; }
-    .positions-table th:nth-child(9),
-    .positions-table td:nth-child(9) { width: 9%; }
+    .positions-table td:nth-child(8) { width: 10ch; }
     .positions-table th:nth-child(10),
-    .positions-table td:nth-child(10) { width: 6%; }
+    .positions-table td:nth-child(10) { width: 16ch; }
     .positions-table th:nth-child(2),
     .positions-table td:nth-child(2) {
         white-space: normal;
@@ -468,7 +480,9 @@
         padding: 0.18rem 0.48rem;
         font-weight: 600;
         line-height: 1.2;
-        white-space: nowrap;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
     .position-status-pill i {
         font-size: 0.72rem;

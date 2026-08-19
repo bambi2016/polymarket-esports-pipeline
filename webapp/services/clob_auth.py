@@ -98,7 +98,7 @@ def get_level_2_clob_client() -> Any:
         funder=POLYMARKET_WALLET_ADDRESS,
     )
 
-    client.set_api_creds(client.create_or_derive_api_key())
+    client.set_api_creds(client.derive_api_key())
     return client
 
 

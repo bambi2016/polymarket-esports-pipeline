@@ -47,8 +47,8 @@ let currentPositionsWallet = '';
 let currentPositionsName = '';
 let currentPositionsItems = [];
 let positionsStatusTimer = null;
-let positionsRefreshTimer = null;
 let positionsRequestInFlight = false;
+let selectedPositionRowKey = '';
 let selectedOrderPosition = null;
 let selectedOrderPreview = null;
 let orderPreviewTimer = null;
@@ -126,9 +126,13 @@ function formatDurationCN(ms) {
     return `${seconds}秒`;
 }
 
+function isPositionEndedPrice(currentPrice) {
+    return !isNaN(currentPrice) && (currentPrice < 0.01 || currentPrice > 0.993);
+}
+
 function getPositionStatusMeta(pos, now = new Date()) {
     const currentPrice = parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? pos?.price ?? pos?.current_value_price ?? NaN);
-    if (!isNaN(currentPrice) && currentPrice < 0.01) {
+    if (isPositionEndedPrice(currentPrice)) {
         return {
             state: 'ended',
             text: '已结束',
@@ -195,23 +199,6 @@ function stopPositionStatusTimer() {
         positionsStatusTimer = null;
     }
 }
-
-function startPositionsRefreshTimer() {
-    stopPositionsRefreshTimer();
-    positionsRefreshTimer = setInterval(() => {
-        if (currentPositionsWallet && !positionsRequestInFlight) {
-            loadPositions({ silent: true }).catch(() => {});
-        }
-    }, 2000);
-}
-
-function stopPositionsRefreshTimer() {
-    if (positionsRefreshTimer) {
-        clearInterval(positionsRefreshTimer);
-        positionsRefreshTimer = null;
-    }
-}
-
 
 async function copyPositionMarketName(name, event) {
     if (event) {
@@ -281,11 +268,26 @@ function pickPositionRaw(pos, keys) {
     return '-';
 }
 
+function selectPositionRow(row) {
+    if (!row) return;
+    document.querySelectorAll('#positionsTableBody tr.position-row-selected').forEach(item => {
+        item.classList.remove('position-row-selected');
+    });
+    row.classList.add('position-row-selected');
+    selectedPositionRowKey = row.dataset.positionKey || '';
+}
+
+function selectPositionRowByIndex(index) {
+    const row = document.querySelector(`#positionsTableBody tr[data-position-index="${Number(index)}"]`);
+    selectPositionRow(row);
+}
+
 function renderPositionRows(items) {
     const tbody = document.getElementById('positionsTableBody');
     if (!items || items.length === 0) {
         tbody.innerHTML = '';
         currentPositionsItems = [];
+        selectedPositionRowKey = '';
         document.getElementById('positionsEmpty').classList.remove('d-none');
         document.getElementById('positionsTableWrap').classList.add('d-none');
         return;
@@ -295,6 +297,8 @@ function renderPositionRows(items) {
     document.getElementById('positionsTableWrap').classList.remove('d-none');
     currentPositionsItems = items;
     tbody.innerHTML = items.map((pos, idx) => {
+        const positionKey = String(pos?.asset || pos?.token_id || pos?.tokenId || pos?.conditionId || pos?.slug || idx);
+        const isSelected = positionKey === selectedPositionRowKey;
         const marketRaw = pickPositionText(pos, ['title', 'question', 'market_name', 'marketName', 'asset_name', 'assetName', 'token_name', 'tokenName', 'slug', 'market'], '-');
         const market = positionSafeText(marketRaw);
         const marketIcon = String(pos?.icon || pos?.market_icon || pos?.marketIcon || '').trim();
@@ -318,7 +322,7 @@ function renderPositionRows(items) {
             : (curPriceNum - avgPriceNum) / avgPriceNum;
         const pnlRatio = pnlRatioValue == null ? '-' : fmtPctValue(pnlRatioValue);
         const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
-        return `<tr data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw ? '1' : '0'}">
+        return `<tr data-position-index="${idx}" data-position-key="${positionSafeText(positionKey)}" data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw ? '1' : '0'}" class="${isSelected ? 'position-row-selected' : ''}" onclick="selectPositionRow(this)">
             <td>
                 <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
             </td>
@@ -385,6 +389,7 @@ function openPositionOrderPanel(index, event) {
     }
     const pos = getPositionRowData(index);
     if (!pos) return;
+    selectPositionRowByIndex(index);
     const panel = document.getElementById('positionOrderPanel');
     const chartPanel = document.getElementById('positionOrderChartPanel');
     panel.classList.add('active');
@@ -811,7 +816,6 @@ async function viewPositions(wallet, userName, event) {
     const modal = bootstrap.Offcanvas.getOrCreateInstance(modalEl);
     document.getElementById('positionsModalTitle').textContent = currentPositionsName ? `${currentPositionsName} 的生效持仓` : '生效持仓列表';
     modal.show();
-    startPositionsRefreshTimer();
     await loadPositions();
 }
 
@@ -832,7 +836,6 @@ async function loadPositions({ silent = false } = {}) {
         renderPositionRows(items);
         updatePositionStatusCells();
         startPositionStatusTimer();
-        schedulePositionMetaBatchLoad();
     } catch (e) {
         if (!silent) {
             document.getElementById('positionsLoading').classList.add('d-none');
@@ -864,7 +867,6 @@ async function refreshPositions(event) {
 }
 
 document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas', () => {
-    stopPositionsRefreshTimer();
     stopPositionStatusTimer();
     closePositionOrderPanel();
     stopPositionMetaBatchTimer();

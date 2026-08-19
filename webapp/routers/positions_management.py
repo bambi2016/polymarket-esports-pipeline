@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from webapp.services.clob_positions import fetch_realtime_positions
+from webapp.services.clob_positions import fetch_data_api_positions
 from webapp.services.clob_auth import (
     get_level_2_clob_client,
     missing_base_config,
@@ -107,14 +107,14 @@ async def positions_management_page(request: Request):
 async def positions_management_list():
     """获取当前账号的实时余额和持仓管理状态。"""
     try:
-        wallet = (POLYMARKET_WALLET_ADDRESS or "").strip().lower()
+        wallet = (POLYMARKET_WALLET_ADDRESS or "").strip()
         if not wallet.startswith("0x"):
             return JSONResponse(
                 status_code=400,
                 content={"code": 1, "msg": "未配置 POLYMARKET_WALLET_ADDRESS，无法获取自己的持仓"},
             )
 
-        # 余额和持仓都统一使用 CLOB V2 鉴权链路；两边都放到线程里避免页面卡死。
+        # 现金余额使用 CLOB V2；持仓列表直接使用 Polymarket Data API。
         balance = {
             "cash_usdc": None,
             "allowance_usdc": None,
@@ -139,30 +139,30 @@ async def positions_management_list():
         positions_status = "error"
         positions_msg = ""
         try:
-            realtime_positions = await asyncio.wait_for(
-                asyncio.to_thread(fetch_realtime_positions, wallet),
+            positions_payload = await asyncio.wait_for(
+                asyncio.to_thread(fetch_data_api_positions, wallet),
                 timeout=12.0,
             )
-            positions = realtime_positions["positions"]
-            positions_value = realtime_positions["positions_value_usdc"] or 0.0
-            trades_count = realtime_positions.get("trades_count") or 0
+            positions = positions_payload["positions"]
+            positions_value = positions_payload["positions_value_usdc"] or 0.0
+            trades_count = positions_payload.get("trades_count") or 0
             positions_status = "ok"
             positions_msg_parts = []
             if not positions:
                 positions_msg_parts.append("当前没有生效持仓")
-            if realtime_positions.get("positions_limited"):
-                positions_msg_parts.append("持仓数量较多，本次只展示前 120 条")
+            if positions_payload.get("positions_limited"):
+                positions_msg_parts.append("持仓数量较多，本次只展示前 50 条")
             positions_msg = "；".join(positions_msg_parts)
         except asyncio.TimeoutError:
-            positions_msg = "Polymarket 实时持仓请求超时"
+            positions_msg = "Polymarket Data API 持仓请求超时"
         except Exception as pos_exc:
-            print(f"Fetch CLOB V2 positions failed: {pos_exc}")
-            positions_msg = f"CLOB V2 实时持仓获取失败：{pos_exc}"
+            print(f"Fetch Data API positions failed: {pos_exc}")
+            positions_msg = f"Polymarket Data API 持仓获取失败：{pos_exc}"
         return {
             "code": 0,
             "data": {
                 "wallet": wallet,
-                "source": "clob_v2",
+                "source": "data_api",
                 "balance": {
                     "cash_usdc": balance.get("cash_usdc"),
                     "allowance_usdc": balance.get("allowance_usdc"),

@@ -562,7 +562,7 @@ def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int):
 
 
 def run_leaderboard_tracker_refresh_once(
-    top_n_day: int = 80,
+    top_n_day: int = 150,
     top_n_week: int = 20,
     top_n_month: int = 20,
 ) -> Dict[str, Any]:

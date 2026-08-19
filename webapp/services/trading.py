@@ -127,8 +127,8 @@ class PolymarketTradingService:
             raise TradingError("订单类型无效")
 
         current_price = _optional_decimal(payload.get("current_price"))
-        if current_price is not None and current_price < Decimal("0.01"):
-            raise TradingError("当前价格小于 0.01，市场可能已结束，禁止下单")
+        if current_price is not None and (current_price < Decimal("0.01") or current_price > Decimal("0.993")):
+            raise TradingError("当前价格小于 0.01 或大于 0.993，市场可能已结束，禁止下单")
 
         amount = _decimal(payload.get("amount_usdc"), "投入金额")
         if amount <= 0:

@@ -581,9 +581,9 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
 
 def run_collect(
     db=None,
-    top_n_day: int = 40,
-    top_n_week: int = 100,
-    top_n_month: int = 150,
+    top_n_day: int = 150,
+    top_n_week: int = 20,
+    top_n_month: int = 50,
 ) -> Dict:
     """执行采集流程
 
