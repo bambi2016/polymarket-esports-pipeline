@@ -311,7 +311,7 @@ async function loadOwnPositions() {
         document.getElementById('cashBalance').textContent = fmtMoney(balance.cash_usdc);
         document.getElementById('positionsValue').textContent = fmtMoney(balance.positions_value_usdc);
         document.getElementById('totalBalance').textContent = fmtMoney(balance.total_value_usdc);
-        const notice = balance.msg || data.positions_msg || '';
+        const notice = balance.msg || data.positions_msg || data.notice || '';
         if (notice) {
             noticeBox.textContent = notice;
             noticeBox.classList.remove('d-none');

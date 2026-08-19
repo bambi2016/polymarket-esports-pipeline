@@ -1,5 +1,6 @@
 """持仓管理页面与 CLOB 实时账户接口。"""
 
+import asyncio
 import traceback
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List
@@ -8,7 +9,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from webapp.services.clob_positions import fetch_public_positions
-from webapp.services.clob_auth import get_level_2_clob_client, missing_base_config
+from webapp.services.clob_auth import (
+    get_level_2_clob_client,
+    missing_base_config,
+)
 from webapp.settings import (
     POLYMARKET_SIGNATURE_TYPE,
     POLYMARKET_WALLET_ADDRESS,
@@ -97,7 +101,7 @@ async def positions_management_page(request: Request):
 
 
 @router.get("/api/positions-management/list", tags=["positions_management"])
-def positions_management_list():
+async def positions_management_list():
     """获取当前账号的实时余额和持仓管理状态。"""
     try:
         wallet = (POLYMARKET_WALLET_ADDRESS or "").strip().lower()
@@ -107,22 +111,36 @@ def positions_management_list():
                 content={"code": 1, "msg": "未配置 POLYMARKET_WALLET_ADDRESS，无法获取自己的持仓"},
             )
 
-        # 持仓页面只需要公开的实时持仓数据，不再先调用 CLOB 私钥鉴权和余额接口。
-        # 这样即使本地没有私钥、API 凭证或 CLOB 网络异常，也不会阻塞页面。
+        # 余额需要 CLOB Level 2 鉴权；持仓仍使用无需私钥的公开 Data API。
+        # 两个请求放到线程中执行，并限制余额请求的等待时间，避免页面再次卡死。
         balance = {
             "cash_usdc": None,
             "allowance_usdc": None,
-            "status": "not_requested",
+            "status": "error",
             "missing": [],
-            "msg": "持仓明细来自 Polymarket Data API；现金余额需要另行配置 CLOB 鉴权。",
+            "msg": "现金余额暂未获取",
         }
+        try:
+            balance = await asyncio.wait_for(
+                asyncio.to_thread(_fetch_clob_cash_balance),
+                timeout=12.0,
+            )
+        except asyncio.TimeoutError:
+            balance["msg"] = "CLOB 余额请求超时，持仓明细仍可正常加载"
+        except Exception as balance_exc:
+            print(f"Fetch CLOB balance failed: {balance_exc}")
+            balance["msg"] = f"CLOB 实时余额获取失败：{balance_exc}"
+
         positions: List[Dict[str, Any]] = []
         positions_value = 0.0
         trades_count = 0
         positions_status = "error"
         positions_msg = ""
         try:
-            realtime_positions = fetch_public_positions(wallet)
+            realtime_positions = await asyncio.wait_for(
+                asyncio.to_thread(fetch_public_positions, wallet),
+                timeout=12.0,
+            )
             positions = realtime_positions["positions"]
             positions_value = realtime_positions["positions_value_usdc"] or 0.0
             trades_count = realtime_positions.get("trades_count") or 0
@@ -133,9 +151,10 @@ def positions_management_list():
             if realtime_positions.get("positions_limited"):
                 positions_msg_parts.append("持仓数量较多，本次只展示前 120 条")
             positions_msg = "；".join(positions_msg_parts)
+        except asyncio.TimeoutError:
+            positions_msg = "Polymarket 实时持仓请求超时"
         except Exception as pos_exc:
             print(f"Fetch public positions failed: {pos_exc}")
-            positions_status = "error"
             positions_msg = f"Polymarket 实时持仓获取失败：{pos_exc}"
         return {
             "code": 0,
