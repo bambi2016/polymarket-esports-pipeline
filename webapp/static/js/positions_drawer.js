@@ -282,6 +282,15 @@ function selectPositionRowByIndex(index) {
     selectPositionRow(row);
 }
 
+function bindPositionRowSelection() {
+    document.addEventListener('click', event => {
+        const target = event.target;
+        if (!target || typeof target.closest !== 'function') return;
+        const row = target.closest('#positionsTableBody tr[data-position-index]');
+        if (row) selectPositionRow(row);
+    }, true);
+}
+
 function renderPositionRows(items) {
     const tbody = document.getElementById('positionsTableBody');
     if (!items || items.length === 0) {
@@ -980,7 +989,8 @@ function positionChangeClass(n) {
     if (n == null || n === undefined || n === '') return '';
     n = parseFloat(n);
     if (isNaN(n)) return '';
-    return n >= 0 ? 'position-rise' : 'position-fall';
+    if (Math.abs(n) <= 0.02) return 'position-flat';
+    return n > 0 ? 'position-rise' : 'position-fall';
 }
 
 window.viewPositions = viewPositions;
@@ -993,4 +1003,7 @@ window.syncOrderPanelMode = syncOrderPanelMode;
 window.scheduleOrderPreview = scheduleOrderPreview;
 window.previewSelectedOrder = previewSelectedOrder;
 window.copyPositionMarketName = copyPositionMarketName;
+window.selectPositionRow = selectPositionRow;
+window.selectPositionRowByIndex = selectPositionRowByIndex;
+bindPositionRowSelection();
 })();

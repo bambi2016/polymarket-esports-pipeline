@@ -241,9 +241,11 @@ function fmtPctValue(n) {
 }
 
 function positionChangeClass(n) {
+    if (n == null || n === undefined || n === '') return '';
     n = parseFloat(n);
     if (isNaN(n)) return '';
-    return n >= 0 ? 'position-rise' : 'position-fall';
+    if (Math.abs(n) <= 0.02) return 'position-flat';
+    return n > 0 ? 'position-rise' : 'position-fall';
 }
 
 function renderPositionRows(items) {

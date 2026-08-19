@@ -73,6 +73,15 @@
     .positions-table tbody tr:hover {
         background: #f8fbff;
     }
+    .positions-table tbody tr.position-row-selected > td {
+        background-color: #fff3cd !important;
+    }
+    .positions-table tbody tr.position-row-selected:hover > td {
+        background-color: #ffe8a3 !important;
+    }
+    .positions-table tbody tr.position-row-selected > td:first-child {
+        box-shadow: inset 4px 0 0 #f59f00;
+    }
     .positions-empty {
         color: #6c757d;
         text-align: center;
@@ -532,6 +541,15 @@
     .position-fall {
         color: #dc3545;
         background: #fdebec;
+        display: inline-block;
+        min-width: 4.2rem;
+        padding: 0.12rem 0.3rem;
+        border-radius: 999px;
+        font-weight: 600;
+    }
+    .position-flat {
+        color: #856404;
+        background: #fff3cd;
         display: inline-block;
         min-width: 4.2rem;
         padding: 0.12rem 0.3rem;
