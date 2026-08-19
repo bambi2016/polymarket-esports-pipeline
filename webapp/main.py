@@ -33,7 +33,7 @@ from webapp.services.scheduled_tasks import ScheduledTaskManager
 from webapp.jobs.followed_position_monitor import FollowedPositionMonitor
 
 # ── 路由 ────────────────────────────────────────────────────────────────
-from webapp.routers import leaderboard_tracker, scheduled_tasks, trading
+from webapp.routers import leaderboard_tracker, positions_management, scheduled_tasks, trading
 
 
 # ── Jinja2 模板引擎 ─────────────────────────────────────────────────────
@@ -80,6 +80,7 @@ async def lifespan(app: FastAPI):
 
     # 注入到各路由模块
     leaderboard_tracker.init(container.templates, container.stats_service)
+    positions_management.init(container.templates)
     scheduled_tasks.init(container.scheduled_task_manager, container.templates)
     trading.init()
     container.scheduled_task_manager.start()
@@ -141,6 +142,7 @@ async def catch_exceptions(request: Request, call_next):
 
 # 注册路由
 app.include_router(leaderboard_tracker.router)
+app.include_router(positions_management.router)
 app.include_router(scheduled_tasks.router)
 app.include_router(trading.router)
 
