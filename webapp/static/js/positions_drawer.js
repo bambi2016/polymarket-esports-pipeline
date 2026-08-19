@@ -1,0 +1,967 @@
+(() => {
+function positionSafeText(v) {
+    return String(v || '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[ch]));
+}
+
+function positionFmtMoney(n) {
+    if (n == null || n === undefined || n === '') return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    const sign = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    if (abs >= 10000) return sign + (abs / 10000).toFixed(2) + '万';
+    return sign + abs.toFixed(2);
+}
+
+function showPositionStatus(message, type = 'success', options = {}) {
+    if (window.showToast) {
+        window.showToast(message, type, options);
+    } else if (message) {
+        console.log(message);
+    }
+}
+
+async function copyPositionTextToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
+}
+
+let currentPositionsWallet = '';
+let currentPositionsName = '';
+let currentPositionsItems = [];
+let positionsStatusTimer = null;
+let selectedOrderPosition = null;
+let selectedOrderPreview = null;
+let orderPreviewTimer = null;
+let positionMetaBatchTimer = null;
+let positionOrderChartAbort = null;
+let currentPositionOrderChartPoints = [];
+let currentPositionOrderChartDrawPoints = [];
+let positionOrderChartTimer = null;
+let positionOrderChartRefreshUntil = 0;
+let positionOrderChartLoading = false;
+
+function normalizeDateInput(value) {
+    if (value == null) return '';
+    let text = String(value).trim();
+    if (!text) return '';
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\+\d{2}$/.test(text)) {
+        text = text.replace(' ', 'T').replace(/\+(\d{2})$/, '+$1:00');
+    } else if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) {
+        text = text.replace(' ', 'T') + 'Z';
+    } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+\d{2}$/.test(text)) {
+        text = text.replace(/\+(\d{2})$/, '+$1:00');
+    }
+    return text;
+}
+
+function parsePositionDate(value) {
+    const normalized = normalizeDateInput(value);
+    if (!normalized) return null;
+    const date = new Date(normalized);
+    return isNaN(date.getTime()) ? null : date;
+}
+
+function fmtDateTimeMinute(t) {
+    const normalized = normalizeDateInput(t);
+    if (!normalized) return '-';
+    const date = new Date(normalized);
+    if (isNaN(date.getTime())) {
+        const text = String(t || '').trim();
+        return text.length >= 16 ? text.slice(0, 16).replace('T', ' ') : text || '-';
+    }
+    const parts = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).formatToParts(date);
+    const map = {};
+    parts.forEach(part => {
+        if (part.type !== 'literal') map[part.type] = part.value;
+    });
+    return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}`;
+}
+
+function formatDurationCN(ms) {
+    if (ms == null || ms < 0) return '-';
+    let total = Math.floor(ms / 1000);
+    const days = Math.floor(total / 86400);
+    total -= days * 86400;
+    const hours = Math.floor(total / 3600);
+    total -= hours * 3600;
+    const minutes = Math.floor(total / 60);
+    const seconds = total - minutes * 60;
+    const parts = [];
+    if (days > 0) parts.push(days + '天');
+    if (hours > 0 || parts.length > 0) parts.push(hours + '时');
+    const minuteSecond = `${minutes}分${String(seconds).padStart(2, '0')}秒`;
+    if (parts.length > 0) {
+        parts.push(minuteSecond);
+        return parts.join(' ');
+    }
+    if (minutes > 0) return minuteSecond;
+    return `${seconds}秒`;
+}
+
+function getPositionStatusMeta(pos, now = new Date()) {
+    const currentPrice = parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? pos?.price ?? pos?.current_value_price ?? NaN);
+    if (!isNaN(currentPrice) && currentPrice < 0.01) {
+        return {
+            state: 'ended',
+            text: '已结束',
+            icon: '',
+            className: 'position-status-ended',
+        };
+    }
+
+    const startDate = parsePositionDate(pos?.eventStartTime || pos?.event_start_time || '');
+    if (!startDate) {
+        return {
+            state: 'unknown',
+            text: '-',
+            icon: '',
+            className: 'position-status-upcoming',
+        };
+    }
+
+    const diff = startDate.getTime() - now.getTime();
+    if (diff > 0) {
+        return {
+            state: 'upcoming',
+            text: '未开始 ' + formatDurationCN(diff),
+            icon: 'bi-hourglass-split',
+            className: 'position-status-upcoming',
+        };
+    }
+
+    return {
+        state: 'live',
+        text: '进行中 ' + formatDurationCN(now.getTime() - startDate.getTime()),
+        icon: 'bi-circle-fill',
+        className: 'position-status-live',
+    };
+}
+
+function renderPositionStatusHtml(pos) {
+    const meta = getPositionStatusMeta(pos);
+    return `<span class="position-status-pill ${meta.className}">
+        ${meta.icon ? `<i class="bi ${meta.icon}"></i>` : ''}
+        <span>${positionSafeText(meta.text)}</span>
+    </span>`;
+}
+
+function updatePositionStatusCells() {
+    document.querySelectorAll('#positionsTableBody .position-status-cell').forEach(cell => {
+        const pos = {
+            eventStartTime: cell.dataset.eventStartTime || '',
+            curPrice: cell.dataset.curPrice || '',
+            current_price: cell.dataset.curPrice || '',
+        };
+        cell.innerHTML = renderPositionStatusHtml(pos);
+    });
+}
+
+function startPositionStatusTimer() {
+    stopPositionStatusTimer();
+    positionsStatusTimer = setInterval(updatePositionStatusCells, 1000);
+}
+
+function stopPositionStatusTimer() {
+    if (positionsStatusTimer) {
+        clearInterval(positionsStatusTimer);
+        positionsStatusTimer = null;
+    }
+}
+
+
+async function copyPositionMarketName(name, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const marketName = String(name || '').trim();
+    if (!marketName) {
+        showPositionStatus('当前市场没有可复制的名称', 'warning', { id: 'copyPositionMarketName' });
+        return;
+    }
+    try {
+        await copyPositionTextToClipboard(marketName);
+        showPositionStatus('已复制市场名称', 'success', { id: 'copyPositionMarketName' });
+    } catch (e) {
+        showPositionStatus('复制失败: ' + e.message, 'danger', { id: 'copyPositionMarketName' });
+    }
+}
+
+function hidePositionPanels() {
+    document.getElementById('positionsLoading').classList.add('d-none');
+    document.getElementById('positionsError').classList.add('d-none');
+    document.getElementById('positionsEmpty').classList.add('d-none');
+    document.getElementById('positionsTableWrap').classList.add('d-none');
+    closePositionOrderPanel();
+}
+
+function pickPositionText(pos, keys, fallback = '-') {
+    for (const key of keys) {
+        const value = pos?.[key];
+        if (value != null && String(value).trim() !== '') return String(value);
+    }
+    return fallback;
+}
+
+function parseUsdLikeValue(value) {
+    if (value == null || value === '') return null;
+    if (typeof value === 'number') return value;
+    let text = String(value).trim().replace(/^\$/, '').replace(/,/g, '');
+    let mult = 1;
+    const suffix = text.slice(-1).toUpperCase();
+    if (suffix === 'K') {
+        mult = 1000;
+        text = text.slice(0, -1);
+    } else if (suffix === 'M') {
+        mult = 1000000;
+        text = text.slice(0, -1);
+    }
+    const num = parseFloat(text);
+    return isNaN(num) ? null : num * mult;
+}
+
+function pickPositionMoney(pos, keys) {
+    for (const key of keys) {
+        const value = pos?.[key];
+        const parsed = parseUsdLikeValue(value);
+        if (parsed != null) return positionFmtMoney(parsed);
+    }
+    return '-';
+}
+
+function pickPositionRaw(pos, keys) {
+    for (const key of keys) {
+        const value = pos?.[key];
+        if (value != null && String(value).trim() !== '') return String(value);
+    }
+    return '-';
+}
+
+function renderPositionRows(items) {
+    const tbody = document.getElementById('positionsTableBody');
+    if (!items || items.length === 0) {
+        tbody.innerHTML = '';
+        currentPositionsItems = [];
+        document.getElementById('positionsEmpty').classList.remove('d-none');
+        document.getElementById('positionsTableWrap').classList.add('d-none');
+        return;
+    }
+
+    document.getElementById('positionsEmpty').classList.add('d-none');
+    document.getElementById('positionsTableWrap').classList.remove('d-none');
+    currentPositionsItems = items;
+    tbody.innerHTML = items.map((pos, idx) => {
+        const marketRaw = pickPositionText(pos, ['title', 'question', 'market_name', 'marketName', 'asset_name', 'assetName', 'token_name', 'tokenName', 'slug', 'market'], '-');
+        const market = positionSafeText(marketRaw);
+        const marketIcon = String(pos?.icon || pos?.market_icon || pos?.marketIcon || '').trim();
+        const marketSlug = String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
+        const marketUrl = marketSlug ? `https://polymarket.com/zh/event/${encodeURIComponent(marketSlug)}` : 'https://polymarket.com/zh/events';
+        const eventStartRaw = pos?.eventStartTime || pos?.event_start_time || '';
+        const eventStartTime = positionSafeText(fmtDateTimeMinute(eventStartRaw));
+        const direction = positionSafeText(pickPositionText(pos, ['outcome', 'side', 'direction', 'position', 'token_outcome', 'tokenOutcome'], '-'));
+        const avgPrice = positionSafeText(fmtDecimal(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price, 3));
+        const curPrice = positionSafeText(fmtDecimal(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price, 3));
+        const avgPriceNum = parseFloat(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price);
+        const curPriceNum = parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price);
+        const totalBought = parseUsdLikeValue(pos?.totalBought ?? pos?.total_bought ?? pos?.size ?? pos?.quantity ?? pos?.amount ?? pos?.shares);
+        const buyValue = totalBought == null
+            ? '-'
+            : positionSafeText(positionFmtMoney(totalBought * (avgPriceNum || 0)));
+        const currentValueNum = parseUsdLikeValue(pos?.currentValue ?? pos?.current_value ?? pos?.position_value ?? pos?.value);
+        const currentValue = positionSafeText(currentValueNum == null ? '-' : positionFmtMoney(currentValueNum));
+        const pnlRatioValue = avgPriceNum == null || curPriceNum == null || avgPriceNum === 0
+            ? null
+            : (curPriceNum - avgPriceNum) / avgPriceNum;
+        const pnlRatio = pnlRatioValue == null ? '-' : fmtPctValue(pnlRatioValue);
+        const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
+        return `<tr data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw ? '1' : '0'}">
+            <td>
+                <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
+            </td>
+            <td>
+                <div class="position-market-cell">
+                    ${marketIcon ? `<img class="position-market-icon" src="${positionSafeText(marketIcon)}" alt="" loading="lazy">` : ''}
+                    <a class="position-market-link" href="${positionSafeText(marketUrl)}" target="_blank" rel="noopener" title="${market}（在 Polymarket 打开）">
+                        <span class="position-title">${market}</span>
+                    </a>
+                    <button type="button" class="position-market-copy-btn" title="复制市场名称" data-market-name="${positionSafeText(marketRaw)}" onclick="copyPositionMarketName(this.dataset.marketName, event)">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                </div>
+            </td>
+            <td>${direction}</td>
+            <td class="text-end">${avgPrice}</td>
+            <td class="text-end">${curPrice}</td>
+            <td class="text-end"><span class="${pnlRatioClass}">${positionSafeText(pnlRatio)}</span></td>
+            <td class="text-end">${buyValue}</td>
+            <td class="text-end">${currentValue}</td>
+            <td class="position-status-cell" data-event-start-time="${positionSafeText(eventStartRaw)}" data-cur-price="${positionSafeText(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? '')}">${renderPositionStatusHtml(pos)}</td>
+            <td>${eventStartTime}</td>
+        </tr>`;
+    }).join('');
+    schedulePositionMetaBatchLoad();
+}
+
+function getSelectedOrderKind() {
+    const checked = document.querySelector('input[name="positionOrderKind"]:checked');
+    return checked ? checked.value : 'limit';
+}
+
+function getPositionRowData(index) {
+    const idx = Number(index);
+    if (isNaN(idx) || idx < 0 || idx >= currentPositionsItems.length) return null;
+    return currentPositionsItems[idx] || null;
+}
+
+function fillOrderPanelFromPosition(pos) {
+    if (!pos) return;
+    const marketRaw = pickPositionText(pos, ['title', 'question', 'market_name', 'marketName', 'asset_name', 'assetName', 'token_name', 'tokenName', 'slug', 'market'], '-');
+    const marketTitle = String(marketRaw || '-');
+    const outcome = pickPositionText(pos, ['outcome', 'side', 'direction', 'position', 'token_outcome', 'tokenOutcome'], '-');
+    const tokenId = String(pos?.asset || pos?.token_id || pos?.tokenId || pos?.clob_token_id || '').trim();
+    const currentPrice = parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? NaN);
+    document.getElementById('positionOrderMarketMeta').textContent = marketTitle;
+    document.getElementById('positionOrderOutcomeDisplay').textContent = outcome || '-';
+    document.getElementById('positionOrderCurrentPriceDisplay').textContent = isNaN(currentPrice) ? '-' : fmtDecimal(currentPrice, 3);
+    document.getElementById('positionOrderPanel').dataset.tokenId = tokenId;
+    document.getElementById('positionOrderPanel').dataset.marketSlug = getPositionMarketSlug(pos);
+    selectedOrderPosition = pos;
+}
+
+function syncOrderPanelMode(resetExecutionType = false) {
+    const kind = getSelectedOrderKind();
+    document.getElementById('positionOrderPriceWrap').classList.toggle('d-none', kind !== 'limit');
+    scheduleOrderPreview();
+}
+
+function openPositionOrderPanel(index, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const pos = getPositionRowData(index);
+    if (!pos) return;
+    const panel = document.getElementById('positionOrderPanel');
+    const chartPanel = document.getElementById('positionOrderChartPanel');
+    panel.classList.add('active');
+    chartPanel.classList.add('active');
+    fillOrderPanelFromPosition(pos);
+    document.getElementById('positionOrderPrice').value = fmtDecimal(parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? 0), 3);
+    document.getElementById('positionOrderPreviewStatus').textContent = '';
+    if (!String(document.getElementById('positionOrderAmount').value || '').trim()) {
+        document.getElementById('positionOrderPreviewWin').textContent = '-';
+        document.getElementById('positionOrderEstimatedPrice').textContent = '-';
+        document.getElementById('positionOrderWarnings').textContent = '输入金额后自动预估。';
+    }
+    const marketRadio = document.querySelector('input[name="positionOrderKind"][value="market"]');
+    if (marketRadio) marketRadio.checked = true;
+    syncOrderPanelMode(false);
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    startPositionOrderChartAutoRefresh();
+}
+
+function closePositionOrderPanel() {
+    document.getElementById('positionOrderPanel').classList.remove('active');
+    document.getElementById('positionOrderChartPanel').classList.remove('active');
+    selectedOrderPosition = null;
+    selectedOrderPreview = null;
+    document.getElementById('positionOrderPanel').dataset.tokenId = '';
+    document.getElementById('positionOrderPanel').dataset.marketSlug = '';
+    if (orderPreviewTimer) {
+        clearTimeout(orderPreviewTimer);
+        orderPreviewTimer = null;
+    }
+    stopPositionOrderChartAutoRefresh();
+    clearPositionOrderChart();
+}
+
+function scheduleOrderPreview() {
+    if (orderPreviewTimer) clearTimeout(orderPreviewTimer);
+    orderPreviewTimer = setTimeout(() => {
+        previewSelectedOrder().catch(e => {
+            selectedOrderPreview = null;
+            document.getElementById('positionOrderPreviewStatus').textContent = '预览失败';
+            document.getElementById('positionOrderWarnings').textContent = e.message || '预览失败';
+        });
+    }, 250);
+}
+
+async function previewSelectedOrder() {
+    if (!selectedOrderPosition) return;
+    const tokenId = String(document.getElementById('positionOrderPanel').dataset.tokenId || '').trim();
+    const amount = String(document.getElementById('positionOrderAmount').value || '').trim();
+    const kind = getSelectedOrderKind();
+    const payload = {
+        token_id: tokenId,
+        order_kind: kind,
+        amount_usdc: amount,
+        price: String(document.getElementById('positionOrderPrice').value || '').trim(),
+        current_price: String(selectedOrderPosition?.curPrice ?? selectedOrderPosition?.cur_price ?? selectedOrderPosition?.currentPrice ?? selectedOrderPosition?.current_price ?? ''),
+    };
+    if (!tokenId || !amount) {
+        selectedOrderPreview = null;
+        document.getElementById('positionOrderPreviewStatus').textContent = '';
+        document.getElementById('positionOrderPreviewWin').textContent = '-';
+        document.getElementById('positionOrderEstimatedPrice').textContent = '-';
+        document.getElementById('positionOrderWarnings').textContent = '输入金额后自动预估。';
+        return;
+    }
+    document.getElementById('positionOrderPreviewStatus').textContent = '预览中...';
+    const resp = await fetch('/api/trading/order-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    const result = await resp.json();
+    if (result.code !== 0) throw new Error(result.msg || '预览失败');
+    selectedOrderPreview = result.data || null;
+    renderSelectedOrderPreview(result.data || {});
+}
+
+function renderSelectedOrderPreview(data) {
+    document.getElementById('positionOrderPreviewWin').textContent = data.size == null ? '-' : fmtDecimal(data.size, 2) + ' USDC';
+    document.getElementById('positionOrderEstimatedPrice').textContent = data.estimated_price == null ? '-' : fmtDecimal(data.estimated_price, 4);
+    const warnings = Array.isArray(data.warnings) && data.warnings.length ? data.warnings.join('；') : '';
+    document.getElementById('positionOrderWarnings').textContent = warnings;
+    document.getElementById('positionOrderPreviewStatus').textContent = data.valid === false ? '校验失败' : '';
+}
+
+function clearPositionOrderChart() {
+    const canvas = document.getElementById('positionOrderPriceChart');
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    currentPositionOrderChartPoints = [];
+    currentPositionOrderChartDrawPoints = [];
+    hidePositionOrderChartTooltip();
+    document.getElementById('positionOrderChartPlaceholder').style.display = 'flex';
+    document.getElementById('positionOrderChartPlaceholder').textContent = '等待加载价格曲线';
+    document.getElementById('positionOrderChartLastPrice').textContent = '-';
+    document.getElementById('positionOrderChartRange').textContent = '-';
+}
+
+function stopPositionOrderChartAutoRefresh() {
+    if (positionOrderChartTimer) {
+        clearTimeout(positionOrderChartTimer);
+        positionOrderChartTimer = null;
+    }
+    positionOrderChartRefreshUntil = 0;
+    positionOrderChartLoading = false;
+    if (positionOrderChartAbort) {
+        positionOrderChartAbort.abort();
+        positionOrderChartAbort = null;
+    }
+}
+
+function refreshPositionOrderChart(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    if (!selectedOrderPosition) return;
+    startPositionOrderChartAutoRefresh();
+}
+
+function startPositionOrderChartAutoRefresh() {
+    stopPositionOrderChartAutoRefresh();
+    document.getElementById('positionOrderChartPanel').classList.add('active');
+    positionOrderChartRefreshUntil = Date.now() + 60000;
+    runPositionOrderChartRefreshTick();
+}
+
+function runPositionOrderChartRefreshTick() {
+    if (!selectedOrderPosition || Date.now() > positionOrderChartRefreshUntil) {
+        positionOrderChartTimer = null;
+        return;
+    }
+    loadPositionOrderChart({ refreshPreview: true }).catch(e => {
+        if (e.name !== 'AbortError') {
+            const placeholder = document.getElementById('positionOrderChartPlaceholder');
+            placeholder.textContent = e.message || '加载价格曲线失败';
+            placeholder.style.display = 'flex';
+        }
+    }).finally(() => {
+        if (!selectedOrderPosition || Date.now() > positionOrderChartRefreshUntil) {
+            positionOrderChartTimer = null;
+            return;
+        }
+        positionOrderChartTimer = setTimeout(runPositionOrderChartRefreshTick, 1000);
+    });
+}
+
+function getSelectedOrderCurrentPrice() {
+    if (!selectedOrderPosition) return NaN;
+    return parseFloat(selectedOrderPosition?.curPrice ?? selectedOrderPosition?.cur_price ?? selectedOrderPosition?.currentPrice ?? selectedOrderPosition?.current_price ?? NaN);
+}
+
+function updateSelectedOrderCurrentPrice(price, refreshPreview = true) {
+    const nextPrice = Number(price);
+    if (!selectedOrderPosition || !Number.isFinite(nextPrice) || nextPrice <= 0) return;
+    const previousPrice = getSelectedOrderCurrentPrice();
+    const priceInput = document.getElementById('positionOrderPrice');
+    const priceInputValue = parseFloat(priceInput.value);
+    const shouldSyncLimitPrice = !Number.isFinite(priceInputValue)
+        || (Number.isFinite(previousPrice) && Math.abs(priceInputValue - previousPrice) < 0.0005);
+
+    selectedOrderPosition.curPrice = nextPrice;
+    selectedOrderPosition.cur_price = nextPrice;
+    selectedOrderPosition.currentPrice = nextPrice;
+    selectedOrderPosition.current_price = nextPrice;
+    document.getElementById('positionOrderCurrentPriceDisplay').textContent = fmtDecimal(nextPrice, 3);
+    if (shouldSyncLimitPrice) {
+        priceInput.value = fmtDecimal(nextPrice, 3);
+    }
+    if (refreshPreview && String(document.getElementById('positionOrderAmount').value || '').trim()) {
+        previewSelectedOrder().catch(e => {
+            selectedOrderPreview = null;
+            document.getElementById('positionOrderPreviewStatus').textContent = '预览失败';
+            document.getElementById('positionOrderWarnings').textContent = e.message || '预览失败';
+        });
+    }
+}
+
+function resizePositionOrderChartCanvas(canvas) {
+    const ratio = window.devicePixelRatio || 1;
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(240, Math.floor(rect.width || 240));
+    const height = Math.max(180, Math.floor(rect.height || 180));
+    canvas.width = Math.floor(width * ratio);
+    canvas.height = Math.floor(height * ratio);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    return { width, height };
+}
+
+function parseHistoryPoints(data) {
+    const candidates = [];
+    if (Array.isArray(data)) candidates.push(...data);
+    if (Array.isArray(data?.history)) candidates.push(...data.history);
+    if (Array.isArray(data?.prices)) candidates.push(...data.prices);
+    if (Array.isArray(data?.data)) candidates.push(...data.data);
+    return candidates.map(item => {
+        if (Array.isArray(item)) {
+            if (item.length >= 2) return { ts: item[0], price: Number(item[1]) };
+            return { ts: null, price: Number(item[0]) };
+        }
+        if (item && typeof item === 'object') {
+            return {
+                ts: item.timestamp ?? item.time ?? item.t ?? item.x ?? null,
+                price: Number(item.price ?? item.p ?? item.value ?? item.close ?? item.last ?? item.y),
+            };
+        }
+        return { ts: null, price: Number(item) };
+    }).filter(p => Number.isFinite(p.price));
+}
+
+function drawPositionOrderChart(points) {
+    const canvas = document.getElementById('positionOrderPriceChart');
+    const placeholder = document.getElementById('positionOrderChartPlaceholder');
+    const ctx = canvas.getContext('2d');
+    const size = resizePositionOrderChartCanvas(canvas);
+    ctx.clearRect(0, 0, size.width, size.height);
+    if (!points || points.length < 2) {
+        currentPositionOrderChartDrawPoints = [];
+        placeholder.textContent = '暂无足够价格数据';
+        placeholder.style.display = 'flex';
+        return;
+    }
+    const plotPoints = points.filter(p => Number.isFinite(p.price));
+    const values = plotPoints.map(p => p.price);
+    if (plotPoints.length < 2) {
+        currentPositionOrderChartDrawPoints = [];
+        placeholder.textContent = '暂无足够价格数据';
+        placeholder.style.display = 'flex';
+        return;
+    }
+    const min = Math.min(...values);
+    const max = Math.max(...values);
+    const padX = 14;
+    const padY = 16;
+    const w = size.width;
+    const h = size.height;
+    const innerW = Math.max(1, w - padX * 2);
+    const innerH = Math.max(1, h - padY * 2);
+    const scaleX = plotPoints.length > 1 ? innerW / (plotPoints.length - 1) : innerW;
+    const scaleY = max === min ? 0 : innerH / (max - min);
+    currentPositionOrderChartDrawPoints = [];
+
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padX, padY);
+    ctx.lineTo(padX, h - padY);
+    ctx.lineTo(w - padX, h - padY);
+    ctx.stroke();
+
+    ctx.strokeStyle = '#0d6efd';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    plotPoints.forEach((point, idx) => {
+        const value = point.price;
+        const x = padX + idx * scaleX;
+        const y = max === min ? h / 2 : h - padY - ((value - min) * scaleY);
+        currentPositionOrderChartDrawPoints.push({ x, y, price: value, ts: point.ts });
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = '#0d6efd';
+    currentPositionOrderChartDrawPoints.forEach(point => {
+        ctx.beginPath();
+        ctx.arc(point.x, point.y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+    });
+
+    placeholder.style.display = 'none';
+    document.getElementById('positionOrderChartLastPrice').textContent = fmtDecimal(values[values.length - 1], 3);
+    document.getElementById('positionOrderChartRange').textContent = fmtDecimal(min, 3) + ' - ' + fmtDecimal(max, 3);
+}
+
+function fmtHistoryPointTime(ts) {
+    if (ts == null || ts === '') return '-';
+    const numeric = Number(ts);
+    const date = Number.isFinite(numeric)
+        ? new Date(numeric < 1000000000000 ? numeric * 1000 : numeric)
+        : new Date(String(ts));
+    if (isNaN(date.getTime())) return String(ts);
+    const parts = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+    }).formatToParts(date);
+    const map = {};
+    parts.forEach(part => {
+        if (part.type !== 'literal') map[part.type] = part.value;
+    });
+    return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+}
+
+function hidePositionOrderChartTooltip() {
+    const tooltip = document.getElementById('positionOrderChartTooltip');
+    if (tooltip) tooltip.style.display = 'none';
+}
+
+function handlePositionOrderChartHover(event) {
+    if (!currentPositionOrderChartDrawPoints.length) return;
+    const canvas = document.getElementById('positionOrderPriceChart');
+    const tooltip = document.getElementById('positionOrderChartTooltip');
+    const box = canvas.closest('.position-order-chart-box');
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    let nearest = currentPositionOrderChartDrawPoints[0];
+    let nearestDistance = Math.abs(nearest.x - x);
+    currentPositionOrderChartDrawPoints.forEach(point => {
+        const distance = Math.abs(point.x - x);
+        if (distance < nearestDistance) {
+            nearest = point;
+            nearestDistance = distance;
+        }
+    });
+    tooltip.innerHTML = `${positionSafeText(fmtHistoryPointTime(nearest.ts))}<span class="price">价格 ${positionSafeText(fmtDecimal(nearest.price, 3))}</span>`;
+    tooltip.style.display = 'block';
+    const boxRect = box.getBoundingClientRect();
+    const left = Math.min(Math.max(nearest.x, 72), Math.max(72, boxRect.width - 72));
+    const top = Math.max(36, nearest.y);
+    tooltip.style.left = left + 'px';
+    tooltip.style.top = top + 'px';
+}
+
+async function loadPositionOrderChart({ refreshPreview = true } = {}) {
+    if (positionOrderChartLoading) return;
+    const panel = document.getElementById('positionOrderPanel');
+    const marketSlug = String(panel.dataset.marketSlug || '').trim();
+    const tokenId = String(panel.dataset.tokenId || '').trim();
+    const market = tokenId || marketSlug;
+    if (!market) {
+        clearPositionOrderChart();
+        return;
+    }
+    if (positionOrderChartAbort) positionOrderChartAbort.abort();
+    const controller = new AbortController();
+    positionOrderChartAbort = controller;
+    positionOrderChartLoading = true;
+    const placeholder = document.getElementById('positionOrderChartPlaceholder');
+    placeholder.textContent = '加载曲线中...';
+    placeholder.style.display = 'flex';
+    try {
+        const resp = await fetch('/api/trading/price-history?market=' + encodeURIComponent(market) + '&interval=1h&fidelity=1', {
+            signal: controller.signal,
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载价格曲线失败');
+        currentPositionOrderChartPoints = parseHistoryPoints(result.data);
+        drawPositionOrderChart(currentPositionOrderChartPoints);
+        const latest = currentPositionOrderChartPoints[currentPositionOrderChartPoints.length - 1];
+        if (latest && Number.isFinite(latest.price)) {
+            updateSelectedOrderCurrentPrice(latest.price, refreshPreview);
+        }
+    } finally {
+        if (positionOrderChartAbort === controller) {
+            positionOrderChartLoading = false;
+            positionOrderChartAbort = null;
+        }
+    }
+}
+
+window.addEventListener('resize', () => {
+    if (document.getElementById('positionOrderChartPanel').classList.contains('active') && selectedOrderPosition) {
+        drawPositionOrderChart(currentPositionOrderChartPoints);
+    }
+});
+
+document.getElementById('positionOrderPriceChart').addEventListener('mousemove', handlePositionOrderChartHover);
+document.getElementById('positionOrderPriceChart').addEventListener('mouseleave', hidePositionOrderChartTooltip);
+
+async function submitSelectedOrder() {
+    if (!selectedOrderPosition) return;
+    const tokenId = String(document.getElementById('positionOrderPanel').dataset.tokenId || '').trim();
+    const amount = String(document.getElementById('positionOrderAmount').value || '').trim();
+    const payload = {
+        market_title: document.getElementById('positionOrderMarketMeta').textContent || '',
+        outcome: document.getElementById('positionOrderOutcomeDisplay').textContent || '',
+        token_id: tokenId,
+        order_kind: getSelectedOrderKind(),
+        amount_usdc: amount,
+        price: String(document.getElementById('positionOrderPrice').value || '').trim(),
+        current_price: String(selectedOrderPosition?.curPrice ?? selectedOrderPosition?.cur_price ?? selectedOrderPosition?.currentPrice ?? selectedOrderPosition?.current_price ?? ''),
+        confirm: true,
+    };
+    const btn = document.getElementById('positionOrderSubmitBtn');
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        const resp = await fetch('/api/trading/place-order', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '下单失败');
+        showPositionStatus(result.msg || '下单成功');
+        closePositionOrderPanel();
+    } catch (e) {
+        showPositionStatus('下单失败: ' + e.message, 'danger');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+    }
+}
+
+async function viewPositions(wallet, userName, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    currentPositionsWallet = String(wallet || '').trim();
+    currentPositionsName = String(userName || '').trim();
+    const modalEl = document.getElementById('positionsModal');
+    const modal = bootstrap.Offcanvas.getOrCreateInstance(modalEl);
+    document.getElementById('positionsModalTitle').textContent = currentPositionsName ? `${currentPositionsName} 的生效持仓` : '生效持仓列表';
+    modal.show();
+    await loadPositions();
+}
+
+async function loadPositions() {
+    if (!currentPositionsWallet) return;
+    hidePositionPanels();
+    document.getElementById('positionsLoading').classList.remove('d-none');
+
+    try {
+        const resp = await fetch('/api/followed-accounts/positions?wallet=' + encodeURIComponent(currentPositionsWallet));
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载持仓失败');
+        const items = Array.isArray(result.data) ? result.data : [];
+        document.getElementById('positionsLoading').classList.add('d-none');
+        renderPositionRows(items);
+        updatePositionStatusCells();
+        startPositionStatusTimer();
+        schedulePositionMetaBatchLoad();
+    } catch (e) {
+        document.getElementById('positionsLoading').classList.add('d-none');
+        const errorBox = document.getElementById('positionsError');
+        errorBox.textContent = '加载持仓失败: ' + e.message;
+        errorBox.classList.remove('d-none');
+    }
+}
+
+async function refreshPositions(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const btn = document.getElementById('positionsRefreshBtn');
+    if (!currentPositionsWallet) return;
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        await loadPositions();
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+    }
+}
+
+document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas', () => {
+    stopPositionStatusTimer();
+    closePositionOrderPanel();
+    stopPositionMetaBatchTimer();
+    currentPositionsItems = [];
+    currentPositionsWallet = '';
+    currentPositionsName = '';
+});
+
+function stopPositionMetaBatchTimer() {
+    if (positionMetaBatchTimer) {
+        clearTimeout(positionMetaBatchTimer);
+        positionMetaBatchTimer = null;
+    }
+}
+
+function schedulePositionMetaBatchLoad() {
+    stopPositionMetaBatchTimer();
+    positionMetaBatchTimer = setTimeout(() => {
+        loadPositionMetaBatches().catch(() => {});
+    }, 150);
+}
+
+function getPositionMarketSlug(pos) {
+    return String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
+}
+
+async function loadPositionMetaBatches() {
+    const batches = [];
+    const seen = new Set();
+    for (const pos of currentPositionsItems || []) {
+        const slug = getPositionMarketSlug(pos);
+        if (!slug || seen.has(slug)) continue;
+        seen.add(slug);
+        batches.push(slug);
+    }
+    if (!batches.length) return;
+
+    const missing = batches.filter(slug => {
+        return !Array.from(document.querySelectorAll('#positionsTableBody tr')).some(row => {
+            const cellSlug = row.dataset.marketSlug || '';
+            return cellSlug === slug && row.dataset.metaLoaded === '1';
+        });
+    });
+    if (!missing.length) return;
+
+    for (let i = 0; i < missing.length; i += 5) {
+        const slugs = missing.slice(i, i + 5);
+        const resp = await fetch('/api/followed-accounts/positions/meta', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ slugs }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) continue;
+        const metaMap = result.data || {};
+        applyPositionMetaMap(metaMap);
+    }
+}
+
+function applyPositionMetaMap(metaMap) {
+    if (!metaMap || typeof metaMap !== 'object') return;
+    const rows = Array.from(document.querySelectorAll('#positionsTableBody tr'));
+    rows.forEach(row => {
+        const slug = row.dataset.marketSlug || '';
+        const meta = metaMap[slug];
+        if (!meta) return;
+        const titleCell = row.querySelector('.position-market-link .position-title');
+        const iconCell = row.querySelector('.position-market-icon');
+        const statusCell = row.querySelector('.position-status-cell');
+        const startCell = row.children[9];
+        if (meta.title && titleCell) titleCell.textContent = meta.title;
+        if (meta.icon && !iconCell) {
+            const marketCell = row.querySelector('.position-market-cell');
+            if (marketCell) {
+                const img = document.createElement('img');
+                img.className = 'position-market-icon';
+                img.alt = '';
+                img.loading = 'lazy';
+                img.src = meta.icon;
+                marketCell.insertBefore(img, marketCell.firstChild);
+            }
+        } else if (meta.icon && iconCell) {
+            iconCell.src = meta.icon;
+        }
+        if (meta.eventStartTime && startCell) {
+            startCell.textContent = fmtDateTimeMinute(meta.eventStartTime);
+        }
+        if (meta.eventStartTime && statusCell) {
+            statusCell.dataset.eventStartTime = meta.eventStartTime;
+        }
+        row.dataset.metaLoaded = '1';
+    });
+    updatePositionStatusCells();
+}
+
+function fmtDecimal(n, digits = 4) {
+    if (n == null || n === undefined || n === '') return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    return n.toFixed(digits);
+}
+
+function fmtPctValue(n) {
+    if (n == null || n === undefined || n === '') return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    return (n * 100).toFixed(2) + '%';
+}
+
+function positionChangeClass(n) {
+    if (n == null || n === undefined || n === '') return '';
+    n = parseFloat(n);
+    if (isNaN(n)) return '';
+    return n >= 0 ? 'position-rise' : 'position-fall';
+}
+
+window.viewPositions = viewPositions;
+window.refreshPositions = refreshPositions;
+window.openPositionOrderPanel = openPositionOrderPanel;
+window.refreshPositionOrderChart = refreshPositionOrderChart;
+window.submitSelectedOrder = submitSelectedOrder;
+window.closePositionOrderPanel = closePositionOrderPanel;
+window.syncOrderPanelMode = syncOrderPanelMode;
+window.scheduleOrderPreview = scheduleOrderPreview;
+window.previewSelectedOrder = previewSelectedOrder;
+window.copyPositionMarketName = copyPositionMarketName;
+})();

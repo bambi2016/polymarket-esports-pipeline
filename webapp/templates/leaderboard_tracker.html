@@ -3,6 +3,7 @@
 {% block topbar_title %}热门跟单账号追踪{% endblock %}
 
 {% block extra_head %}
+<link rel="stylesheet" href="/static/css/positions_drawer.css">
 <style>
     .tracker-panel {
         background: #fff;
@@ -86,12 +87,13 @@
         overflow-x: auto;
     }
     .tracker-table {
-        min-width: 1730px;
+        min-width: 1810px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
     }
     .tracker-table col.col-rank { width: 46px; }
+    .tracker-table col.col-op { width: 76px; }
     .tracker-table col.col-name { width: 220px; }
     .tracker-table col.col-number { width: 96px; }
     .tracker-table col.col-money { width: 106px; }
@@ -201,61 +203,6 @@
         background: #fff7ed;
         color: #c2410c;
     }
-    .action-number {
-        position: relative;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        gap: 0.18rem;
-        min-width: 2.35rem;
-        padding: 0.08rem 0.22rem;
-        border: 1px solid transparent;
-        border-radius: 5px;
-        cursor: pointer;
-    }
-    .action-number:hover {
-        border-color: #00317c;
-        background: #003b95;
-        color: #fff;
-    }
-    .action-number i {
-        color: #64748b;
-        font-size: 0.6rem;
-    }
-    .action-number:hover i {
-        color: #fff;
-    }
-    .action-menu {
-        position: absolute;
-        display: none;
-        top: calc(100% + 2px);
-        left: 0;
-        z-index: 2000;
-        min-width: 126px;
-        padding: 0.25rem;
-        background: #fff;
-        border: 1px solid #dfe5ee;
-        border-radius: 6px;
-        box-shadow: 0 8px 18px rgba(15, 23, 42, 0.14);
-    }
-    .action-number:hover .action-menu {
-        display: block;
-    }
-    .action-menu button {
-        width: 100%;
-        border: 0;
-        background: transparent;
-        color: #1f2937;
-        padding: 0.28rem 0.42rem;
-        border-radius: 4px;
-        text-align: left;
-        font-size: 0.72rem;
-        white-space: nowrap;
-    }
-    .action-menu button:hover {
-        background: #003b95;
-        color: #fff;
-    }
     .tracker-account {
         display: inline-flex;
         align-items: center;
@@ -275,12 +222,52 @@
         background: #eef2f7;
         flex: 0 0 auto;
     }
-    .followed-star {
-        color: #facc15;
-        font-size: 0.82rem;
+    .tracker-op-cell {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.28rem;
+        width: 100%;
+    }
+    .tracker-op-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
         line-height: 1;
-        flex: 0 0 auto;
-        text-shadow: 0 0 0 1px rgba(146, 64, 14, 0.35);
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
+    .tracker-op-btn:hover {
+        transform: translateY(-1px);
+        border-color: #00317c;
+        background: #003b95;
+        color: #fff;
+    }
+    .tracker-op-hold-btn {
+        border: 0;
+        background: #fff7db;
+        color: #8a5a00;
+        font-size: 0.9rem;
+        font-weight: 800;
+        box-shadow: none;
+    }
+    .tracker-op-hold-btn:hover {
+        background: #f3dc96;
+        color: #fff;
+    }
+    .tracker-op-star-btn {
+        border: 1px solid #e5e7eb;
+        background: #fff;
+        color: #d97706;
+        font-size: 0.92rem;
+    }
+    .tracker-op-star-btn.is-followed {
+        border-color: #fde68a;
+        background: #fff7db;
+        color: #facc15;
     }
     .user-link {
         font-size: 0.8rem;
@@ -403,6 +390,7 @@
         <table class="table table-hover align-middle tracker-table">
             <colgroup>
                 <col class="col-rank">
+                <col class="col-op">
                 <col class="col-name">
                 <col class="col-tags">
                 <col class="col-roi">
@@ -424,6 +412,7 @@
                     <th>
                         <span class="result-count" id="queryResultCount">查询结果：5</span>
                     </th>
+                    <th></th>
                     <th>
                         <div class="name-filter-cell">
                             <input type="text" class="form-control form-control-sm" id="trackerUserNameFilter" placeholder="用户名" onkeydown="if(event.key==='Enter') loadEvents()">
@@ -725,6 +714,7 @@
                 </tr>
                 <tr class="header-row">
                     <th>#</th>
+                    <th>操作</th>
                     <th class="name-col">用户名</th>
                     <th>标签</th>
                     <th class="sortable roi-header" onclick="sortBy('day_roi')">
@@ -774,7 +764,7 @@
                 </tr>
             </thead>
             <tbody id="tableBody">
-                <tr><td colspan="16" class="text-center text-muted py-4">加载中...</td></tr>
+                <tr><td colspan="17" class="text-center text-muted py-4">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -843,9 +833,13 @@
         </div>
     </div>
 </div>
+
+{% include "partials/positions_drawer.html" %}
+
 {% endblock %}
 
 {% block extra_scripts %}
+<script src="/static/js/positions_drawer.js"></script>
 <script>
 // ── 状态 ──
 let currentSort = { by: 'day_roi', dir: 'desc' };
@@ -1278,14 +1272,14 @@ async function loadEvents() {
         currentTrackerItems = [];
         document.getElementById('queryResultCount').textContent = '查询结果：0';
         document.getElementById('tableBody').innerHTML =
-            '<tr><td colspan="16" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
+            '<tr><td colspan="17" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
 }
 
 function renderTrackerRows(items) {
     const tbody = document.getElementById('tableBody');
     if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="16" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="17" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
         return;
     }
 
@@ -1300,17 +1294,19 @@ function renderTrackerRows(items) {
         const avatarHtml = item.profile_image
             ? `<img class="tracker-avatar" src="${safeText(item.profile_image)}" alt="">`
             : '<span class="tracker-avatar"></span>';
-        const followedStar = item.is_followed
-            ? '<i class="bi bi-star-fill followed-star" title="已关注"></i>'
-            : '';
+        const followStarButton = item.is_followed
+            ? `<button type="button" class="tracker-op-btn tracker-op-star-btn is-followed" title="已关注" aria-label="已关注" onclick="event.preventDefault(); event.stopPropagation();">
+                    <i class="bi bi-star-fill"></i>
+                </button>`
+            : `<button type="button" class="tracker-op-btn tracker-op-star-btn" title="加入关注账号" aria-label="加入关注账号" onclick="addFollowAccount('${safeWallet}', event)">
+                    <i class="bi bi-star"></i>
+                </button>`;
         html += `<tr>
+            <td class="text-center">${idx + 1}</td>
             <td>
-                <span class="action-number" title="账号操作">
-                    <span>${idx + 1}</span>
-                    <i class="bi bi-chevron-down"></i>
-                    <span class="action-menu">
-                        <button type="button" onclick="addFollowAccount('${safeWallet}', event)">加入关注账号</button>
-                    </span>
+                <span class="tracker-op-cell">
+                    <button type="button" class="tracker-op-btn tracker-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="viewPositions('${safeWallet}', this.dataset.accountName, event)">持</button>
+                    ${followStarButton}
                 </span>
             </td>
             <td class="name-col">
@@ -1318,7 +1314,6 @@ function renderTrackerRows(items) {
                     <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）" onclick="handleTrackerNameClick('${safeWallet}')">
                         ${avatarHtml}
                         <span class="user-link">${safeName}</span>
-                        ${followedStar}
                     </a>
                     <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${safeWallet}', event)">
                         <i class="bi bi-copy"></i>
@@ -1543,6 +1538,8 @@ async function addFollowAccount(wallet, event) {
         alert('加入关注账号失败: ' + e.message);
     }
 }
+
+
 
 async function queryAccount() {
     const input = document.getElementById('accountSearch');
