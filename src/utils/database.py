@@ -1242,7 +1242,8 @@ class Database:
                     COALESCE(NULLIF(lt.user_name, ''), fa.user_name, '') AS user_name,
                     COALESCE(lt.max_profit, 0) AS max_profit,
                     COALESCE(lt.position_value, 0) AS position_value,
-                    fa.alert_threshold AS alert_threshold
+                    fa.alert_threshold AS alert_threshold,
+                    fa.note AS note
                 FROM followed_accounts fa
                 LEFT JOIN leaderboard_trackers lt
                     ON lt.proxy_wallet = fa.proxy_wallet

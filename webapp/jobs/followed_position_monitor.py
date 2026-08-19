@@ -157,6 +157,7 @@ class FollowedPositionMonitor:
             "user_name": user_name or wallet[:10],
             "wallet": wallet,
             "profile_url": f"https://polymarket.com/zh/profile/{wallet}",
+            "note": str(account.get("note") or "").strip(),
             "delta_value": delta_value,
             "previous_position_value": previous_value,
             "current_position_value": current_value,
@@ -202,7 +203,10 @@ class FollowedPositionMonitor:
         tr_html = []
         for row in rows:
             user_name = html.escape(str(row.get("user_name") or ""))
-            profile_url = html.escape(str(row.get("profile_url") or ""))
+            profile_url_raw = str(row.get("profile_url") or "")
+            profile_url = html.escape(profile_url_raw, quote=True)
+            profile_url_display = FollowedPositionMonitor._format_wrappable_url(profile_url_raw)
+            note = html.escape(str(row.get("note") or ""))
             delta_value = float(row.get("delta_value") or 0)
             previous_value = row.get("previous_position_value")
             current_value = row.get("current_position_value")
@@ -220,20 +224,32 @@ class FollowedPositionMonitor:
                 f"<td>{delta_value:,.2f}</td>"
                 f"<td>{html.escape(change_ratio)}</td>"
                 f"<td>{html.escape(detail)}</td>"
-                f'<td><a href="{profile_url}">{profile_url}</a></td>'
+                f"<td>{note}</td>"
+                "<td style='max-width:220px;white-space:normal;word-break:break-all;"
+                "overflow-wrap:anywhere;'>"
+                f"<a href=\"{profile_url}\" style=\"white-space:normal;word-break:break-all;"
+                f"overflow-wrap:anywhere;color:#0d6efd;\">{profile_url_display}</a></td>"
                 "</tr>"
             )
         return (
             "<html><body>"
             "<p>以下关注账号持仓价值出现异常变动，请跟进：</p>"
             "<table border='1' cellpadding='6' cellspacing='0' "
-            "style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;'>"
+            "style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:14px;"
+            "width:100%;max-width:100%;table-layout:fixed;'>"
             "<thead><tr><th>账号名</th><th>变动金额（USDC）</th><th>变动比例</th>"
-            "<th>持仓变动明细</th><th>账号地址</th></tr></thead>"
+            "<th>持仓变动明细</th><th>用户备注</th><th>账号地址</th></tr></thead>"
             f"<tbody>{''.join(tr_html)}</tbody>"
             "</table>"
             "</body></html>"
         )
+
+    @staticmethod
+    def _format_wrappable_url(value: str) -> str:
+        text = html.escape(str(value or ""))
+        for token in ("/", "?", "&", "=", "-"):
+            text = text.replace(token, token + "<wbr>")
+        return text
 
     @staticmethod
     def _format_position_change_ratio(previous_value, current_value) -> str:
