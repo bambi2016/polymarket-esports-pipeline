@@ -81,6 +81,18 @@ class Database:
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS position_market_meta (
+                market_slug TEXT PRIMARY KEY,
+                market_id TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                event_start_time TEXT DEFAULT '',
+                raw_data TEXT DEFAULT '{}',
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS orderbook_snapshots (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 token_id TEXT,
@@ -1610,6 +1622,60 @@ class Database:
             """, (event_id,))
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_position_market_meta_map(self, market_slugs: List[str]) -> Dict[str, Dict[str, Any]]:
+        """按 slug 批量查询持仓页市场静态信息。"""
+        slugs = [str(x or "").strip() for x in market_slugs if str(x or "").strip()]
+        if not slugs:
+            return {}
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            placeholders = ",".join("?" for _ in slugs)
+            cursor.execute(
+                f"SELECT * FROM position_market_meta WHERE market_slug IN ({placeholders})",
+                tuple(slugs),
+            )
+            rows = cursor.fetchall()
+            return {row["market_slug"]: dict(row) for row in rows}
+        except Exception as e:
+            print(f"Get position market meta map error: {e}")
+            return {}
+        finally:
+            conn.close()
+
+    def upsert_position_market_meta(self, meta: Dict[str, Any]) -> bool:
+        """保存持仓页市场静态信息。"""
+        market_slug = str(meta.get("market_slug", "") or "").strip()
+        if not market_slug:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO position_market_meta (
+                    market_slug, market_id, title, event_start_time, raw_data, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ON CONFLICT(market_slug) DO UPDATE SET
+                    market_id=COALESCE(NULLIF(excluded.market_id, ''), position_market_meta.market_id),
+                    title=COALESCE(NULLIF(excluded.title, ''), position_market_meta.title),
+                    event_start_time=COALESCE(NULLIF(excluded.event_start_time, ''), position_market_meta.event_start_time),
+                    raw_data=excluded.raw_data,
+                    updated_at=datetime('now')
+            """, (
+                market_slug,
+                meta.get("market_id", "") or "",
+                meta.get("title", "") or "",
+                meta.get("event_start_time", "") or "",
+                json.dumps(meta.get("raw_data", {}), ensure_ascii=False),
+            ))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Upsert position market meta error: {e}")
+            return False
         finally:
             conn.close()
 

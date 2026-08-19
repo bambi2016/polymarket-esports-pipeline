@@ -201,6 +201,173 @@
         background: #8f1522;
         color: #fff;
     }
+    .positions-table-wrap {
+        max-height: 58vh;
+        overflow: auto;
+    }
+    .positions-table {
+        width: 100%;
+        min-width: 0;
+        table-layout: fixed;
+        margin-bottom: 0;
+        font-size: 0.82rem;
+    }
+    .positions-table th,
+    .positions-table td {
+        padding: 0.42rem 0.28rem;
+        vertical-align: middle;
+        white-space: nowrap;
+        line-height: 1.35;
+    }
+    .positions-table th:nth-child(1),
+    .positions-table td:nth-child(1) { width: 20%; }
+    .positions-table th:nth-child(2),
+    .positions-table td:nth-child(2) {
+        width: 20ch;
+        min-width: 20ch;
+        text-align: right;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
+    }
+    .positions-table th:nth-child(3),
+    .positions-table td:nth-child(3) { width: 8%; }
+    .positions-table th:nth-child(4),
+    .positions-table td:nth-child(4) { width: 7%; }
+    .positions-table th:nth-child(5),
+    .positions-table td:nth-child(5) { width: 7%; }
+    .positions-table th:nth-child(6),
+    .positions-table td:nth-child(6) { width: 7%; }
+    .positions-table th:nth-child(7),
+    .positions-table td:nth-child(7) { width: 8%; }
+    .positions-table th:nth-child(8),
+    .positions-table td:nth-child(8) { width: 9%; }
+    .positions-table th:nth-child(9),
+    .positions-table td:nth-child(9) { width: 6%; }
+    .positions-table th:nth-child(1),
+    .positions-table td:nth-child(1) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .positions-table thead th {
+        font-weight: 600;
+        color: #475569;
+        background: #f8fafc;
+        border-bottom: 1px solid #e2e8f0;
+    }
+    .positions-table tbody tr:hover {
+        background: #f8fbff;
+    }
+    .positions-empty {
+        color: #6c757d;
+        text-align: center;
+        padding: 1.35rem 0.5rem;
+    }
+    .positions-modal-dialog {
+        max-width: min(1500px, 92vw);
+        margin: 1.25rem auto;
+    }
+    .positions-modal-header {
+        gap: 0.75rem;
+    }
+    .positions-modal-tools {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        margin-left: auto;
+    }
+    .position-title {
+        width: auto;
+        flex: 1 1 auto;
+        min-width: 0;
+        display: block;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+    }
+    .position-market-cell {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.35rem;
+        min-width: 0;
+    }
+    .position-market-icon {
+        width: 32px;
+        height: 32px;
+        flex: 0 0 auto;
+        border-radius: 3px;
+        margin-top: 0.02rem;
+        object-fit: cover;
+    }
+    .position-market-link {
+        display: inline-flex;
+        align-items: flex-start;
+        flex: 1 1 auto;
+        min-width: 0;
+        color: #0d6efd;
+        text-decoration: none;
+        line-height: 1.35;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .position-market-link:hover {
+        text-decoration: underline;
+        color: #003b95;
+    }
+    .position-market-copy-btn {
+        margin-top: 0.04rem;
+    }
+    .position-status-cell {
+        white-space: normal;
+    }
+    .position-status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.32rem;
+        border-radius: 999px;
+        padding: 0.18rem 0.48rem;
+        font-weight: 600;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+    .position-status-pill i {
+        font-size: 0.72rem;
+        line-height: 1;
+    }
+    .position-status-upcoming {
+        background: #eef2f7;
+        color: #6c757d;
+    }
+    .position-status-live {
+        background: #e7f7ee;
+        color: #198754;
+    }
+    .position-status-ended {
+        background: #fdebec;
+        color: #dc3545;
+    }
+    .position-status-ended i {
+        display: none;
+    }
+    .position-rise {
+        color: #198754;
+        background: #eaf7ef;
+        display: inline-block;
+        min-width: 4.2rem;
+        padding: 0.12rem 0.3rem;
+        border-radius: 999px;
+        font-weight: 600;
+    }
+    .position-fall {
+        color: #dc3545;
+        background: #fdebec;
+        display: inline-block;
+        min-width: 4.2rem;
+        padding: 0.12rem 0.3rem;
+        border-radius: 999px;
+        font-weight: 600;
+    }
     .follow-account {
         display: inline-flex;
         align-items: center;
@@ -532,6 +699,45 @@
         </div>
     </div>
 </div>
+
+<div class="modal fade" id="positionsModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-scrollable positions-modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header py-2 positions-modal-header">
+                <h5 class="modal-title" id="positionsModalTitle">生效持仓列表</h5>
+                <div class="positions-modal-tools">
+                    <button type="button" class="btn btn-sm btn-outline-primary" id="positionsRefreshBtn" onclick="refreshPositions(event)">
+                        <i class="bi bi-arrow-clockwise"></i>
+                    </button>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+            </div>
+            <div class="modal-body p-3">
+                <div id="positionsLoading" class="text-muted py-3 text-center">加载中...</div>
+                <div id="positionsError" class="alert alert-danger py-2 d-none mb-0"></div>
+                <div id="positionsEmpty" class="positions-empty d-none">暂无生效持仓</div>
+                <div id="positionsTableWrap" class="positions-table-wrap d-none">
+                    <table class="table table-sm table-hover positions-table align-middle">
+                        <thead class="table-light">
+                            <tr>
+                                <th>市场</th>
+                                <th>方向</th>
+                                <th class="text-end">平均买入价格</th>
+                                <th class="text-end">当前价格</th>
+                                <th class="text-end">买入价值</th>
+                                <th class="text-end">当前价值</th>
+                                <th class="text-end">涨幅</th>
+                                <th>事件开始时间</th>
+                                <th>事件状态</th>
+                            </tr>
+                        </thead>
+                        <tbody id="positionsTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_scripts %}
@@ -540,6 +746,10 @@ let currentFollowedItems = [];
 let currentSort = { by: 'position_value', dir: 'desc' };
 let namePrivacyEnabled = false;
 let activeFollowEditCell = null;
+let currentPositionsWallet = '';
+let currentPositionsName = '';
+let currentPositionsItems = [];
+let positionsStatusTimer = null;
 
 function fmtAddr(addr) {
     if (!addr) return '-';
@@ -566,6 +776,142 @@ function maskAccountName(name) {
 
 function displayAccountName(name) {
     return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function normalizeDateInput(value) {
+    if (value == null) return '';
+    let text = String(value).trim();
+    if (!text) return '';
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\+\d{2}$/.test(text)) {
+        text = text.replace(' ', 'T').replace(/\+(\d{2})$/, '+$1:00');
+    } else if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(text)) {
+        text = text.replace(' ', 'T') + 'Z';
+    } else if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\+\d{2}$/.test(text)) {
+        text = text.replace(/\+(\d{2})$/, '+$1:00');
+    }
+    return text;
+}
+
+function parsePositionDate(value) {
+    const normalized = normalizeDateInput(value);
+    if (!normalized) return null;
+    const date = new Date(normalized);
+    return isNaN(date.getTime()) ? null : date;
+}
+
+function fmtDateTimeMinute(t) {
+    const normalized = normalizeDateInput(t);
+    if (!normalized) return '-';
+    const date = new Date(normalized);
+    if (isNaN(date.getTime())) {
+        const text = String(t || '').trim();
+        return text.length >= 16 ? text.slice(0, 16).replace('T', ' ') : text || '-';
+    }
+    const parts = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+    }).formatToParts(date);
+    const map = {};
+    parts.forEach(part => {
+        if (part.type !== 'literal') map[part.type] = part.value;
+    });
+    return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}`;
+}
+
+function formatDurationCN(ms) {
+    if (ms == null || ms < 0) return '-';
+    let total = Math.floor(ms / 1000);
+    const days = Math.floor(total / 86400);
+    total -= days * 86400;
+    const hours = Math.floor(total / 3600);
+    total -= hours * 3600;
+    const minutes = Math.floor(total / 60);
+    const seconds = total - minutes * 60;
+    const parts = [];
+    if (days > 0) parts.push(days + '天');
+    if (hours > 0 || parts.length > 0) parts.push(hours + '时');
+    const minuteSecond = `${minutes}分${String(seconds).padStart(2, '0')}秒`;
+    if (parts.length > 0) {
+        parts.push(minuteSecond);
+        return parts.join(' ');
+    }
+    if (minutes > 0) return minuteSecond;
+    return `${seconds}秒`;
+}
+
+function getPositionStatusMeta(pos, now = new Date()) {
+    const currentPrice = parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? pos?.price ?? pos?.current_value_price ?? NaN);
+    if (!isNaN(currentPrice) && currentPrice < 0.01) {
+        return {
+            state: 'ended',
+            text: '已结束',
+            icon: '',
+            className: 'position-status-ended',
+        };
+    }
+
+    const startDate = parsePositionDate(pos?.eventStartTime || pos?.event_start_time || '');
+    if (!startDate) {
+        return {
+            state: 'unknown',
+            text: '-',
+            icon: '',
+            className: 'position-status-upcoming',
+        };
+    }
+
+    const diff = startDate.getTime() - now.getTime();
+    if (diff > 0) {
+        return {
+            state: 'upcoming',
+            text: '未开始 ' + formatDurationCN(diff),
+            icon: 'bi-hourglass-split',
+            className: 'position-status-upcoming',
+        };
+    }
+
+    return {
+        state: 'live',
+        text: '进行中 ' + formatDurationCN(now.getTime() - startDate.getTime()),
+        icon: 'bi-circle-fill',
+        className: 'position-status-live',
+    };
+}
+
+function renderPositionStatusHtml(pos) {
+    const meta = getPositionStatusMeta(pos);
+    return `<span class="position-status-pill ${meta.className}">
+        ${meta.icon ? `<i class="bi ${meta.icon}"></i>` : ''}
+        <span>${safeText(meta.text)}</span>
+    </span>`;
+}
+
+function updatePositionStatusCells() {
+    document.querySelectorAll('#positionsTableBody .position-status-cell').forEach(cell => {
+        const pos = {
+            eventStartTime: cell.dataset.eventStartTime || '',
+            curPrice: cell.dataset.curPrice || '',
+            current_price: cell.dataset.curPrice || '',
+        };
+        cell.innerHTML = renderPositionStatusHtml(pos);
+    });
+}
+
+function startPositionStatusTimer() {
+    stopPositionStatusTimer();
+    positionsStatusTimer = setInterval(updatePositionStatusCells, 1000);
+}
+
+function stopPositionStatusTimer() {
+    if (positionsStatusTimer) {
+        clearInterval(positionsStatusTimer);
+        positionsStatusTimer = null;
+    }
 }
 
 function setNoteEditingState(cell, editing) {
@@ -841,6 +1187,193 @@ async function copyAccountName(button, event) {
     }
 }
 
+async function copyPositionMarketName(name, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const marketName = String(name || '').trim();
+    if (!marketName) {
+        showStatus('当前市场没有可复制的名称', 'warning', { id: 'copyPositionMarketName' });
+        return;
+    }
+    try {
+        await copyTextToClipboard(marketName);
+        showStatus('已复制市场名称', 'success', { id: 'copyPositionMarketName' });
+    } catch (e) {
+        showStatus('复制失败: ' + e.message, 'danger', { id: 'copyPositionMarketName' });
+    }
+}
+
+function hidePositionPanels() {
+    document.getElementById('positionsLoading').classList.add('d-none');
+    document.getElementById('positionsError').classList.add('d-none');
+    document.getElementById('positionsEmpty').classList.add('d-none');
+    document.getElementById('positionsTableWrap').classList.add('d-none');
+}
+
+function pickPositionText(pos, keys, fallback = '-') {
+    for (const key of keys) {
+        const value = pos?.[key];
+        if (value != null && String(value).trim() !== '') return String(value);
+    }
+    return fallback;
+}
+
+function parseUsdLikeValue(value) {
+    if (value == null || value === '') return null;
+    if (typeof value === 'number') return value;
+    let text = String(value).trim().replace(/^\$/, '').replace(/,/g, '');
+    let mult = 1;
+    const suffix = text.slice(-1).toUpperCase();
+    if (suffix === 'K') {
+        mult = 1000;
+        text = text.slice(0, -1);
+    } else if (suffix === 'M') {
+        mult = 1000000;
+        text = text.slice(0, -1);
+    }
+    const num = parseFloat(text);
+    return isNaN(num) ? null : num * mult;
+}
+
+function pickPositionMoney(pos, keys) {
+    for (const key of keys) {
+        const value = pos?.[key];
+        const parsed = parseUsdLikeValue(value);
+        if (parsed != null) return fmtMoney(parsed);
+    }
+    return '-';
+}
+
+function pickPositionRaw(pos, keys) {
+    for (const key of keys) {
+        const value = pos?.[key];
+        if (value != null && String(value).trim() !== '') return String(value);
+    }
+    return '-';
+}
+
+function renderPositionRows(items) {
+    const tbody = document.getElementById('positionsTableBody');
+    if (!items || items.length === 0) {
+        tbody.innerHTML = '';
+        currentPositionsItems = [];
+        document.getElementById('positionsEmpty').classList.remove('d-none');
+        document.getElementById('positionsTableWrap').classList.add('d-none');
+        return;
+    }
+
+    document.getElementById('positionsEmpty').classList.add('d-none');
+    document.getElementById('positionsTableWrap').classList.remove('d-none');
+    currentPositionsItems = items;
+    tbody.innerHTML = items.map(pos => {
+        const marketRaw = pickPositionText(pos, ['title', 'question', 'market_name', 'marketName', 'asset_name', 'assetName', 'token_name', 'tokenName', 'slug', 'market'], '-');
+        const market = safeText(marketRaw);
+        const marketIcon = String(pos?.icon || pos?.market_icon || pos?.marketIcon || '').trim();
+        const marketSlug = String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
+        const marketUrl = marketSlug ? `https://polymarket.com/zh/event/${encodeURIComponent(marketSlug)}` : 'https://polymarket.com/zh/events';
+        const eventStartRaw = pos?.eventStartTime || pos?.event_start_time || '';
+        const eventStartTime = safeText(fmtDateTimeMinute(eventStartRaw));
+        const direction = safeText(pickPositionText(pos, ['outcome', 'side', 'direction', 'position', 'token_outcome', 'tokenOutcome'], '-'));
+        const avgPrice = safeText(fmtDecimal(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price, 3));
+        const curPrice = safeText(fmtDecimal(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price, 3));
+        const avgPriceNum = parseFloat(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price);
+        const curPriceNum = parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price);
+        const totalBought = parseUsdLikeValue(pos?.totalBought ?? pos?.total_bought ?? pos?.size ?? pos?.quantity ?? pos?.amount ?? pos?.shares);
+        const buyValue = totalBought == null
+            ? '-'
+            : safeText(fmtMoney(totalBought * (avgPriceNum || 0)));
+        const currentValueNum = parseUsdLikeValue(pos?.currentValue ?? pos?.current_value ?? pos?.position_value ?? pos?.value);
+        const currentValue = safeText(currentValueNum == null ? '-' : fmtMoney(currentValueNum));
+        const pnlRatioValue = avgPriceNum == null || curPriceNum == null || avgPriceNum === 0
+            ? null
+            : (curPriceNum - avgPriceNum) / avgPriceNum;
+        const pnlRatio = pnlRatioValue == null ? '-' : fmtPctValue(pnlRatioValue);
+        const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
+        return `<tr>
+            <td>
+                <div class="position-market-cell">
+                    ${marketIcon ? `<img class="position-market-icon" src="${safeText(marketIcon)}" alt="" loading="lazy">` : ''}
+                    <a class="position-market-link" href="${safeText(marketUrl)}" target="_blank" rel="noopener" title="${market}（在 Polymarket 打开）">
+                        <span class="position-title">${market}</span>
+                    </a>
+                    <button type="button" class="copy-profile-btn position-market-copy-btn" title="复制市场名称" onclick="copyPositionMarketName(${JSON.stringify(String(marketRaw || ''))}, event)">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                </div>
+            </td>
+            <td>${direction}</td>
+            <td class="text-end">${avgPrice}</td>
+            <td class="text-end">${curPrice}</td>
+            <td class="text-end">${buyValue}</td>
+            <td class="text-end">${currentValue}</td>
+            <td class="text-end"><span class="${pnlRatioClass}">${safeText(pnlRatio)}</span></td>
+            <td>${eventStartTime}</td>
+            <td class="position-status-cell" data-event-start-time="${safeText(eventStartRaw)}" data-cur-price="${safeText(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? '')}">${renderPositionStatusHtml(pos)}</td>
+        </tr>`;
+    }).join('');
+}
+
+async function viewPositions(wallet, userName, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    currentPositionsWallet = String(wallet || '').trim();
+    currentPositionsName = String(userName || '').trim();
+    const modalEl = document.getElementById('positionsModal');
+    const modal = new bootstrap.Modal(modalEl);
+    document.getElementById('positionsModalTitle').textContent = currentPositionsName ? `${currentPositionsName} 的生效持仓` : '生效持仓列表';
+    modal.show();
+    await loadPositions();
+}
+
+async function loadPositions() {
+    if (!currentPositionsWallet) return;
+    hidePositionPanels();
+    document.getElementById('positionsLoading').classList.remove('d-none');
+
+    try {
+        const resp = await fetch('/api/followed-accounts/positions?wallet=' + encodeURIComponent(currentPositionsWallet));
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载持仓失败');
+        const items = Array.isArray(result.data) ? result.data : [];
+        document.getElementById('positionsLoading').classList.add('d-none');
+        renderPositionRows(items);
+        updatePositionStatusCells();
+        startPositionStatusTimer();
+    } catch (e) {
+        document.getElementById('positionsLoading').classList.add('d-none');
+        const errorBox = document.getElementById('positionsError');
+        errorBox.textContent = '加载持仓失败: ' + e.message;
+        errorBox.classList.remove('d-none');
+    }
+}
+
+async function refreshPositions(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const btn = document.getElementById('positionsRefreshBtn');
+    if (!currentPositionsWallet) return;
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        await loadPositions();
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+    }
+}
+
+document.getElementById('positionsModal').addEventListener('hidden.bs.modal', () => {
+    stopPositionStatusTimer();
+    currentPositionsItems = [];
+});
+
 function fmtDate(t) {
     if (!t) return '-';
     return String(t).slice(0, 10) || '-';
@@ -897,6 +1430,27 @@ function fmtMoney(n) {
     const abs = Math.abs(n);
     if (abs >= 10000) return sign + (abs / 10000).toFixed(2) + '万';
     return sign + abs.toFixed(2);
+}
+
+function fmtDecimal(n, digits = 4) {
+    if (n == null || n === undefined || n === '') return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    return n.toFixed(digits);
+}
+
+function fmtPctValue(n) {
+    if (n == null || n === undefined || n === '') return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    return (n * 100).toFixed(2) + '%';
+}
+
+function positionChangeClass(n) {
+    if (n == null || n === undefined || n === '') return '';
+    n = parseFloat(n);
+    if (isNaN(n)) return '';
+    return n >= 0 ? 'position-rise' : 'position-fall';
 }
 
 function profitClass(n) {
@@ -1097,6 +1651,7 @@ function renderFollowedRows(items) {
                     <span>${idx + 1}</span>
                     <i class="bi bi-chevron-down"></i>
                     <span class="action-menu">
+                        <button type="button" data-account-name="${safeAccountName}" onclick="viewPositions('${safeWallet}', this.dataset.accountName, event)">查看持仓</button>
                         <button type="button" onclick="refreshFollowedAccount('${safeWallet}', event)">刷新</button>
                         <button type="button" onclick="toggleAccountStatus('${safeWallet}', '${nextStatus}', event)">${nextLabel}</button>
                         <button type="button" class="danger" onclick="deleteAccount('${safeWallet}', event)">取消关注</button>

@@ -8,6 +8,10 @@ import threading
 import traceback
 from datetime import datetime
 from typing import Any, Dict, Optional
+from urllib.parse import quote
+import json
+
+import requests
 from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
 
@@ -23,6 +27,7 @@ _position_refresh_lock = threading.Lock()
 _position_refresh_task: Optional[Dict[str, Any]] = None
 _followed_account_refresh_lock = threading.Lock()
 _followed_account_refresh_wallets = set()
+_GAMMA_MARKET_BY_SLUG_API = "https://gamma-api.polymarket.com/markets/slug/"
 """后台任务状态:
 {
     "status": "running" | "done" | "error",
@@ -38,6 +43,94 @@ def init(_templates, _stats_service):
     global templates, stats_service
     templates = _templates
     stats_service = _stats_service
+
+
+def _extract_market_slug(position: Dict[str, Any]) -> str:
+    return str(
+        position.get("eventSlug")
+        or position.get("event_slug")
+        or position.get("slug")
+        or ""
+    ).strip()
+
+
+def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
+    slug = str(slug or "").strip()
+    if not slug:
+        return None
+    try:
+        resp = requests.get(
+            _GAMMA_MARKET_BY_SLUG_API + quote(slug, safe=""),
+            timeout=20,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        if isinstance(data, list):
+            data = data[0] if data else {}
+        if not isinstance(data, dict):
+            return None
+        event_start_time = str(data.get("eventStartTime") or "").strip()
+        if not event_start_time:
+            event_start_time = str(data.get("gameStartTime") or "").strip()
+        return {
+            "market_slug": slug,
+            "market_id": str(data.get("id") or data.get("market_id") or "").strip(),
+            "title": str(data.get("title") or "").strip(),
+            "event_start_time": event_start_time,
+            "raw_data": data,
+        }
+    except Exception as exc:
+        print(f"Fetch market meta failed: {slug} {exc}")
+        return None
+
+
+def _attach_market_meta_to_positions(db, positions: list) -> list:
+    if not positions:
+        return positions or []
+
+    slugs = []
+    for pos in positions:
+        slug = _extract_market_slug(pos)
+        if slug and slug not in slugs:
+            slugs.append(slug)
+
+    meta_map = db.get_position_market_meta_map(slugs) if slugs else {}
+    missing_slugs = []
+    for slug in slugs:
+        meta = meta_map.get(slug) or {}
+        if not meta.get("event_start_time"):
+            missing_slugs.append(slug)
+
+    for slug in missing_slugs:
+        meta = _fetch_market_static_meta(slug)
+        if meta:
+            db.upsert_position_market_meta(meta)
+            meta_map[slug] = meta
+
+    enriched = []
+    for pos in positions:
+        item = dict(pos)
+        slug = _extract_market_slug(item)
+        meta = meta_map.get(slug)
+        if meta:
+            if not item.get("title") and meta.get("title"):
+                item["title"] = meta.get("title")
+            start_time = meta.get("event_start_time") or ""
+            if start_time:
+                item["eventStartTime"] = start_time
+            raw_data = meta.get("raw_data")
+            if raw_data:
+                try:
+                    raw_obj = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
+                except Exception:
+                    raw_obj = {}
+                if isinstance(raw_obj, dict):
+                    icon = str(raw_obj.get("icon") or "").strip()
+                    if icon and not item.get("icon"):
+                        item["icon"] = icon
+            item["marketSlug"] = slug
+        enriched.append(item)
+    return enriched
 
 
 @router.get("/leaderboard-tracker", tags=["leaderboard_tracker"])
@@ -759,6 +852,26 @@ async def followed_accounts_refresh(wallet: str = Query(..., description="钱包
             status_code = int(result.get("http_status") or 500)
             return JSONResponse(status_code=status_code, content=result)
         return result
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.get("/api/followed-accounts/positions", tags=["followed_accounts"])
+async def followed_accounts_positions(wallet: str = Query(..., description="钱包地址 0x...")):
+    """查询指定关注账号的生效持仓列表。"""
+    try:
+        from scripts.collect_leaderboard import _fetch_active_positions
+        from src.utils.database import Database
+
+        wallet = (wallet or "").strip().lower()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+
+        positions = _fetch_active_positions(wallet)
+        db = Database()
+        enriched_positions = _attach_market_meta_to_positions(db, positions or [])
+        return {"code": 0, "data": enriched_positions}
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
