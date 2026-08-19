@@ -83,6 +83,15 @@
         vertical-align: middle;
         white-space: nowrap;
     }
+    .follow-table tbody tr.follow-row-selected > td {
+        background-color: #fff3cd !important;
+    }
+    .follow-table tbody tr.follow-row-selected:hover > td {
+        background-color: #ffe8a3 !important;
+    }
+    .follow-table tbody tr.follow-row-selected > td:first-child {
+        box-shadow: inset 4px 0 0 #f59f00;
+    }
     .filter-row th {
         background: #fff;
         border-bottom: 1px solid #dfe5ee;
@@ -602,6 +611,7 @@ let currentFollowedItems = [];
 let currentSort = { by: 'position_value', dir: 'desc' };
 let namePrivacyEnabled = false;
 let activeFollowEditCell = null;
+let selectedFollowedWallet = '';
 
 function fmtAddr(addr) {
     if (!addr) return '-';
@@ -634,6 +644,17 @@ function maskAccountName(name) {
 
 function displayAccountName(name) {
     return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function applyFollowedRowSelection() {
+    document.querySelectorAll('#followTableBody tr[data-wallet]').forEach(row => {
+        row.classList.toggle('follow-row-selected', String(row.dataset.wallet || '').toLowerCase() === selectedFollowedWallet);
+    });
+}
+
+function selectFollowedRow(wallet) {
+    selectedFollowedWallet = String(wallet || '').toLowerCase();
+    applyFollowedRowSelection();
 }
 
 function setNoteEditingState(cell, editing) {
@@ -1011,7 +1032,7 @@ function renderNoteCell(wallet, note) {
         <div class="note-cell-editor" data-edit-kind="note" data-wallet="${safeWallet}" data-original-note="${safeNoteValue}">
             <span class="note-view note-text" title="${safeNoteDisplay}">${safeNoteDisplay}</span>
             <input type="text" class="form-control form-control-sm note-input d-none" value="${safeNoteValue}" placeholder="备注" onkeydown="handleNoteInputKeydown(this, event)">
-            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn" title="编辑" aria-label="编辑" onclick="toggleNoteEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
+            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn" title="编辑" aria-label="编辑" onclick="selectFollowedRow('${safeWallet}'); toggleNoteEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
         </div>
     </td>`;
 }
@@ -1025,7 +1046,7 @@ function renderAlertThresholdCell(wallet, alertThreshold) {
         <div class="threshold-cell-editor" data-edit-kind="threshold" data-wallet="${safeWallet}" data-original-threshold="${safeValue}">
             <span class="threshold-view note-text" title="${safeDisplay}">${safeDisplay}</span>
             <input type="number" class="form-control form-control-sm threshold-input d-none" value="${safeValue}" placeholder="告警阈值" min="0" step="0.01" onkeydown="handleThresholdInputKeydown(this, event)">
-            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn threshold-edit-btn" title="编辑" aria-label="编辑" onclick="toggleAlertThresholdEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
+            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn threshold-edit-btn" title="编辑" aria-label="编辑" onclick="selectFollowedRow('${safeWallet}'); toggleAlertThresholdEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
         </div>
     </td>`;
 }
@@ -1161,23 +1182,24 @@ function renderFollowedRows(items) {
             : '<span class="follow-avatar"></span>';
         const nextStatus = item.status === 'disabled' ? 'enabled' : 'disabled';
         const nextLabel = item.status === 'disabled' ? '启用' : '停用';
-        return `<tr>
+        const selectedClass = wallet && String(wallet).toLowerCase() === selectedFollowedWallet ? 'follow-row-selected' : '';
+        return `<tr data-wallet="${safeWallet}" class="${selectedClass}" onclick="selectFollowedRow('${safeWallet}')">
             <td>
                 <span class="action-number" title="账号操作">
                     <span>${idx + 1}</span>
                     <i class="bi bi-chevron-down"></i>
                     <span class="action-menu">
-                        <button type="button" onclick="toggleAccountStatus('${safeWallet}', '${nextStatus}', event)">${nextLabel}</button>
-                        <button type="button" class="danger" onclick="deleteAccount('${safeWallet}', event)">取消关注</button>
+                        <button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', '${nextStatus}', event)">${nextLabel}</button>
+                        <button type="button" class="danger" onclick="selectFollowedRow('${safeWallet}'); deleteAccount('${safeWallet}', event)">取消关注</button>
                     </span>
                 </span>
             </td>
             <td>
                 <span class="follow-op-cell">
-                    <button type="button" class="follow-op-btn follow-op-refresh-btn" title="获取实时数据" aria-label="获取实时数据" onclick="refreshFollowedAccount('${safeWallet}', event)">
+                    <button type="button" class="follow-op-btn follow-op-refresh-btn" title="获取实时数据" aria-label="获取实时数据" onclick="selectFollowedRow('${safeWallet}'); refreshFollowedAccount('${safeWallet}', event)">
                         <i class="bi bi-arrow-clockwise"></i>
                     </button>
-                    <button type="button" class="follow-op-btn follow-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="viewPositions('${safeWallet}', this.dataset.accountName, event)">
+                    <button type="button" class="follow-op-btn follow-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); viewPositions('${safeWallet}', this.dataset.accountName, event)">
                         持
                     </button>
                 </span>
@@ -1189,10 +1211,10 @@ function renderFollowedRows(items) {
                         ${avatar}
                         <span class="follow-name">${safeName}</span>
                     </a>
-                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${safeWallet}', event)">
+                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="selectFollowedRow('${safeWallet}'); copyProfileUrl('${safeWallet}', event)">
                         <i class="bi bi-copy"></i>
                     </button>
-                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="copyAccountName(this, event)">
+                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); copyAccountName(this, event)">
                         <i class="bi bi-at"></i>
                     </button>
                 </span>

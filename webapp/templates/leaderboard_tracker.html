@@ -107,6 +107,15 @@
         vertical-align: middle;
         white-space: nowrap;
     }
+    .tracker-table tbody tr.tracker-row-selected > td {
+        background-color: #fff3cd !important;
+    }
+    .tracker-table tbody tr.tracker-row-selected:hover > td {
+        background-color: #ffe8a3 !important;
+    }
+    .tracker-table tbody tr.tracker-row-selected > td:first-child {
+        box-shadow: inset 4px 0 0 #f59f00;
+    }
     .filter-row th {
         background: #fff;
         border-bottom: 1px solid #dfe5ee;
@@ -268,6 +277,11 @@
         border-color: #fde68a;
         background: #fff7db;
         color: #facc15;
+    }
+    .tracker-op-star-btn.is-followed:hover {
+        border-color: #b91c1c;
+        background: #b91c1c;
+        color: #fff;
     }
     .user-link {
         font-size: 0.8rem;
@@ -846,6 +860,7 @@ let currentSort = { by: 'day_roi', dir: 'desc' };
 let currentTrackerItems = [];
 let currentTrackerDataDate = '';
 let namePrivacyEnabled = false;
+let selectedTrackerWallet = '';
 const roiHeaderLabels = {
     dayRoiHeaderText: ['日ROI', 'r**'],
     weekRoiHeaderText: ['周ROI', 'z**'],
@@ -879,6 +894,17 @@ function maskAccountName(name) {
 
 function displayAccountName(name) {
     return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function applyTrackerRowSelection() {
+    document.querySelectorAll('#tableBody tr[data-wallet]').forEach(row => {
+        row.classList.toggle('tracker-row-selected', String(row.dataset.wallet || '').toLowerCase() === selectedTrackerWallet);
+    });
+}
+
+function selectTrackerRow(wallet) {
+    selectedTrackerWallet = String(wallet || '').toLowerCase();
+    applyTrackerRowSelection();
 }
 
 function updatePrivacyHeaders() {
@@ -1295,30 +1321,31 @@ function renderTrackerRows(items) {
             ? `<img class="tracker-avatar" src="${safeText(item.profile_image)}" alt="">`
             : '<span class="tracker-avatar"></span>';
         const followStarButton = item.is_followed
-            ? `<button type="button" class="tracker-op-btn tracker-op-star-btn is-followed" title="已关注" aria-label="已关注" onclick="event.preventDefault(); event.stopPropagation();">
+            ? `<button type="button" class="tracker-op-btn tracker-op-star-btn is-followed" title="取消关注" aria-label="取消关注" onclick="selectTrackerRow('${safeWallet}'); removeFollowAccount('${safeWallet}', event)">
                     <i class="bi bi-star-fill"></i>
                 </button>`
-            : `<button type="button" class="tracker-op-btn tracker-op-star-btn" title="加入关注账号" aria-label="加入关注账号" onclick="addFollowAccount('${safeWallet}', event)">
+            : `<button type="button" class="tracker-op-btn tracker-op-star-btn" title="加入关注账号" aria-label="加入关注账号" onclick="selectTrackerRow('${safeWallet}'); addFollowAccount('${safeWallet}', event)">
                     <i class="bi bi-star"></i>
                 </button>`;
-        html += `<tr>
+        const selectedClass = item.proxy_wallet && String(item.proxy_wallet).toLowerCase() === selectedTrackerWallet ? 'tracker-row-selected' : '';
+        html += `<tr data-wallet="${safeWallet}" class="${selectedClass}" onclick="selectTrackerRow('${safeWallet}')">
             <td class="text-center">${idx + 1}</td>
             <td>
                 <span class="tracker-op-cell">
-                    <button type="button" class="tracker-op-btn tracker-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="viewPositions('${safeWallet}', this.dataset.accountName, event)">持</button>
+                    <button type="button" class="tracker-op-btn tracker-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="selectTrackerRow('${safeWallet}'); viewPositions('${safeWallet}', this.dataset.accountName, event)">持</button>
                     ${followStarButton}
                 </span>
             </td>
             <td class="name-col">
                 <span class="account-name-wrap">
-                    <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）" onclick="handleTrackerNameClick('${safeWallet}')">
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）" onclick="selectTrackerRow('${safeWallet}'); handleTrackerNameClick('${safeWallet}')">
                         ${avatarHtml}
                         <span class="user-link">${safeName}</span>
                     </a>
-                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="copyProfileUrl('${safeWallet}', event)">
+                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="selectTrackerRow('${safeWallet}'); copyProfileUrl('${safeWallet}', event)">
                         <i class="bi bi-copy"></i>
                     </button>
-                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="copyAccountName(this, event)">
+                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="selectTrackerRow('${safeWallet}'); copyAccountName(this, event)">
                         <i class="bi bi-at"></i>
                     </button>
                 </span>
@@ -1536,6 +1563,29 @@ async function addFollowAccount(wallet, event) {
         renderTrackerRows(currentTrackerItems);
     } catch (e) {
         alert('加入关注账号失败: ' + e.message);
+    }
+}
+
+async function removeFollowAccount(wallet, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    if (!confirm('确定取消关注这个账号吗？')) return;
+    try {
+        const resp = await fetch('/api/followed-accounts/delete?wallet=' + encodeURIComponent(wallet), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '取消关注失败');
+
+        showTrackerStatus(result.msg || '已取消关注', 'success', { id: 'followStatus' });
+        currentTrackerItems.forEach(item => {
+            if (String(item.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase()) {
+                item.is_followed = 0;
+            }
+        });
+        renderTrackerRows(currentTrackerItems);
+    } catch (e) {
+        alert('取消关注失败: ' + e.message);
     }
 }
 
