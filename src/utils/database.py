@@ -338,8 +338,68 @@ class Database:
             ON followed_position_value_history(proxy_wallet, created_at DESC)
         """)
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS polymarket_order_attempts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                market_title TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                token_id TEXT DEFAULT '',
+                side TEXT DEFAULT '',
+                order_kind TEXT DEFAULT '',
+                order_type TEXT DEFAULT '',
+                amount_usdc REAL DEFAULT 0,
+                price REAL,
+                size REAL,
+                status TEXT DEFAULT '',
+                order_id TEXT DEFAULT '',
+                error_msg TEXT DEFAULT '',
+                request_data TEXT DEFAULT '{}',
+                response_data TEXT DEFAULT '{}',
+                created_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_polymarket_order_attempts_created
+            ON polymarket_order_attempts(created_at DESC)
+        """)
+
         conn.commit()
         conn.close()
+
+    def insert_polymarket_order_attempt(self, record: Dict[str, Any]) -> int:
+        """保存 Polymarket 下单尝试记录，不包含私钥等敏感信息。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO polymarket_order_attempts (
+                    market_title, outcome, token_id, side, order_kind, order_type,
+                    amount_usdc, price, size, status, order_id, error_msg,
+                    request_data, response_data, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            """, (
+                record.get("market_title", "") or "",
+                record.get("outcome", "") or "",
+                record.get("token_id", "") or "",
+                record.get("side", "") or "",
+                record.get("order_kind", "") or "",
+                record.get("order_type", "") or "",
+                float(record.get("amount_usdc", 0) or 0),
+                record.get("price"),
+                record.get("size"),
+                record.get("status", "") or "",
+                record.get("order_id", "") or "",
+                record.get("error_msg", "") or "",
+                json.dumps(record.get("request_data", {}), ensure_ascii=False),
+                json.dumps(record.get("response_data", {}), ensure_ascii=False),
+            ))
+            conn.commit()
+            return int(cursor.lastrowid or 0)
+        except Exception as e:
+            print(f"Insert polymarket order attempt error: {e}")
+            return 0
+        finally:
+            conn.close()
 
     def insert_event(self, event: Dict[str, Any]) -> bool:
         """插入或更新赛事"""

@@ -65,6 +65,7 @@
         border-color: #e7eaf0;
     }
     .follow-table col.col-rank { width: 46px; }
+    .follow-table col.col-op { width: 92px; }
     .follow-table col.col-status { width: 76px; }
     .follow-table col.col-name { width: 220px; }
     .follow-table col.col-source { width: 96px; }
@@ -201,13 +202,69 @@
         background: #8f1522;
         color: #fff;
     }
+    .follow-op-cell {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.32rem;
+        min-width: 0;
+        width: 100%;
+    }
+    .follow-op-btn {
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid #d9e3f0;
+        border-radius: 8px;
+        background: #fff;
+        color: #475569;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
+    .follow-op-btn:hover {
+        transform: translateY(-1px);
+        border-color: #00317c;
+        color: #fff;
+        background: #003b95;
+    }
+    .follow-op-btn:focus-visible {
+        outline: 2px solid rgba(0, 59, 149, 0.28);
+        outline-offset: 1px;
+    }
+    .follow-op-refresh-btn i {
+        font-size: 0.9rem;
+        line-height: 1;
+    }
+    .follow-op-hold-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        font-size: 0.9rem;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: 0;
+        background: #fff7db;
+        box-shadow: none;
+        color: #8a5a00;
+    }
+    .follow-op-hold-btn:hover {
+        background: #f3dc96;
+        color: #fff;
+    }
     .positions-table-wrap {
-        max-height: 58vh;
+        max-height: 100%;
         overflow: auto;
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
     }
     .positions-table {
         width: 100%;
-        min-width: 0;
+        min-width: 1260px;
         table-layout: fixed;
         margin-bottom: 0;
         font-size: 0.82rem;
@@ -220,32 +277,34 @@
         line-height: 1.35;
     }
     .positions-table th:nth-child(1),
-    .positions-table td:nth-child(1) { width: 20%; }
+    .positions-table td:nth-child(1) { width: 6%; }
     .positions-table th:nth-child(2),
-    .positions-table td:nth-child(2) {
-        width: 20ch;
-        min-width: 20ch;
+    .positions-table td:nth-child(2) { width: 20%; }
+    .positions-table th:nth-child(3),
+    .positions-table td:nth-child(3) {
+        width: 12ch;
+        min-width: 12ch;
         text-align: right;
         white-space: normal;
         overflow-wrap: anywhere;
         word-break: break-word;
     }
-    .positions-table th:nth-child(3),
-    .positions-table td:nth-child(3) { width: 8%; }
     .positions-table th:nth-child(4),
-    .positions-table td:nth-child(4) { width: 7%; }
+    .positions-table td:nth-child(4) { width: 8%; }
     .positions-table th:nth-child(5),
     .positions-table td:nth-child(5) { width: 7%; }
     .positions-table th:nth-child(6),
-    .positions-table td:nth-child(6) { width: 7%; }
+    .positions-table td:nth-child(6) { width: 8%; }
     .positions-table th:nth-child(7),
-    .positions-table td:nth-child(7) { width: 8%; }
+    .positions-table td:nth-child(7) { width: 7%; }
     .positions-table th:nth-child(8),
-    .positions-table td:nth-child(8) { width: 9%; }
+    .positions-table td:nth-child(8) { width: 8%; }
     .positions-table th:nth-child(9),
-    .positions-table td:nth-child(9) { width: 6%; }
-    .positions-table th:nth-child(1),
-    .positions-table td:nth-child(1) {
+    .positions-table td:nth-child(9) { width: 9%; }
+    .positions-table th:nth-child(10),
+    .positions-table td:nth-child(10) { width: 6%; }
+    .positions-table th:nth-child(2),
+    .positions-table td:nth-child(2) {
         white-space: normal;
         overflow-wrap: anywhere;
     }
@@ -263,18 +322,197 @@
         text-align: center;
         padding: 1.35rem 0.5rem;
     }
-    .positions-modal-dialog {
-        max-width: min(1500px, 92vw);
-        margin: 1.25rem auto;
+    .offcanvas.positions-offcanvas.offcanvas-end {
+        --bs-offcanvas-width: min(86vw, 1280px);
+        width: var(--bs-offcanvas-width);
     }
-    .positions-modal-header {
+    .positions-offcanvas .offcanvas-body {
+        display: flex;
+        flex-direction: column;
+        gap: 0.6rem;
+        min-height: 0;
+        overflow: hidden;
+        padding: 0.85rem;
+    }
+    .position-order-panel {
+        display: none;
+        border: 1px solid #dfe5ee;
+        border-radius: 8px;
+        background: #fff;
+        padding: 0.75rem;
+        gap: 0.65rem;
+        flex: 0 0 auto;
+        width: min(100%, 520px);
+        max-width: 520px;
+        align-self: flex-start;
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    }
+    .position-order-panel.active {
+        display: flex;
+        flex-direction: column;
+    }
+    .position-order-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+    .position-order-title {
+        font-size: 0.92rem;
+        font-weight: 700;
+        color: #1f2937;
+        line-height: 1.25;
+    }
+    .position-order-subtitle {
+        font-size: 0.84rem;
+        color: #0f172a;
+        margin-top: 0.15rem;
+        font-weight: 700;
+        word-break: break-word;
+    }
+    .position-order-overview {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.75rem;
+        align-items: stretch;
+    }
+    .position-order-direction-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 0.22rem 0.5rem;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #334155;
+        font-size: 0.76rem;
+        font-weight: 700;
+    }
+    .position-order-current-box {
+        display: inline-flex;
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        gap: 0.12rem;
+        min-width: 0;
+        padding: 0.58rem 0.7rem;
+        border-radius: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+    }
+    .position-order-current-box .label {
+        font-size: 0.7rem;
+        color: #64748b;
+    }
+    .position-order-current-box .value {
+        font-size: 1.32rem;
+        font-weight: 800;
+        color: #0d6efd;
+        line-height: 1.1;
+    }
+    .position-order-input-strong {
+        padding: 0.62rem 0.7rem;
+        border-radius: 8px;
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+    }
+    .position-order-input-strong .form-label {
+        color: #0f172a;
+        font-weight: 700;
+    }
+    .position-order-input-strong .form-control {
+        min-height: 40px;
+        font-size: 1.05rem;
+        font-weight: 800;
+        color: #0f172a;
+        background: #fff;
+    }
+    .position-order-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem 0.65rem;
+        align-items: end;
+    }
+    .position-order-span-2 {
+        grid-column: 1 / -1;
+    }
+    .position-order-grid .form-label {
+        font-size: 0.72rem;
+        margin-bottom: 0.18rem;
+        color: #475569;
+    }
+    .position-order-grid .form-control,
+    .position-order-grid .form-select {
+        min-height: 30px;
+        padding: 0.18rem 0.35rem;
+        font-size: 0.78rem;
+        border-radius: 6px;
+    }
+    .position-order-radio-row {
+        display: flex;
+        gap: 0.45rem;
+        flex-wrap: wrap;
+    }
+    .position-order-radio {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.3rem;
+        padding: 0.28rem 0.5rem;
+        border: 1px solid #dfe5ee;
+        border-radius: 999px;
+        background: #f8fafc;
+        cursor: pointer;
+        font-size: 0.78rem;
+    }
+    .position-order-radio input {
+        margin: 0;
+    }
+    .position-order-summary {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.4rem 0.75rem;
+        font-size: 0.76rem;
+        color: #475569;
+    }
+    .position-order-summary .item {
+        border: 1px solid #e2e8f0;
+        border-radius: 6px;
+        padding: 0.46rem 0.55rem;
+        background: #fff;
+        min-width: 0;
+    }
+    .position-order-summary .item.primary {
+        background: #eefcf4;
+        border-color: #bfe8ce;
+    }
+    .position-order-summary .label {
+        display: block;
+        color: #64748b;
+        font-size: 0.68rem;
+        margin-bottom: 0.08rem;
+    }
+    .position-order-summary .value {
+        display: block;
+        color: #1f2937;
+        font-weight: 800;
+        overflow-wrap: anywhere;
+    }
+    .position-order-summary .item.primary .value {
+        color: #198754;
+        font-size: 1.08rem;
+    }
+    .position-order-note {
+        font-size: 0.74rem;
+        color: #64748b;
+        line-height: 1.35;
+    }
+    .positions-offcanvas-header {
         gap: 0.75rem;
     }
-    .positions-modal-tools {
+    .positions-offcanvas-tools {
         display: inline-flex;
         align-items: center;
         gap: 0.5rem;
         margin-left: auto;
+        flex: 0 0 auto;
     }
     .position-title {
         width: auto;
@@ -349,6 +587,23 @@
     }
     .position-status-ended i {
         display: none;
+    }
+    .follow-op-trade-btn {
+        width: 52px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid #cfe2ff;
+        border-radius: 8px;
+        background: #eff6ff;
+        color: #0d6efd;
+        font-size: 0.78rem;
+        font-weight: 700;
+        line-height: 1;
+    }
+    .follow-op-trade-btn:hover {
+        background: #003b95;
+        border-color: #00317c;
+        color: #fff;
     }
     .position-rise {
         color: #198754;
@@ -553,6 +808,7 @@
         <table class="table table-hover align-middle follow-table">
             <colgroup>
                 <col class="col-rank">
+                <col class="col-op">
                 <col class="col-status">
                 <col class="col-name">
                 <col class="col-note">
@@ -576,6 +832,7 @@
             </colgroup>
             <thead>
                 <tr class="filter-row">
+                    <th></th>
                     <th></th>
                     <th>
                         <div class="single-filter">
@@ -640,6 +897,7 @@
                 </tr>
                 <tr class="header-row">
                     <th>#</th>
+                    <th>操作</th>
                     <th class="sortable" onclick="sortBy('status')">状态 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-status"></i></th>
                     <th class="sortable name-col" onclick="sortBy('user_name')">用户名 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-user_name"></i></th>
                     <th class="sortable" onclick="sortBy('note')">备注 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-note"></i></th>
@@ -670,7 +928,7 @@
                 </tr>
             </thead>
             <tbody id="followTableBody">
-                <tr><td colspan="21" class="text-center text-muted py-4">加载中...</td></tr>
+                <tr><td colspan="22" class="text-center text-muted py-4">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -700,41 +958,86 @@
     </div>
 </div>
 
-<div class="modal fade" id="positionsModal" tabindex="-1" aria-hidden="true">
-    <div class="modal-dialog modal-dialog-scrollable positions-modal-dialog">
-        <div class="modal-content">
-            <div class="modal-header py-2 positions-modal-header">
-                <h5 class="modal-title" id="positionsModalTitle">生效持仓列表</h5>
-                <div class="positions-modal-tools">
-                    <button type="button" class="btn btn-sm btn-outline-primary" id="positionsRefreshBtn" onclick="refreshPositions(event)">
-                        <i class="bi bi-arrow-clockwise"></i>
-                    </button>
-                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+<div class="offcanvas offcanvas-end positions-offcanvas" tabindex="-1" id="positionsModal" aria-labelledby="positionsModalTitle">
+    <div class="offcanvas-header py-2 positions-offcanvas-header">
+        <h5 class="offcanvas-title" id="positionsModalTitle">生效持仓列表</h5>
+        <div class="positions-offcanvas-tools">
+            <button type="button" class="btn btn-sm btn-outline-primary" id="positionsRefreshBtn" onclick="refreshPositions(event)">
+                <i class="bi bi-arrow-clockwise"></i>
+            </button>
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+    </div>
+    <div class="offcanvas-body">
+        <div id="positionOrderPanel" class="position-order-panel">
+            <div class="position-order-head">
+                <div>
+                    <div class="position-order-title">下单</div>
+                    <div class="position-order-subtitle" id="positionOrderMarketMeta">请选择一条持仓记录</div>
+                </div>
+                <button type="button" class="btn-close" aria-label="关闭" onclick="closePositionOrderPanel()"></button>
+            </div>
+            <div class="position-order-overview">
+                <span class="position-order-direction-pill" id="positionOrderOutcomeDisplay">-</span>
+                <div class="position-order-current-box">
+                    <span class="label">当前价格</span>
+                    <span class="value" id="positionOrderCurrentPriceDisplay">-</span>
                 </div>
             </div>
-            <div class="modal-body p-3">
-                <div id="positionsLoading" class="text-muted py-3 text-center">加载中...</div>
-                <div id="positionsError" class="alert alert-danger py-2 d-none mb-0"></div>
-                <div id="positionsEmpty" class="positions-empty d-none">暂无生效持仓</div>
-                <div id="positionsTableWrap" class="positions-table-wrap d-none">
-                    <table class="table table-sm table-hover positions-table align-middle">
-                        <thead class="table-light">
-                            <tr>
-                                <th>市场</th>
-                                <th>方向</th>
-                                <th class="text-end">平均买入价格</th>
-                                <th class="text-end">当前价格</th>
-                                <th class="text-end">买入价值</th>
-                                <th class="text-end">当前价值</th>
-                                <th class="text-end">涨幅</th>
-                                <th>事件开始时间</th>
-                                <th>事件状态</th>
-                            </tr>
-                        </thead>
-                        <tbody id="positionsTableBody"></tbody>
-                    </table>
+            <div class="position-order-grid">
+                <div class="position-order-span-2">
+                    <label class="form-label">订单类型</label>
+                    <div class="position-order-radio-row">
+                        <label class="position-order-radio">
+                            <input type="radio" name="positionOrderKind" value="limit" checked onchange="syncOrderPanelMode(true)">
+                            限价
+                        </label>
+                        <label class="position-order-radio">
+                            <input type="radio" name="positionOrderKind" value="market" onchange="syncOrderPanelMode(true)">
+                            盘口
+                        </label>
+                    </div>
+                </div>
+                <div class="position-order-input-strong">
+                    <label class="form-label">投入金额（USDC）</label>
+                    <input type="number" class="form-control" id="positionOrderAmount" min="0" step="0.01" placeholder="例如 50" oninput="scheduleOrderPreview()" onkeydown="if(event.key==='Enter'){event.preventDefault(); previewSelectedOrder()}">
+                </div>
+                <div id="positionOrderPriceWrap">
+                    <label class="form-label">限价</label>
+                    <input type="number" class="form-control" id="positionOrderPrice" min="0" step="0.0001" placeholder="例如 0.56" oninput="scheduleOrderPreview()" onkeydown="if(event.key==='Enter'){event.preventDefault(); previewSelectedOrder()}">
                 </div>
             </div>
+            <div class="position-order-summary">
+                <div class="item primary"><span class="label">预计赢取</span><span class="value" id="positionOrderPreviewWin">-</span></div>
+                <div class="item"><span class="label">预估成交价</span><span class="value" id="positionOrderEstimatedPrice">-</span></div>
+            </div>
+            <div class="position-order-note" id="positionOrderWarnings">输入金额后自动预估。</div>
+            <div class="d-flex align-items-center justify-content-start gap-2 flex-wrap">
+                <span class="position-order-note" id="positionOrderPreviewStatus"></span>
+                <button type="button" class="btn btn-sm btn-primary" id="positionOrderSubmitBtn" onclick="submitSelectedOrder()">确认下单</button>
+            </div>
+        </div>
+        <div id="positionsLoading" class="text-muted py-3 text-center">加载中...</div>
+        <div id="positionsError" class="alert alert-danger py-2 d-none mb-0"></div>
+        <div id="positionsEmpty" class="positions-empty d-none">暂无生效持仓</div>
+        <div id="positionsTableWrap" class="positions-table-wrap d-none">
+            <table class="table table-sm table-hover positions-table align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th>操作</th>
+                        <th>市场</th>
+                        <th>方向</th>
+                        <th class="text-end">平均买入价格</th>
+                        <th class="text-end">当前价格</th>
+                        <th class="text-end">涨幅</th>
+                        <th class="text-end">买入价值</th>
+                        <th class="text-end">当前价值</th>
+                        <th>事件状态</th>
+                        <th>事件开始时间</th>
+                    </tr>
+                </thead>
+                <tbody id="positionsTableBody"></tbody>
+            </table>
         </div>
     </div>
 </div>
@@ -750,10 +1053,19 @@ let currentPositionsWallet = '';
 let currentPositionsName = '';
 let currentPositionsItems = [];
 let positionsStatusTimer = null;
+let selectedOrderPosition = null;
+let selectedOrderPreview = null;
+let orderPreviewTimer = null;
 
 function fmtAddr(addr) {
     if (!addr) return '-';
     return addr.slice(0, 6) + '...' + addr.slice(-4);
+}
+
+function shortToken(token) {
+    const text = String(token || '').trim();
+    if (!text) return '-';
+    return text.length <= 14 ? text : text.slice(0, 8) + '...' + text.slice(-6);
 }
 
 function safeText(v) {
@@ -1210,6 +1522,7 @@ function hidePositionPanels() {
     document.getElementById('positionsError').classList.add('d-none');
     document.getElementById('positionsEmpty').classList.add('d-none');
     document.getElementById('positionsTableWrap').classList.add('d-none');
+    closePositionOrderPanel();
 }
 
 function pickPositionText(pos, keys, fallback = '-') {
@@ -1267,7 +1580,7 @@ function renderPositionRows(items) {
     document.getElementById('positionsEmpty').classList.add('d-none');
     document.getElementById('positionsTableWrap').classList.remove('d-none');
     currentPositionsItems = items;
-    tbody.innerHTML = items.map(pos => {
+    tbody.innerHTML = items.map((pos, idx) => {
         const marketRaw = pickPositionText(pos, ['title', 'question', 'market_name', 'marketName', 'asset_name', 'assetName', 'token_name', 'tokenName', 'slug', 'market'], '-');
         const market = safeText(marketRaw);
         const marketIcon = String(pos?.icon || pos?.market_icon || pos?.marketIcon || '').trim();
@@ -1293,6 +1606,9 @@ function renderPositionRows(items) {
         const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
         return `<tr>
             <td>
+                <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
+            </td>
+            <td>
                 <div class="position-market-cell">
                     ${marketIcon ? `<img class="position-market-icon" src="${safeText(marketIcon)}" alt="" loading="lazy">` : ''}
                     <a class="position-market-link" href="${safeText(marketUrl)}" target="_blank" rel="noopener" title="${market}（在 Polymarket 打开）">
@@ -1306,13 +1622,167 @@ function renderPositionRows(items) {
             <td>${direction}</td>
             <td class="text-end">${avgPrice}</td>
             <td class="text-end">${curPrice}</td>
+            <td class="text-end"><span class="${pnlRatioClass}">${safeText(pnlRatio)}</span></td>
             <td class="text-end">${buyValue}</td>
             <td class="text-end">${currentValue}</td>
-            <td class="text-end"><span class="${pnlRatioClass}">${safeText(pnlRatio)}</span></td>
-            <td>${eventStartTime}</td>
             <td class="position-status-cell" data-event-start-time="${safeText(eventStartRaw)}" data-cur-price="${safeText(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? '')}">${renderPositionStatusHtml(pos)}</td>
+            <td>${eventStartTime}</td>
         </tr>`;
     }).join('');
+}
+
+function getSelectedOrderKind() {
+    const checked = document.querySelector('input[name="positionOrderKind"]:checked');
+    return checked ? checked.value : 'limit';
+}
+
+function getPositionRowData(index) {
+    const idx = Number(index);
+    if (isNaN(idx) || idx < 0 || idx >= currentPositionsItems.length) return null;
+    return currentPositionsItems[idx] || null;
+}
+
+function fillOrderPanelFromPosition(pos) {
+    if (!pos) return;
+    const marketRaw = pickPositionText(pos, ['title', 'question', 'market_name', 'marketName', 'asset_name', 'assetName', 'token_name', 'tokenName', 'slug', 'market'], '-');
+    const marketTitle = String(marketRaw || '-');
+    const outcome = pickPositionText(pos, ['outcome', 'side', 'direction', 'position', 'token_outcome', 'tokenOutcome'], '-');
+    const tokenId = String(pos?.asset || pos?.token_id || pos?.tokenId || pos?.clob_token_id || '').trim();
+    const currentPrice = parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? NaN);
+    document.getElementById('positionOrderMarketMeta').textContent = marketTitle;
+    document.getElementById('positionOrderOutcomeDisplay').textContent = outcome || '-';
+    document.getElementById('positionOrderCurrentPriceDisplay').textContent = isNaN(currentPrice) ? '-' : fmtDecimal(currentPrice, 3);
+    document.getElementById('positionOrderPanel').dataset.tokenId = tokenId;
+    selectedOrderPosition = pos;
+}
+
+function syncOrderPanelMode(resetExecutionType = false) {
+    const kind = getSelectedOrderKind();
+    document.getElementById('positionOrderPriceWrap').classList.toggle('d-none', kind !== 'limit');
+    scheduleOrderPreview();
+}
+
+function openPositionOrderPanel(index, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const pos = getPositionRowData(index);
+    if (!pos) return;
+    const panel = document.getElementById('positionOrderPanel');
+    panel.classList.add('active');
+    fillOrderPanelFromPosition(pos);
+    document.getElementById('positionOrderAmount').value = '';
+    document.getElementById('positionOrderPrice').value = fmtDecimal(parseFloat(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? 0), 3);
+    document.getElementById('positionOrderPreviewStatus').textContent = '';
+    document.getElementById('positionOrderPreviewWin').textContent = '-';
+    document.getElementById('positionOrderEstimatedPrice').textContent = '-';
+    document.getElementById('positionOrderWarnings').textContent = '输入金额后自动预估。';
+    syncOrderPanelMode(false);
+    panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    previewSelectedOrder().catch(e => {
+        selectedOrderPreview = null;
+        document.getElementById('positionOrderPreviewStatus').textContent = '预览失败';
+        document.getElementById('positionOrderWarnings').textContent = e.message || '预览失败';
+    });
+}
+
+function closePositionOrderPanel() {
+    document.getElementById('positionOrderPanel').classList.remove('active');
+    selectedOrderPosition = null;
+    selectedOrderPreview = null;
+    document.getElementById('positionOrderPanel').dataset.tokenId = '';
+    if (orderPreviewTimer) {
+        clearTimeout(orderPreviewTimer);
+        orderPreviewTimer = null;
+    }
+}
+
+function scheduleOrderPreview() {
+    if (orderPreviewTimer) clearTimeout(orderPreviewTimer);
+    orderPreviewTimer = setTimeout(() => {
+        previewSelectedOrder().catch(e => {
+            selectedOrderPreview = null;
+            document.getElementById('positionOrderPreviewStatus').textContent = '预览失败';
+            document.getElementById('positionOrderWarnings').textContent = e.message || '预览失败';
+        });
+    }, 250);
+}
+
+async function previewSelectedOrder() {
+    if (!selectedOrderPosition) return;
+    const tokenId = String(document.getElementById('positionOrderPanel').dataset.tokenId || '').trim();
+    const amount = String(document.getElementById('positionOrderAmount').value || '').trim();
+    const kind = getSelectedOrderKind();
+    const payload = {
+        token_id: tokenId,
+        order_kind: kind,
+        amount_usdc: amount,
+        price: String(document.getElementById('positionOrderPrice').value || '').trim(),
+        current_price: String(selectedOrderPosition?.curPrice ?? selectedOrderPosition?.cur_price ?? selectedOrderPosition?.currentPrice ?? selectedOrderPosition?.current_price ?? ''),
+    };
+    if (!tokenId || !amount) {
+        selectedOrderPreview = null;
+        document.getElementById('positionOrderPreviewStatus').textContent = '';
+        document.getElementById('positionOrderPreviewWin').textContent = '-';
+        document.getElementById('positionOrderEstimatedPrice').textContent = '-';
+        document.getElementById('positionOrderWarnings').textContent = '输入金额后自动预估。';
+        return;
+    }
+    document.getElementById('positionOrderPreviewStatus').textContent = '预览中...';
+    const resp = await fetch('/api/trading/order-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    const result = await resp.json();
+    if (result.code !== 0) throw new Error(result.msg || '预览失败');
+    selectedOrderPreview = result.data || null;
+    renderSelectedOrderPreview(result.data || {});
+}
+
+function renderSelectedOrderPreview(data) {
+    document.getElementById('positionOrderPreviewWin').textContent = data.size == null ? '-' : fmtDecimal(data.size, 2) + ' USDC';
+    document.getElementById('positionOrderEstimatedPrice').textContent = data.estimated_price == null ? '-' : fmtDecimal(data.estimated_price, 4);
+    const warnings = Array.isArray(data.warnings) && data.warnings.length ? data.warnings.join('；') : '';
+    document.getElementById('positionOrderWarnings').textContent = warnings;
+    document.getElementById('positionOrderPreviewStatus').textContent = data.valid === false ? '校验失败' : '';
+}
+
+async function submitSelectedOrder() {
+    if (!selectedOrderPosition) return;
+    const tokenId = String(document.getElementById('positionOrderPanel').dataset.tokenId || '').trim();
+    const amount = String(document.getElementById('positionOrderAmount').value || '').trim();
+    const payload = {
+        market_title: document.getElementById('positionOrderMarketMeta').textContent || '',
+        outcome: document.getElementById('positionOrderOutcomeDisplay').textContent || '',
+        token_id: tokenId,
+        order_kind: getSelectedOrderKind(),
+        amount_usdc: amount,
+        price: String(document.getElementById('positionOrderPrice').value || '').trim(),
+        current_price: String(selectedOrderPosition?.curPrice ?? selectedOrderPosition?.cur_price ?? selectedOrderPosition?.currentPrice ?? selectedOrderPosition?.current_price ?? ''),
+        confirm: true,
+    };
+    const btn = document.getElementById('positionOrderSubmitBtn');
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        const resp = await fetch('/api/trading/place-order', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '下单失败');
+        showStatus(result.msg || '下单成功');
+        closePositionOrderPanel();
+    } catch (e) {
+        showStatus('下单失败: ' + e.message, 'danger');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+    }
 }
 
 async function viewPositions(wallet, userName, event) {
@@ -1323,7 +1793,7 @@ async function viewPositions(wallet, userName, event) {
     currentPositionsWallet = String(wallet || '').trim();
     currentPositionsName = String(userName || '').trim();
     const modalEl = document.getElementById('positionsModal');
-    const modal = new bootstrap.Modal(modalEl);
+    const modal = bootstrap.Offcanvas.getOrCreateInstance(modalEl);
     document.getElementById('positionsModalTitle').textContent = currentPositionsName ? `${currentPositionsName} 的生效持仓` : '生效持仓列表';
     modal.show();
     await loadPositions();
@@ -1369,9 +1839,12 @@ async function refreshPositions(event) {
     }
 }
 
-document.getElementById('positionsModal').addEventListener('hidden.bs.modal', () => {
+document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas', () => {
     stopPositionStatusTimer();
+    closePositionOrderPanel();
     currentPositionsItems = [];
+    currentPositionsWallet = '';
+    currentPositionsName = '';
 });
 
 function fmtDate(t) {
@@ -1621,14 +2094,14 @@ async function loadFollowedAccounts() {
         renderFollowedRows(items);
     } catch (e) {
         currentFollowedItems = [];
-        tbody.innerHTML = '<tr><td colspan="21" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="22" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
     }
 }
 
 function renderFollowedRows(items) {
     const tbody = document.getElementById('followTableBody');
     if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="21" class="text-center text-muted py-4">暂无关注账号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="22" class="text-center text-muted py-4">暂无关注账号</td></tr>';
         return;
     }
 
@@ -1651,11 +2124,19 @@ function renderFollowedRows(items) {
                     <span>${idx + 1}</span>
                     <i class="bi bi-chevron-down"></i>
                     <span class="action-menu">
-                        <button type="button" data-account-name="${safeAccountName}" onclick="viewPositions('${safeWallet}', this.dataset.accountName, event)">查看持仓</button>
-                        <button type="button" onclick="refreshFollowedAccount('${safeWallet}', event)">刷新</button>
                         <button type="button" onclick="toggleAccountStatus('${safeWallet}', '${nextStatus}', event)">${nextLabel}</button>
                         <button type="button" class="danger" onclick="deleteAccount('${safeWallet}', event)">取消关注</button>
                     </span>
+                </span>
+            </td>
+            <td>
+                <span class="follow-op-cell">
+                    <button type="button" class="follow-op-btn follow-op-refresh-btn" title="获取实时数据" aria-label="获取实时数据" onclick="refreshFollowedAccount('${safeWallet}', event)">
+                        <i class="bi bi-arrow-clockwise"></i>
+                    </button>
+                    <button type="button" class="follow-op-btn follow-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="viewPositions('${safeWallet}', this.dataset.accountName, event)">
+                        持
+                    </button>
                 </span>
             </td>
             <td>${fmtStatus(item.status)}</td>

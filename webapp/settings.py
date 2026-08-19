@@ -31,6 +31,11 @@ POLYMARKET_CONNECTIVITY_TEST_URL = (
     "0x204f72f35326db932158cba6adff0b9a1da95e14"
 )
 
+# Polymarket 交易配置：默认关闭，避免误触真实下单
+POLYMARKET_TRADING_ENABLED = os.getenv("POLYMARKET_TRADING_ENABLED", "0") == "1"
+POLYMARKET_PRIVATE_KEY = os.getenv("POLYMARKET_PRIVATE_KEY", "")
+POLYMARKET_WALLET_ADDRESS = os.getenv("POLYMARKET_WALLET_ADDRESS", "")
+
 # 邮箱配置：也可通过环境变量覆盖，多个收件人用英文逗号分隔
 EMAIL_SMTP_HOST = os.getenv("POLY_EMAIL_SMTP_HOST", "smtp.qq.com")
 EMAIL_SMTP_PORT = int(os.getenv("POLY_EMAIL_SMTP_PORT", "465"))
