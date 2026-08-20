@@ -136,7 +136,6 @@ function getPositionStatusMeta(pos, now = new Date()) {
         return {
             state: 'ended',
             text: '已结束',
-            icon: '',
             className: 'position-status-ended',
         };
     }
@@ -146,7 +145,6 @@ function getPositionStatusMeta(pos, now = new Date()) {
         return {
             state: 'unknown',
             text: '-',
-            icon: '',
             className: 'position-status-upcoming',
         };
     }
@@ -156,7 +154,6 @@ function getPositionStatusMeta(pos, now = new Date()) {
         return {
             state: 'upcoming',
             text: '未开始 ' + formatDurationCN(diff),
-            icon: 'bi-hourglass-split',
             className: 'position-status-upcoming',
         };
     }
@@ -164,7 +161,6 @@ function getPositionStatusMeta(pos, now = new Date()) {
     return {
         state: 'live',
         text: '进行中 ' + formatDurationCN(now.getTime() - startDate.getTime()),
-        icon: 'bi-circle-fill',
         className: 'position-status-live',
     };
 }
@@ -172,7 +168,6 @@ function getPositionStatusMeta(pos, now = new Date()) {
 function renderPositionStatusHtml(pos) {
     const meta = getPositionStatusMeta(pos);
     return `<span class="position-status-pill ${meta.className}">
-        ${meta.icon ? `<i class="bi ${meta.icon}"></i>` : ''}
         <span>${positionSafeText(meta.text)}</span>
     </span>`;
 }

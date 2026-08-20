@@ -10,6 +10,7 @@ import requests
 
 from src.utils.config import config
 from src.utils.database import Database
+from webapp.services.user_positions import record_submitted_order, schedule_order_reconcile
 from webapp.settings import (
     POLYMARKET_PRIVATE_KEY,
     POLYMARKET_TRADING_ENABLED,
@@ -122,6 +123,10 @@ class PolymarketTradingService:
         if not token_id:
             raise TradingError("缺少 tokenId，无法下单")
 
+        side = str(payload.get("side") or "BUY").strip().upper()
+        if side not in ("BUY", "SELL"):
+            raise TradingError("下单方向无效")
+
         order_kind = str(payload.get("order_kind") or "limit").strip().lower()
         if order_kind not in ("limit", "market"):
             raise TradingError("订单类型无效")
@@ -130,9 +135,16 @@ class PolymarketTradingService:
         if current_price is not None and (current_price < Decimal("0.01") or current_price > Decimal("0.993")):
             raise TradingError("当前价格小于 0.01 或大于 0.993，市场可能已结束，禁止下单")
 
-        amount = _decimal(payload.get("amount_usdc"), "投入金额")
-        if amount <= 0:
-            raise TradingError("投入金额必须大于 0")
+        amount = None
+        sell_size = None
+        if side == "BUY":
+            amount = _decimal(payload.get("amount_usdc"), "投入金额")
+            if amount <= 0:
+                raise TradingError("投入金额必须大于 0")
+        else:
+            sell_size = _decimal(payload.get("size") or payload.get("sell_size"), "卖出份额")
+            if sell_size <= 0:
+                raise TradingError("卖出份额必须大于 0")
 
         book = self.fetch_book(token_id)
         bids = self._parse_levels(book.get("bids"), reverse=True)
@@ -155,7 +167,7 @@ class PolymarketTradingService:
 
         result = {
             "token_id": token_id,
-            "side": "BUY",
+            "side": side,
             "order_kind": order_kind,
             "order_type": "GTC" if order_kind == "limit" else "FAK",
             "amount_usdc": _float(amount),
@@ -163,6 +175,7 @@ class PolymarketTradingService:
             "size": None,
             "estimated_price": None,
             "max_price": None,
+            "min_price": None,
             "best_bid": _float(best_bid),
             "best_ask": _float(best_ask),
             "tick_size": _float(tick_size),
@@ -181,38 +194,56 @@ class PolymarketTradingService:
             if not _is_tick_aligned(price, tick_size):
                 aligned = _round_price(price, tick_size)
                 raise TradingError(f"价格不符合步长 {tick_size}，可使用 {aligned}")
-            size = amount / price
+            size = amount / price if side == "BUY" else sell_size
+            amount_value = amount if side == "BUY" else size * price
             if min_order_size > 0 and size < min_order_size:
-                raise TradingError(f"预计买入份额小于最小下单量 {min_order_size}")
+                raise TradingError(f"预计份额小于最小下单量 {min_order_size}")
             result.update({
+                "amount_usdc": _float(amount_value),
                 "price": _float(price),
                 "size": _float(size),
                 "estimated_price": _float(price),
             })
-            if best_ask is not None and price < best_ask:
+            if side == "BUY" and best_ask is not None and price < best_ask:
                 result["warnings"].append("现价低于当前卖一价，可能不会立即成交")
+            if side == "SELL" and best_bid is not None and price > best_bid:
+                result["warnings"].append("限价高于当前买一价，可能不会立即成交")
         else:
-            slippage_pct = _optional_decimal(payload.get("slippage_pct")) or Decimal("2")
+            slippage_pct = _optional_decimal(payload.get("slippage_pct")) or Decimal("1.2")
             if slippage_pct < 0 or slippage_pct > 100:
                 raise TradingError("滑点必须在 0 到 100 之间")
             execution_type = str(payload.get("execution_type") or "FAK").upper()
             if execution_type not in ("FAK", "FOK"):
                 raise TradingError("市价单执行类型只支持 FAK 或 FOK")
-            fill = self._estimate_market_buy(amount, asks)
-            if not fill.get("enough_liquidity"):
-                raise TradingError("订单簿流动性不足，无法按当前金额估算市价单")
-            size = fill["size"]
-            estimated_price = fill["estimated_price"]
-            max_price = fill["worst_price"] * (Decimal("1") + slippage_pct / Decimal("100"))
-            max_price = min(max_price, Decimal("0.999"))
-            max_price = _ceil_price(max_price, tick_size)
+            if side == "BUY":
+                fill = self._estimate_market_buy(amount, asks)
+                if not fill.get("enough_liquidity"):
+                    raise TradingError("订单簿流动性不足，无法按当前金额估算市价单")
+                size = fill["size"]
+                estimated_price = fill["estimated_price"]
+                max_price = fill["worst_price"] * (Decimal("1") + slippage_pct / Decimal("100"))
+                max_price = min(max_price, Decimal("0.999"))
+                max_price = _ceil_price(max_price, tick_size)
+                amount_value = amount
+                result["max_price"] = _float(max_price)
+            else:
+                fill = self._estimate_market_sell(sell_size, bids)
+                if not fill.get("enough_liquidity"):
+                    raise TradingError("订单簿流动性不足，无法按当前份额估算卖出")
+                size = sell_size
+                estimated_price = fill["estimated_price"]
+                min_price = fill["worst_price"] * (Decimal("1") - slippage_pct / Decimal("100"))
+                min_price = max(min_price, Decimal("0.001"))
+                min_price = _round_price(min_price, tick_size)
+                amount_value = fill["proceeds"]
+                result["min_price"] = _float(min_price)
             if min_order_size > 0 and size < min_order_size:
-                raise TradingError(f"预计买入份额小于最小下单量 {min_order_size}")
+                raise TradingError(f"预计份额小于最小下单量 {min_order_size}")
             result.update({
                 "order_type": execution_type,
+                "amount_usdc": _float(amount_value),
                 "size": _float(size),
                 "estimated_price": _float(estimated_price),
-                "max_price": _float(max_price),
                 "slippage_pct": _float(slippage_pct),
             })
 
@@ -261,6 +292,34 @@ class PolymarketTradingService:
             "estimated_price": spent / got_size if got_size > 0 else None,
         }
 
+    @staticmethod
+    def _estimate_market_sell(size_to_sell: Decimal, bids: List[Dict[str, Decimal]]) -> Dict[str, Any]:
+        remain = size_to_sell
+        sold_size = Decimal("0")
+        proceeds = Decimal("0")
+        worst_price = None
+        for level in bids:
+            price = level["price"]
+            size = level["size"]
+            if size <= remain:
+                sold_size += size
+                proceeds += price * size
+                remain -= size
+                worst_price = price
+            else:
+                sold_size += remain
+                proceeds += price * remain
+                worst_price = price
+                remain = Decimal("0")
+                break
+        return {
+            "enough_liquidity": remain <= Decimal("0.000001") and sold_size > 0,
+            "size": sold_size,
+            "proceeds": proceeds,
+            "worst_price": worst_price if sold_size > 0 else None,
+            "estimated_price": proceeds / sold_size if sold_size > 0 else None,
+        }
+
     def place_order(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         preview = self.preview_order(payload)
         if not bool(payload.get("confirm")):
@@ -274,16 +333,18 @@ class PolymarketTradingService:
             "order_kind": preview["order_kind"],
             "order_type": preview["order_type"],
             "amount_usdc": preview["amount_usdc"],
-            "price": preview.get("price") or preview.get("max_price"),
+            "price": preview.get("price") or preview.get("max_price") or preview.get("min_price"),
             "size": preview.get("size"),
             "request_data": {
                 "market_title": payload.get("market_title", "") or "",
                 "outcome": payload.get("outcome", "") or "",
                 "token_id": preview["token_id"],
+                "side": preview["side"],
                 "order_kind": preview["order_kind"],
                 "amount_usdc": preview["amount_usdc"],
                 "price": preview.get("price"),
                 "max_price": preview.get("max_price"),
+                "min_price": preview.get("min_price"),
                 "size": preview.get("size"),
             },
         }
@@ -319,8 +380,17 @@ class PolymarketTradingService:
                 "response_data": response_data,
             })
             attempt_id = self.db.insert_polymarket_order_attempt(record)
+            local_trade = record_submitted_order(
+                self.db,
+                attempt_id=attempt_id,
+                payload=payload,
+                preview=preview,
+                response_data={**response_data, "order_id": order_id},
+            )
+            schedule_order_reconcile()
             return {
                 "attempt_id": attempt_id,
+                "local_trade": local_trade,
                 "order_id": order_id,
                 "response": response_data,
                 "preview": preview,
@@ -357,12 +427,13 @@ class PolymarketTradingService:
                 neg_risk=bool(preview.get("neg_risk")),
             )
             if preview["order_kind"] == "limit":
+                sdk_side = Side.SELL if preview["side"] == "SELL" else Side.BUY
                 return client.create_and_post_order(
                     OrderArgs(
                         token_id=preview["token_id"],
                         price=float(preview["price"]),
                         size=float(preview["size"]),
-                        side=Side.BUY,
+                        side=sdk_side,
                     ),
                     options=options,
                 )
@@ -370,12 +441,13 @@ class PolymarketTradingService:
             order_type = str(preview.get("order_type") or OrderType.FAK).upper()
             if order_type not in (OrderType.FAK, OrderType.FOK):
                 order_type = OrderType.FAK
+            sdk_side = Side.SELL if preview["side"] == "SELL" else Side.BUY
             return client.create_and_post_market_order(
                 MarketOrderArgs(
                     token_id=preview["token_id"],
-                    amount=float(preview["amount_usdc"]),
-                    side=Side.BUY,
-                    price=float(preview["max_price"]),
+                    amount=float(preview["size"] if preview["side"] == "SELL" else preview["amount_usdc"]),
+                    side=sdk_side,
+                    price=float(preview.get("min_price") if preview["side"] == "SELL" else preview.get("max_price")),
                     order_type=order_type,
                 ),
                 options=options,

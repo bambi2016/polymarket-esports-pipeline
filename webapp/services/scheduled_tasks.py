@@ -11,6 +11,7 @@ from apscheduler.triggers.cron import CronTrigger
 from webapp.settings import (
     FOLLOWED_POSITION_MONITOR_INTERVAL_MINS,
     POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS,
+    POSITIONS_TRADE_SYNC_INTERVAL_MINS,
 )
 
 
@@ -48,6 +49,14 @@ class ScheduledTaskManager:
             runner=self._run_leaderboard_tracker_refresh,
         ))
         self.register(ScheduledTask(
+            id="leaderboard_tracker_daily_refresh",
+            name="热门跟单账号追踪每日刷新",
+            description="每天 08:00 北京时间执行跟单账号追踪数据采集，先删除当天数据再重新写入（日排名前40/周排名前100/月排名前150），确保每日数据完整准确。",
+            default_cron="0 8 * * *",
+            enabled=True,
+            runner=self._run_leaderboard_tracker_daily_refresh,
+        ))
+        self.register(ScheduledTask(
             id="polymarket_connectivity_check",
             name="Polymarket 网络联通性检查",
             description="定时请求 Polymarket user-stats 接口，检查当前服务与 Polymarket 数据接口的网络联通性。",
@@ -62,6 +71,14 @@ class ScheduledTaskManager:
             default_cron="0 18 * * *",
             enabled=True,
             runner=self._run_followed_accounts_refresh,
+        ))
+        self.register(ScheduledTask(
+            id="positions_trade_sync",
+            name="持仓交易历史同步",
+            description="每小时同步当前钱包的 Polymarket 成交历史，去重后校准本地交易历史和我的持仓。",
+            default_cron=f"0 */{max(1, POSITIONS_TRADE_SYNC_INTERVAL_MINS // 60)} * * *" if POSITIONS_TRADE_SYNC_INTERVAL_MINS >= 60 else f"*/{POSITIONS_TRADE_SYNC_INTERVAL_MINS} * * * *",
+            enabled=True,
+            runner=self._run_positions_trade_sync,
         ))
         if self.followed_position_monitor:
             self.register(ScheduledTask(
@@ -89,10 +106,27 @@ class ScheduledTaskManager:
         return output
 
     @staticmethod
+    def _run_leaderboard_tracker_daily_refresh() -> Dict[str, Any]:
+        from webapp.routers.leaderboard_tracker import run_leaderboard_tracker_daily_refresh
+
+        result = run_leaderboard_tracker_daily_refresh()
+        if result.get("status") == "busy":
+            return result
+        output = {**result}
+        output["status"] = "ok" if result.get("success") else "error"
+        return output
+
+    @staticmethod
     def _run_polymarket_connectivity_check() -> Dict[str, Any]:
         from webapp.jobs.polymarket_connectivity import check_polymarket_connectivity
 
         return check_polymarket_connectivity()
+
+    @staticmethod
+    def _run_positions_trade_sync() -> Dict[str, Any]:
+        from webapp.jobs.positions_trade_sync import sync_positions_trade_history
+
+        return sync_positions_trade_history()
 
     @staticmethod
     def _run_followed_accounts_refresh() -> Dict[str, Any]:

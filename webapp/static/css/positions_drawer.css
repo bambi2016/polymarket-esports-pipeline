@@ -493,7 +493,6 @@
     .position-status-pill {
         display: inline-flex;
         align-items: center;
-        gap: 0.32rem;
         border-radius: 999px;
         padding: 0.18rem 0.48rem;
         font-weight: 600;
@@ -501,10 +500,6 @@
         max-width: 100%;
         white-space: normal;
         overflow-wrap: anywhere;
-    }
-    .position-status-pill i {
-        font-size: 0.72rem;
-        line-height: 1;
     }
     .position-status-upcoming {
         background: #eef2f7;
@@ -517,9 +512,6 @@
     .position-status-ended {
         background: #fdebec;
         color: #dc3545;
-    }
-    .position-status-ended i {
-        display: none;
     }
     .follow-op-trade-btn {
         width: 52px;

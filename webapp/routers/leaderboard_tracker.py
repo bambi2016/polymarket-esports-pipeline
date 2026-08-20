@@ -627,6 +627,37 @@ def run_leaderboard_tracker_refresh_once(
         _refresh_lock.release()
 
 
+def run_leaderboard_tracker_daily_refresh() -> Dict[str, Any]:
+    """每天 08:00 北京时间执行的每日跟单追踪数据采集（先删后写）。
+
+    使用参数：top_n_day=40, top_n_week=100, top_n_month=150
+    采集流程：先删除当天已有数据，再重新拉取排行榜写入，确保幂等性。
+    """
+    from scripts.collect_leaderboard import beijing_today, run_collect
+    from src.utils.database import Database
+
+    if not _refresh_lock.acquire(blocking=False):
+        return {
+            "status": "busy",
+            "success": False,
+            "msg": "任务正在进行中，请稍后再试",
+        }
+    try:
+        db = Database()
+        today = beijing_today()
+        # 先删除当天数据，再写入新数据（delete-then-insert 确保幂等）
+        db.delete_leaderboard_trackers_by_date(today)
+        print(f"  → 已删除 {today} 的旧数据，准备重新采集")
+        return run_collect(
+            db=db,
+            top_n_day=40,
+            top_n_week=100,
+            top_n_month=150,
+        )
+    finally:
+        _refresh_lock.release()
+
+
 def _fmt_leaderboard_record(record: Dict) -> Dict:
     """格式化单条排行榜追踪记录，确保数值类型正确"""
     def to_float(v):

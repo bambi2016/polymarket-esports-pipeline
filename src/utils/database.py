@@ -1,7 +1,7 @@
 """数据库操作模块 - SQLite 实现"""
 import sqlite3
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 from pathlib import Path
 from .config import config as cfg
@@ -363,6 +363,62 @@ class Database:
             ON polymarket_order_attempts(created_at DESC)
         """)
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS polymarket_user_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_uid TEXT NOT NULL UNIQUE,
+                order_attempt_id INTEGER,
+                order_id TEXT DEFAULT '',
+                trade_id TEXT DEFAULT '',
+                token_id TEXT NOT NULL,
+                market_title TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                side TEXT DEFAULT '',
+                order_kind TEXT DEFAULT '',
+                order_type TEXT DEFAULT '',
+                price REAL DEFAULT 0,
+                size REAL DEFAULT 0,
+                amount_usdc REAL DEFAULT 0,
+                status TEXT DEFAULT '',
+                reconcile_due_at TEXT DEFAULT '',
+                raw_data TEXT DEFAULT '{}',
+                created_at TEXT DEFAULT (datetime('now')),
+                confirmed_at TEXT DEFAULT ''
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_polymarket_user_trades_token_time
+            ON polymarket_user_trades(token_id, created_at DESC)
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_polymarket_user_trades_status_due
+            ON polymarket_user_trades(status, reconcile_due_at)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS polymarket_user_positions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                token_id TEXT NOT NULL UNIQUE,
+                market_title TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                side TEXT DEFAULT '',
+                total_size REAL DEFAULT 0,
+                avg_price REAL DEFAULT 0,
+                cost_usdc REAL DEFAULT 0,
+                current_price REAL DEFAULT 0,
+                current_value REAL DEFAULT 0,
+                status TEXT DEFAULT '',
+                pending_size REAL DEFAULT 0,
+                pending_amount REAL DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_polymarket_user_positions_status
+            ON polymarket_user_positions(status, updated_at DESC)
+        """)
+
         conn.commit()
         conn.close()
 
@@ -398,6 +454,304 @@ class Database:
         except Exception as e:
             print(f"Insert polymarket order attempt error: {e}")
             return 0
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _trade_source_uid(record: Dict[str, Any]) -> str:
+        source_uid = str(record.get("source_uid") or "").strip()
+        if source_uid:
+            return source_uid
+        trade_id = str(record.get("trade_id") or "").strip()
+        if trade_id:
+            return f"trade:{trade_id}"
+        order_id = str(record.get("order_id") or "").strip()
+        token_id = str(record.get("token_id") or "").strip()
+        side = str(record.get("side") or "").strip().upper()
+        return (
+            f"order:{order_id}:{token_id}:{side}:"
+            f"{record.get('price', '')}:{record.get('size', '')}:{record.get('created_at', '')}"
+        )
+
+    def upsert_polymarket_user_trade(self, record: Dict[str, Any]) -> Dict[str, Any]:
+        """新增或更新一笔用户交易历史，用 source_uid 去重。"""
+        token_id = str(record.get("token_id") or "").strip()
+        if not token_id:
+            return {"id": 0, "inserted": False}
+        source_uid = self._trade_source_uid(record)
+        status = str(record.get("status") or "pending_confirm").strip()
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        reconcile_due_at = record.get("reconcile_due_at") or (
+            datetime.now() + timedelta(minutes=3)
+        ).strftime("%Y-%m-%d %H:%M:%S")
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            if status == "confirmed" and record.get("order_id"):
+                cursor.execute("""
+                    SELECT id FROM polymarket_user_trades
+                    WHERE order_id = ? AND token_id = ? AND upper(side) = ?
+                      AND status = 'pending_confirm'
+                    ORDER BY datetime(created_at) DESC, id DESC
+                    LIMIT 1
+                """, (
+                    str(record.get("order_id") or ""),
+                    token_id,
+                    str(record.get("side") or "").upper(),
+                ))
+                pending = cursor.fetchone()
+                if pending:
+                    cursor.execute("SELECT id FROM polymarket_user_trades WHERE source_uid = ?", (source_uid,))
+                    if not cursor.fetchone():
+                        cursor.execute("""
+                            UPDATE polymarket_user_trades
+                            SET source_uid = ?, trade_id = ?, price = ?, size = ?,
+                                amount_usdc = ?, status = 'confirmed',
+                                raw_data = ?, confirmed_at = ?, reconcile_due_at = ''
+                            WHERE id = ?
+                        """, (
+                            source_uid,
+                            record.get("trade_id", "") or "",
+                            float(record.get("price") or 0),
+                            float(record.get("size") or 0),
+                            float(record.get("amount_usdc") or 0),
+                            json.dumps(record.get("raw_data", {}), ensure_ascii=False),
+                            record.get("confirmed_at") or now,
+                            pending["id"],
+                        ))
+                        conn.commit()
+                        return {"id": int(pending["id"]), "inserted": False, "updated_pending": True}
+
+            cursor.execute("SELECT id FROM polymarket_user_trades WHERE source_uid = ?", (source_uid,))
+            existing = cursor.fetchone()
+            existing_source_id = int(existing["id"]) if existing else None
+
+            cursor.execute("""
+                INSERT INTO polymarket_user_trades (
+                    source_uid, order_attempt_id, order_id, trade_id, token_id,
+                    market_title, outcome, side, order_kind, order_type,
+                    price, size, amount_usdc, status, reconcile_due_at,
+                    raw_data, created_at, confirmed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source_uid) DO UPDATE SET
+                    order_id = COALESCE(NULLIF(excluded.order_id, ''), polymarket_user_trades.order_id),
+                    trade_id = COALESCE(NULLIF(excluded.trade_id, ''), polymarket_user_trades.trade_id),
+                    market_title = COALESCE(NULLIF(excluded.market_title, ''), polymarket_user_trades.market_title),
+                    outcome = COALESCE(NULLIF(excluded.outcome, ''), polymarket_user_trades.outcome),
+                    side = COALESCE(NULLIF(excluded.side, ''), polymarket_user_trades.side),
+                    order_kind = COALESCE(NULLIF(excluded.order_kind, ''), polymarket_user_trades.order_kind),
+                    order_type = COALESCE(NULLIF(excluded.order_type, ''), polymarket_user_trades.order_type),
+                    price = CASE WHEN excluded.price > 0 THEN excluded.price ELSE polymarket_user_trades.price END,
+                    size = CASE WHEN excluded.size > 0 THEN excluded.size ELSE polymarket_user_trades.size END,
+                    amount_usdc = CASE WHEN excluded.amount_usdc > 0 THEN excluded.amount_usdc ELSE polymarket_user_trades.amount_usdc END,
+                    status = excluded.status,
+                    reconcile_due_at = COALESCE(NULLIF(excluded.reconcile_due_at, ''), polymarket_user_trades.reconcile_due_at),
+                    raw_data = excluded.raw_data,
+                    confirmed_at = COALESCE(NULLIF(excluded.confirmed_at, ''), polymarket_user_trades.confirmed_at)
+            """, (
+                source_uid,
+                record.get("order_attempt_id"),
+                record.get("order_id", "") or "",
+                record.get("trade_id", "") or "",
+                token_id,
+                record.get("market_title", "") or "",
+                record.get("outcome", "") or "",
+                str(record.get("side") or "").upper(),
+                record.get("order_kind", "") or "",
+                record.get("order_type", "") or "",
+                float(record.get("price") or 0),
+                float(record.get("size") or 0),
+                float(record.get("amount_usdc") or 0),
+                status,
+                reconcile_due_at if status == "pending_confirm" else "",
+                json.dumps(record.get("raw_data", {}), ensure_ascii=False),
+                record.get("created_at") or now,
+                record.get("confirmed_at") or (now if status == "confirmed" else ""),
+            ))
+            conn.commit()
+            cursor.execute("SELECT id FROM polymarket_user_trades WHERE source_uid = ?", (source_uid,))
+            row = cursor.fetchone()
+            return {"id": int(row["id"] if row else 0), "inserted": existing_source_id is None}
+        except Exception as e:
+            print(f"Upsert polymarket user trade error: {e}")
+            return {"id": 0, "inserted": False}
+        finally:
+            conn.close()
+
+    def mark_due_user_trades_unconfirmed(self) -> int:
+        """把已到校准时间但仍未确认的本地交易标为未成交，用于聚合持仓回滚。"""
+        now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE polymarket_user_trades
+                SET status = 'unconfirmed'
+                WHERE status = 'pending_confirm'
+                  AND reconcile_due_at != ''
+                  AND reconcile_due_at <= ?
+            """, (now,))
+            conn.commit()
+            return int(cursor.rowcount or 0)
+        except Exception as e:
+            print(f"Mark due user trades unconfirmed error: {e}")
+            return 0
+        finally:
+            conn.close()
+
+    def rebuild_polymarket_user_positions(self) -> int:
+        """根据交易历史重建按 token_id 聚合的我的持仓。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT * FROM polymarket_user_trades
+                WHERE status IN ('pending_confirm', 'confirmed', 'partial_confirm')
+                ORDER BY datetime(created_at) ASC, id ASC
+            """)
+            positions: Dict[str, Dict[str, Any]] = {}
+            for trade in [dict(r) for r in cursor.fetchall()]:
+                token_id = str(trade.get("token_id") or "").strip()
+                if not token_id:
+                    continue
+                pos = positions.setdefault(token_id, {
+                    "token_id": token_id,
+                    "market_title": trade.get("market_title") or "",
+                    "outcome": trade.get("outcome") or "",
+                    "side": "BUY",
+                    "total_size": 0.0,
+                    "avg_price": 0.0,
+                    "cost_usdc": 0.0,
+                    "current_price": 0.0,
+                    "current_value": 0.0,
+                    "status": "confirmed",
+                    "pending_size": 0.0,
+                    "pending_amount": 0.0,
+                })
+                if trade.get("market_title"):
+                    pos["market_title"] = trade.get("market_title")
+                if trade.get("outcome"):
+                    pos["outcome"] = trade.get("outcome")
+                side = str(trade.get("side") or "BUY").upper()
+                size = max(0.0, float(trade.get("size") or 0))
+                price = max(0.0, float(trade.get("price") or 0))
+                amount = max(0.0, float(trade.get("amount_usdc") or (size * price)))
+                trade_status = str(trade.get("status") or "")
+                if trade_status == "partial_confirm" and pos["status"] != "pending_confirm":
+                    pos["status"] = "partial_confirm"
+                if trade_status == "pending_confirm":
+                    pos["status"] = "pending_confirm"
+                    pos["pending_size"] += size if side == "BUY" else -size
+                    pos["pending_amount"] += amount if side == "BUY" else -amount
+                if side == "SELL":
+                    sell_size = min(size, pos["total_size"])
+                    pos["cost_usdc"] = max(0.0, pos["cost_usdc"] - pos["avg_price"] * sell_size)
+                    pos["total_size"] = max(0.0, pos["total_size"] - sell_size)
+                    pos["avg_price"] = pos["cost_usdc"] / pos["total_size"] if pos["total_size"] > 0 else 0.0
+                else:
+                    pos["total_size"] += size
+                    pos["cost_usdc"] += amount
+                    pos["avg_price"] = pos["cost_usdc"] / pos["total_size"] if pos["total_size"] > 0 else 0.0
+                if price > 0:
+                    pos["current_price"] = price
+                pos["current_value"] = pos["total_size"] * (pos["current_price"] or pos["avg_price"])
+
+            cursor.execute("DELETE FROM polymarket_user_positions")
+            for pos in positions.values():
+                if pos["total_size"] <= 0:
+                    pos["status"] = "pending_close" if abs(pos["pending_size"]) > 0 else "closed"
+                cursor.execute("""
+                    INSERT INTO polymarket_user_positions (
+                        token_id, market_title, outcome, side, total_size, avg_price,
+                        cost_usdc, current_price, current_value, status,
+                        pending_size, pending_amount, created_at, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                """, (
+                    pos["token_id"], pos["market_title"], pos["outcome"], pos["side"],
+                    pos["total_size"], pos["avg_price"], pos["cost_usdc"],
+                    pos["current_price"], pos["current_value"], pos["status"],
+                    pos["pending_size"], pos["pending_amount"],
+                ))
+            conn.commit()
+            return len(positions)
+        except Exception as e:
+            print(f"Rebuild polymarket user positions error: {e}")
+            return 0
+        finally:
+            conn.close()
+
+    def update_user_position_market_values(self, position_rows: List[Dict[str, Any]]) -> int:
+        """用外部实时持仓结果补充当前价格和当前价值。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        updated = 0
+        try:
+            for row in position_rows or []:
+                token_id = str(row.get("asset") or row.get("token_id") or row.get("tokenId") or "").strip()
+                if not token_id:
+                    continue
+                def pick(keys: List[str]) -> Any:
+                    for key in keys:
+                        if key in row and row.get(key) is not None and row.get(key) != "":
+                            return row.get(key)
+                    return ""
+
+                cursor.execute("""
+                    UPDATE polymarket_user_positions
+                    SET current_price = COALESCE(NULLIF(?, ''), current_price),
+                        current_value = COALESCE(NULLIF(?, ''), current_value),
+                        market_title = COALESCE(NULLIF(?, ''), market_title),
+                        outcome = COALESCE(NULLIF(?, ''), outcome),
+                        updated_at = datetime('now')
+                    WHERE token_id = ?
+                """, (
+                    pick(["curPrice", "cur_price", "currentPrice", "current_price"]),
+                    pick(["currentValue", "current_value", "value"]),
+                    pick(["title", "market", "market_title"]),
+                    pick(["outcome"]),
+                    token_id,
+                ))
+                updated += cursor.rowcount or 0
+            conn.commit()
+            return updated
+        except Exception as e:
+            print(f"Update user position market values error: {e}")
+            return updated
+        finally:
+            conn.close()
+
+    def list_polymarket_user_positions(self, include_closed: bool = False) -> List[Dict[str, Any]]:
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            where_sql = "" if include_closed else "WHERE status != 'closed' OR total_size > 0"
+            cursor.execute(f"""
+                SELECT * FROM polymarket_user_positions
+                {where_sql}
+                ORDER BY current_value DESC, updated_at DESC, id DESC
+            """)
+            return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            print(f"List polymarket user positions error: {e}")
+            return []
+        finally:
+            conn.close()
+
+    def list_polymarket_user_trades(self, limit: int = 100, offset: int = 0) -> Dict[str, Any]:
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT COUNT(*) AS cnt FROM polymarket_user_trades")
+            total = int(cursor.fetchone()["cnt"] or 0)
+            cursor.execute("""
+                SELECT * FROM polymarket_user_trades
+                ORDER BY datetime(created_at) DESC, id DESC
+                LIMIT ? OFFSET ?
+            """, (limit, offset))
+            return {"items": [dict(r) for r in cursor.fetchall()], "total": total}
+        except Exception as e:
+            print(f"List polymarket user trades error: {e}")
+            return {"items": [], "total": 0}
         finally:
             conn.close()
 
