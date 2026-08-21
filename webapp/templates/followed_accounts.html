@@ -456,17 +456,18 @@
                 <col class="col-note">
                 <col class="col-money">
                 <col class="col-number">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
                 <col class="col-date">
                 <col class="col-views">
                 <col class="col-money">
                 <col class="col-money">
                 <col class="col-number">
-                <col class="col-roi">
-                <col class="col-roi">
-                <col class="col-roi">
-                <col class="col-roi">
-                <col class="col-threshold">
                 <col class="col-date">
+                <col class="col-date">
+                <col class="col-threshold">
                 <col class="col-money">
                 <col class="col-money">
                 <col class="col-date">
@@ -502,20 +503,26 @@
                     <th>
                         <div class="range-filter"><input type="number" class="form-control form-control-sm" id="posMax" min="0" step="10" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="posMin" min="0" step="10" placeholder="最小值"></div>
                     </th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxDayRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxWeekRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMonthRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxAllRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="viewsMin" min="0" step="1000" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMaxProfit" min="0" step="100000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMaxProfit" min="0" step="100000" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxTotalProfit" min="0" step="10000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minTotalProfit" min="0" step="10000" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="predMax" min="0" step="1000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="predMin" min="0" step="1000" placeholder="最小值"></div></th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="date" class="form-control form-control-sm" id="joinBefore" title="加入时间最大值">
+                            <input type="date" class="form-control form-control-sm" id="joinAfter" title="加入时间最小值">
+                        </div>
+                    </th>
                     <th>
                         <div class="range-filter">
                             <input type="date" class="form-control form-control-sm" id="refreshBefore" title="刷新时间最大值">
                             <input type="date" class="form-control form-control-sm" id="refreshAfter" title="刷新时间最小值">
                         </div>
                     </th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="viewsMin" min="0" step="1000" placeholder="最小值"></div></th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMaxProfit" min="0" step="100000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMaxProfit" min="0" step="100000" placeholder="最小值"></div></th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxTotalProfit" min="0" step="10000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minTotalProfit" min="0" step="10000" placeholder="最小值"></div></th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="predMax" min="0" step="1000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="predMin" min="0" step="1000" placeholder="最小值"></div></th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxDayRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" placeholder="最小值"></div></th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxWeekRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" placeholder="最小值"></div></th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMonthRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" placeholder="最小值"></div></th>
-                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxAllRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" placeholder="最小值"></div></th>
                     <th>
                         <div class="range-filter"><input type="number" class="form-control form-control-sm" id="alertThresholdMax" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="alertThresholdMin" min="0" step="0.01" placeholder="最小值"></div>
                     </th>
@@ -552,17 +559,17 @@
                         </span>
                     </th>
                     <th class="sortable" onclick="sortBy('active_positions')">生效持仓 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-active_positions"></i></th>
-                    <th class="sortable" onclick="sortBy('refresh_at')">刷新时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-refresh_at"></i></th>
-                    <th class="sortable" onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_views"></i></th>
-                    <th class="sortable" onclick="sortBy('max_profit')">最高盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-max_profit"></i></th>
-                    <th class="sortable" onclick="sortBy('total_profit')">总盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_profit"></i></th>
-                    <th class="sortable" onclick="sortBy('total_predictions')">总预测数 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_predictions"></i></th>
                     <th class="sortable" onclick="sortBy('day_roi')">日ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-day_roi"></i></th>
                     <th class="sortable" onclick="sortBy('week_roi')">周ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-week_roi"></i></th>
                     <th class="sortable" onclick="sortBy('month_roi')">月ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-month_roi"></i></th>
                     <th class="sortable" onclick="sortBy('all_roi')">全部ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-all_roi"></i></th>
-                    <th class="sortable" onclick="sortBy('alert_threshold')">告警阈值 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-alert_threshold"></i></th>
+                    <th class="sortable" onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_views"></i></th>
+                    <th class="sortable" onclick="sortBy('max_profit')">最高盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-max_profit"></i></th>
+                    <th class="sortable" onclick="sortBy('total_profit')">总盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_profit"></i></th>
+                    <th class="sortable" onclick="sortBy('total_predictions')">总预测数 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_predictions"></i></th>
                     <th class="sortable" onclick="sortBy('join_time')">加入时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-join_time"></i></th>
+                    <th class="sortable" onclick="sortBy('refresh_at')">刷新时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-refresh_at"></i></th>
+                    <th class="sortable" onclick="sortBy('alert_threshold')">告警阈值 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-alert_threshold"></i></th>
                     <th class="sortable" onclick="sortBy('max_trade_amount')">近100笔最大额 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-max_trade_amount"></i></th>
                     <th class="sortable" onclick="sortBy('core_median_amount')">核心中位金额 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-core_median_amount"></i></th>
                     <th class="sortable" onclick="sortBy('followed_at')">关注时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-followed_at"></i></th>
@@ -1108,6 +1115,8 @@ function collectFilters() {
         ['followedBefore', 'followed_before'],
         ['refreshAfter', 'refresh_after'],
         ['refreshBefore', 'refresh_before'],
+        ['joinAfter', 'join_after'],
+        ['joinBefore', 'join_before'],
     ].forEach(([id, key]) => {
         const value = (document.getElementById(id).value || '').trim();
         if (value) filters[key] = value;
@@ -1119,6 +1128,7 @@ function resetFilters() {
     [
         'statusFilter', 'followUserNameFilter', 'sourceFilter', 'noteFilter',
         'followedAfter', 'followedBefore', 'refreshAfter', 'refreshBefore',
+        'joinAfter', 'joinBefore',
         'predMin', 'predMax', 'viewsMin', 'viewsMax', 'posMin', 'posMax',
         'minPositionValue', 'maxPositionValue',
         'minMaxProfit', 'maxMaxProfit', 'minTotalProfit', 'maxTotalProfit',
@@ -1222,17 +1232,17 @@ function renderFollowedRows(items) {
             ${renderNoteCell(wallet, item.note)}
             <td>${fmtMoney(item.position_value)}</td>
             <td>${fmtPositions(item.active_positions)}</td>
-            <td>${fmtDateTime(item.refresh_at)}</td>
-            <td>${fmtInt(item.profile_views)}</td>
-            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
-            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
-            <td>${fmtInt(item.total_predictions)}</td>
             <td><span class="ratio-badge ${roiClass(item.day_roi)}">${fmtROI(item.day_roi)}</span></td>
             <td><span class="ratio-badge ${roiClass(item.week_roi)}">${fmtROI(item.week_roi)}</span></td>
             <td><span class="ratio-badge ${roiClass(item.month_roi)}">${fmtROI(item.month_roi)}</span></td>
             <td><span class="ratio-badge ${roiClass(item.all_roi)}" style="font-weight:600;">${fmtROI(item.all_roi)}</span></td>
-            ${renderAlertThresholdCell(wallet, item.alert_threshold)}
+            <td>${fmtInt(item.profile_views)}</td>
+            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
+            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+            <td>${fmtInt(item.total_predictions)}</td>
             <td style="font-size:0.85rem; white-space:nowrap;">${fmtDate(item.join_time)}</td>
+            <td>${fmtDateTime(item.refresh_at)}</td>
+            ${renderAlertThresholdCell(wallet, item.alert_threshold)}
             <td>${fmtMoney(item.max_trade_amount)}</td>
             <td>${fmtMoney(item.core_median_amount)}</td>
             <td>${fmtDateTime(item.followed_at)}</td>
