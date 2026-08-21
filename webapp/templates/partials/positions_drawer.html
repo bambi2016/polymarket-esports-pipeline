@@ -1,14 +1,88 @@
 <div class="offcanvas offcanvas-end positions-offcanvas" tabindex="-1" id="positionsModal" aria-labelledby="positionsModalTitle">
     <div class="offcanvas-header py-2 positions-offcanvas-header">
-        <h5 class="offcanvas-title" id="positionsModalTitle">生效持仓列表</h5>
+        <h5 class="offcanvas-title d-none" id="positionsModalTitle"></h5>
         <div class="positions-offcanvas-tools">
-            <button type="button" class="btn btn-sm btn-outline-primary" id="positionsRefreshBtn" onclick="refreshPositions(event)">
-                <i class="bi bi-arrow-clockwise"></i>
-            </button>
             <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
         </div>
     </div>
     <div class="offcanvas-body">
+        <div class="positions-panel-head">
+            <div class="positions-panel-title-line">
+                <span class="positions-panel-title" id="positionsPanelTitle">生效持仓</span>
+                <span class="positions-panel-subtle" id="positionsPanelCount">加载中...</span>
+                <span class="positions-panel-wallet" id="positionsPanelWallet"></span>
+            </div>
+            <div class="positions-panel-actions">
+                <span class="positions-panel-subtle" id="positionsPanelSource">来源：POLYMARKET</span>
+                <button type="button" class="btn btn-sm btn-primary positions-refresh-action" id="positionsRefreshBtn" onclick="refreshPositions(event)">
+                    <i class="bi bi-arrow-clockwise me-1"></i>刷新
+                </button>
+            </div>
+        </div>
+        <div class="positions-subtabs" role="tablist" aria-label="持仓页面">
+            <button type="button" class="positions-subtab active" data-position-tab="active" role="tab" aria-selected="true" onclick="window.switchPositionsTab('active')">生效持仓</button>
+            <button type="button" class="positions-subtab" data-position-tab="closed" role="tab" aria-selected="false" onclick="window.switchPositionsTab('closed')">结束持仓</button>
+            <button type="button" class="positions-subtab" data-position-tab="activity" role="tab" aria-selected="false" onclick="window.switchPositionsTab('activity')">交易记录</button>
+        </div>
+        <div class="positions-summary-grid">
+            <div class="positions-summary-card count">
+                <div class="label" id="positionsSummaryCountLabel">生效持仓</div>
+                <div class="value" id="positionsSummaryCount">-</div>
+            </div>
+            <div class="positions-summary-card current">
+                <div class="label" id="positionsSummaryCurrentLabel">当前价值（USDC）</div>
+                <div class="value" id="positionsSummaryCurrentValue">-</div>
+            </div>
+            <div class="positions-summary-card buy">
+                <div class="label" id="positionsSummaryBuyLabel">买入价值（USDC）</div>
+                <div class="value" id="positionsSummaryBuyValue">-</div>
+            </div>
+        </div>
+        <div id="positionsLoading" class="positions-loading text-muted py-3 text-center">加载中...</div>
+        <div id="positionsError" class="alert alert-danger py-2 d-none mb-0"></div>
+        <div id="positionsSubpageLoading" class="positions-loading text-muted py-3 text-center d-none">加载中...</div>
+        <div id="positionsSubpageError" class="alert alert-danger py-2 d-none mb-0"></div>
+        <div id="positionsSubpageEmpty" class="positions-empty d-none">暂无记录</div>
+        <div id="positionsSubpageTableWrap" class="positions-table-wrap positions-subpage-table-wrap d-none">
+            <table class="table table-sm table-hover positions-table positions-subpage-table align-middle">
+                <thead><tr id="positionsSubpageHead"></tr></thead>
+                <tbody id="positionsSubpageBody"></tbody>
+            </table>
+        </div>
+        <div id="positionsEmpty" class="positions-empty d-none">暂无生效持仓</div>
+        <div id="positionsTableWrap" class="positions-table-wrap d-none">
+            <table class="table table-sm table-hover positions-table positions-active-table align-middle">
+                <colgroup>
+                    <col class="positions-col-action">
+                    <col class="positions-col-market">
+                    <col class="positions-col-direction">
+                    <col class="positions-col-avg-price">
+                    <col class="positions-col-current-price">
+                    <col class="positions-col-change">
+                    <col class="positions-col-buy-value">
+                    <col class="positions-col-current-value">
+                    <col class="positions-col-type">
+                    <col class="positions-col-status">
+                    <col class="positions-col-start-time">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th>操作</th>
+                        <th>市场</th>
+                        <th>方向</th>
+                        <th class="text-end">平均买入价格</th>
+                        <th class="text-end">当前价格</th>
+                        <th class="text-end">涨幅</th>
+                        <th class="text-end">买入价值</th>
+                        <th class="text-end">当前价值</th>
+                        <th>类型</th>
+                        <th>事件状态</th>
+                        <th>事件开始时间</th>
+                    </tr>
+                </thead>
+                <tbody id="positionsTableBody"></tbody>
+            </table>
+        </div>
         <div id="positionOrderPanel" class="position-order-panel">
             <div class="position-order-head">
                 <div>
@@ -84,42 +158,6 @@
                 <div class="position-order-chart-placeholder" id="positionOrderChartPlaceholder">等待加载价格曲线</div>
                 <div class="position-order-chart-tooltip" id="positionOrderChartTooltip"></div>
             </div>
-        </div>
-        <div id="positionsLoading" class="text-muted py-3 text-center">加载中...</div>
-        <div id="positionsError" class="alert alert-danger py-2 d-none mb-0"></div>
-        <div id="positionsEmpty" class="positions-empty d-none">暂无生效持仓</div>
-        <div id="positionsTableWrap" class="positions-table-wrap d-none">
-            <table class="table table-sm table-hover positions-table align-middle">
-                <colgroup>
-                    <col class="positions-col-action">
-                    <col class="positions-col-market">
-                    <col class="positions-col-direction">
-                    <col class="positions-col-avg-price">
-                    <col class="positions-col-current-price">
-                    <col class="positions-col-change">
-                    <col class="positions-col-buy-value">
-                    <col class="positions-col-current-value">
-                    <col class="positions-col-type">
-                    <col class="positions-col-status">
-                    <col class="positions-col-start-time">
-                </colgroup>
-                <thead class="table-light">
-                    <tr>
-                        <th>操作</th>
-                        <th>市场</th>
-                        <th>方向</th>
-                        <th class="text-end">平均买入价格</th>
-                        <th class="text-end">当前价格</th>
-                        <th class="text-end">涨幅</th>
-                        <th class="text-end">买入价值</th>
-                        <th class="text-end">当前价值</th>
-                        <th>类型</th>
-                        <th>事件状态</th>
-                        <th>事件开始时间</th>
-                    </tr>
-                </thead>
-                <tbody id="positionsTableBody"></tbody>
-            </table>
         </div>
     </div>
 </div>

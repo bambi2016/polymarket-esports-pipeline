@@ -35,6 +35,8 @@ _position_refresh_task: Optional[Dict[str, Any]] = None
 _followed_account_refresh_lock = threading.Lock()
 _followed_account_refresh_wallets = set()
 _GAMMA_EVENT_BY_SLUG_API = "https://gamma-api.polymarket.com/events/slug/"
+_POLYMARKET_CLOSED_POSITIONS_API = "https://data-api.polymarket.com/closed-positions"
+_POLYMARKET_ACTIVITY_API = "https://data-api.polymarket.com/activity"
 """后台任务状态:
 {
     "status": "running" | "done" | "error",
@@ -1027,8 +1029,60 @@ async def followed_accounts_positions(wallet: str = Query(..., description="钱�
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
+def _fetch_followed_account_data_api(url: str, wallet: str, params: Dict[str, Any]) -> list:
+    query = {"user": wallet, **params}
+    resp = requests.get(url, params=query, timeout=20)
+    resp.raise_for_status()
+    data = resp.json()
+    return data if isinstance(data, list) else []
+
+
+@router.get("/api/followed-accounts/closed-positions", tags=["followed_accounts"])
+async def followed_accounts_closed_positions(
+    wallet: str = Query(..., description="钱包地址 0x..."),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    """查询指定关注账号的结束持仓。"""
+    try:
+        wallet = (wallet or "").strip().lower()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        data = _fetch_followed_account_data_api(
+            _POLYMARKET_CLOSED_POSITIONS_API,
+            wallet,
+            {"sortBy": "realizedpnl", "sortDirection": "DESC", "limit": limit, "offset": offset},
+        )
+        return {"code": 0, "data": data}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.get("/api/followed-accounts/activity", tags=["followed_accounts"])
+async def followed_accounts_activity(
+    wallet: str = Query(..., description="钱包地址 0x..."),
+    limit: int = Query(default=30, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+):
+    """查询指定关注账号的交易记录。"""
+    try:
+        wallet = (wallet or "").strip().lower()
+        if not wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        data = _fetch_followed_account_data_api(
+            _POLYMARKET_ACTIVITY_API,
+            wallet,
+            {"limit": limit, "offset": offset},
+        )
+        return {"code": 0, "data": data}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
 @router.post("/api/followed-accounts/positions/meta", tags=["followed_accounts"])
-async def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)):
+async def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)): 
     """按市场 slug 批量补齐持仓市场静态信息，如事件开始时间、图标等。"""
     try:
         from src.utils.database import Database

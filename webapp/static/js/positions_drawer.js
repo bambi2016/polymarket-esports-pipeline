@@ -19,6 +19,16 @@ function positionFmtMoney(n) {
     return sign + abs.toFixed(2);
 }
 
+function positionFmtFullMoney(n) {
+    if (n == null || n === undefined || n === '') return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    return n.toLocaleString('zh-CN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+}
+
 function showPositionStatus(message, type = 'success', options = {}) {
     if (window.showToast) {
         window.showToast(message, type, options);
@@ -45,6 +55,8 @@ async function copyPositionTextToClipboard(text) {
 
 let currentPositionsWallet = '';
 let currentPositionsName = '';
+let currentPositionsTab = 'active';
+let positionsSubpageRequestInFlight = false;
 let currentPositionsItems = [];
 let positionsStatusTimer = null;
 let positionsRequestInFlight = false;
@@ -213,6 +225,102 @@ async function copyPositionMarketName(name, event) {
     }
 }
 
+function setPositionsTabUi(tab) {
+    currentPositionsTab = tab;
+    document.querySelectorAll('.positions-subtab').forEach(button => {
+        const selected = button.dataset.positionTab === tab;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-selected', selected ? 'true' : 'false');
+    });
+    const active = tab === 'active';
+    document.getElementById('positionsRefreshBtn').title = active ? '刷新生效持仓' : (tab === 'closed' ? '刷新结束持仓' : '刷新交易记录');
+    document.getElementById('positionOrderPanel').classList.toggle('d-none', !active);
+    document.getElementById('positionOrderChartPanel').classList.toggle('d-none', !active);
+    document.getElementById('positionsLoading').classList.toggle('d-none', !active);
+    document.getElementById('positionsError').classList.toggle('d-none', !active);
+    document.getElementById('positionsEmpty').classList.toggle('d-none', !active);
+    document.getElementById('positionsTableWrap').classList.toggle('d-none', !active);
+    document.getElementById('positionsSubpageLoading').classList.toggle('d-none', active);
+    document.getElementById('positionsSubpageError').classList.toggle('d-none', active);
+    document.getElementById('positionsSubpageEmpty').classList.toggle('d-none', active);
+    document.getElementById('positionsSubpageTableWrap').classList.toggle('d-none', active);
+    updatePositionsPanelChrome(tab);
+    resetPositionsSummary(tab);
+}
+
+function positionsTabLabel(tab = currentPositionsTab) {
+    if (tab === 'closed') return '结束持仓';
+    if (tab === 'activity') return '交易记录';
+    return '生效持仓';
+}
+
+function updatePositionsPanelChrome(tab = currentPositionsTab, countText = '') {
+    const title = positionsTabLabel(tab);
+    const namePrefix = currentPositionsName ? `${currentPositionsName}的 ` : '';
+    document.getElementById('positionsPanelTitle').textContent = namePrefix + title;
+    document.getElementById('positionsPanelCount').textContent = countText || '加载中...';
+    document.getElementById('positionsPanelWallet').textContent = currentPositionsWallet ? '钱包：' + currentPositionsWallet : '';
+    document.getElementById('positionsPanelSource').textContent = '来源：POLYMARKET';
+}
+
+function resetPositionsSummary(tab = currentPositionsTab) {
+    const countLabel = document.getElementById('positionsSummaryCountLabel');
+    const currentLabel = document.getElementById('positionsSummaryCurrentLabel');
+    const buyLabel = document.getElementById('positionsSummaryBuyLabel');
+    if (tab === 'closed') {
+        countLabel.textContent = '结束持仓';
+        currentLabel.textContent = '已实现盈亏（USDC）';
+        buyLabel.textContent = '数量合计';
+    } else if (tab === 'activity') {
+        countLabel.textContent = '交易记录';
+        currentLabel.textContent = '金额合计（USDC）';
+        buyLabel.textContent = '份额合计';
+    } else {
+        countLabel.textContent = '生效持仓';
+        currentLabel.textContent = '当前价值（USDC）';
+        buyLabel.textContent = '买入价值（USDC）';
+    }
+    document.getElementById('positionsSummaryCount').textContent = '-';
+    document.getElementById('positionsSummaryCurrentValue').textContent = '-';
+    document.getElementById('positionsSummaryBuyValue').textContent = '-';
+}
+
+function updateActivePositionsSummary(items) {
+    let currentValue = 0;
+    let buyValue = 0;
+    for (const pos of items || []) {
+        currentValue += parseUsdLikeValue(pos?.currentValue ?? pos?.current_value ?? pos?.position_value ?? pos?.value) || 0;
+        buyValue += getPositionBuyValue(pos) || 0;
+    }
+    const count = (items || []).length;
+    updatePositionsPanelChrome('active', `共 ${count} 条持仓`);
+    document.getElementById('positionsSummaryCount').textContent = String(count);
+    document.getElementById('positionsSummaryCurrentValue').textContent = positionFmtFullMoney(currentValue);
+    document.getElementById('positionsSummaryBuyValue').textContent = positionFmtFullMoney(buyValue);
+}
+
+function updateSubpagePositionsSummary(items, tab) {
+    let amountTotal = 0;
+    let sizeTotal = 0;
+    for (const item of items || []) {
+        if (tab === 'closed') {
+            amountTotal += parseUsdLikeValue(item?.realizedPnl ?? item?.realized_pnl ?? item?.realizedPnlUsd) || 0;
+            sizeTotal += parseUsdLikeValue(item?.size ?? item?.quantity) || 0;
+        } else {
+            amountTotal += parseUsdLikeValue(item?.usdcSize ?? item?.usdc_size ?? item?.amount) || 0;
+            sizeTotal += parseUsdLikeValue(item?.size ?? item?.quantity ?? item?.shares) || 0;
+        }
+    }
+    const count = (items || []).length;
+    updatePositionsPanelChrome(tab, `共 ${count} 条记录`);
+    document.getElementById('positionsSummaryCount').textContent = String(count);
+    document.getElementById('positionsSummaryCurrentValue').textContent = positionFmtFullMoney(amountTotal);
+    document.getElementById('positionsSummaryBuyValue').textContent = sizeTotal.toLocaleString('zh-CN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+}
+
 function hidePositionPanels() {
     document.getElementById('positionsLoading').classList.add('d-none');
     document.getElementById('positionsError').classList.add('d-none');
@@ -311,6 +419,7 @@ function renderPositionRows(items) {
         tbody.innerHTML = '';
         currentPositionsItems = [];
         selectedPositionRowKey = '';
+        updateActivePositionsSummary([]);
         document.getElementById('positionsEmpty').classList.remove('d-none');
         document.getElementById('positionsTableWrap').classList.add('d-none');
         return;
@@ -320,6 +429,7 @@ function renderPositionRows(items) {
     document.getElementById('positionsTableWrap').classList.remove('d-none');
     items = sortPositionsByBuyValue(items);
     currentPositionsItems = items;
+    updateActivePositionsSummary(items);
     tbody.innerHTML = items.map((pos, idx) => {
         const positionKey = String(pos?.asset || pos?.token_id || pos?.tokenId || pos?.conditionId || pos?.slug || idx);
         const isSelected = positionKey === selectedPositionRowKey;
@@ -831,6 +941,100 @@ async function submitSelectedOrder() {
     }
 }
 
+function renderPositionsSubpageRows(items, tab) {
+    const head = document.getElementById('positionsSubpageHead');
+    const body = document.getElementById('positionsSubpageBody');
+    const closed = tab === 'closed';
+    const columns = closed
+        ? [
+            { title: '市场', keys: ['title', 'question', 'market', 'slug'], cls: 'positions-market-subcell' },
+            { title: '方向', keys: ['outcome', 'side'], cls: 'positions-direction-subcell' },
+            { title: '数量', keys: ['size', 'quantity'], cls: 'text-end', type: 'decimal' },
+            { title: '平均价格', keys: ['avgPrice', 'avg_price'], cls: 'text-end', type: 'price' },
+            { title: '已实现盈亏', keys: ['realizedPnl', 'realized_pnl', 'realizedPnlUsd'], cls: 'text-end', type: 'money' },
+            { title: '结束时间', keys: ['timestamp', 'endDate', 'end_date'], type: 'date' },
+        ]
+        : [
+            { title: '时间', keys: ['timestamp', 'createdAt', 'created_at'], type: 'date' },
+            { title: '买/卖', keys: ['side', 'type'], type: 'side' },
+            { title: '市场', keys: ['title', 'question', 'market', 'slug'], cls: 'positions-market-subcell' },
+            { title: '方向', keys: ['outcome', 'outcomeName'], cls: 'positions-direction-subcell' },
+            { title: '订单类型', keys: ['orderType', 'order_type', 'type'] },
+            { title: '价格', keys: ['price', 'avgPrice', 'avg_price'], cls: 'text-end', type: 'price' },
+            { title: '份额', keys: ['size', 'quantity', 'shares'], cls: 'text-end', type: 'decimal' },
+            { title: '金额', keys: ['usdcSize', 'usdc_size', 'amount'], cls: 'text-end', type: 'money' },
+            { title: '状态', keys: ['status'], type: 'status' },
+            { title: '交易号', keys: ['transactionHash', 'transaction_hash', 'txHash'], cls: 'positions-hash-subcell' },
+        ];
+    head.innerHTML = columns.map(column => `<th class="${column.cls || ''}">${column.title}</th>`).join('');
+    body.innerHTML = (items || []).map(item => `<tr>${columns.map(column => {
+        const value = pickPositionText(item, column.keys, '-');
+        return `<td class="${column.cls || ''}">${formatPositionsSubpageValue(value, column.type)}</td>`;
+    }).join('')}</tr>`).join('');
+}
+
+function formatPositionsSubpageValue(value, type) {
+    if (value == null || value === '') return '-';
+    if (type === 'price') return positionSafeText(fmtDecimal(value, 3));
+    if (type === 'decimal') return positionSafeText(fmtDecimal(value, 2));
+    if (type === 'money') {
+        const amount = parseUsdLikeValue(value);
+        return positionSafeText(amount == null ? value : positionFmtMoney(amount));
+    }
+    if (type === 'date') return positionSafeText(fmtDateTimeMinute(value));
+    if (type === 'side') {
+        const raw = String(value || '').toUpperCase();
+        const label = raw === 'SELL' || raw === 'ASK' ? '卖出' : raw === 'BUY' || raw === 'BID' ? '买入' : value;
+        const cls = raw === 'SELL' || raw === 'ASK' ? 'positions-side-sell' : 'positions-side-buy';
+        return `<span class="${cls}">${positionSafeText(label)}</span>`;
+    }
+    if (type === 'status') {
+        return `<span class="positions-subpage-status">${positionSafeText(value)}</span>`;
+    }
+    return positionSafeText(value);
+}
+
+async function loadPositionsSubpage(tab) {
+    if (!currentPositionsWallet || positionsSubpageRequestInFlight) return;
+    positionsSubpageRequestInFlight = true;
+    const loading = document.getElementById('positionsSubpageLoading');
+    const error = document.getElementById('positionsSubpageError');
+    const empty = document.getElementById('positionsSubpageEmpty');
+    const table = document.getElementById('positionsSubpageTableWrap');
+    loading.classList.remove('d-none');
+    error.classList.add('d-none');
+    empty.classList.add('d-none');
+    table.classList.add('d-none');
+    try {
+        const endpoint = tab === 'closed' ? '/api/followed-accounts/closed-positions' : '/api/followed-accounts/activity';
+        const resp = await fetch(endpoint + '?wallet=' + encodeURIComponent(currentPositionsWallet) + '&limit=30&offset=0');
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载记录失败');
+        const items = Array.isArray(result.data) ? result.data : [];
+        updateSubpagePositionsSummary(items, tab);
+        renderPositionsSubpageRows(items, tab);
+        if (items.length) table.classList.remove('d-none');
+        else empty.classList.remove('d-none');
+    } catch (e) {
+        error.textContent = '加载记录失败: ' + e.message;
+        error.classList.remove('d-none');
+    } finally {
+        loading.classList.add('d-none');
+        positionsSubpageRequestInFlight = false;
+    }
+}
+
+function switchPositionsTab(tab) {
+    if (!['active', 'closed', 'activity'].includes(tab)) return;
+    setPositionsTabUi(tab);
+    document.getElementById('positionsModalTitle').textContent = '';
+    if (tab === 'active') {
+        loadPositions();
+    } else {
+        loadPositionsSubpage(tab);
+    }
+}
+
 async function viewPositions(wallet, userName, event) {
     if (event) {
         event.preventDefault();
@@ -838,9 +1042,10 @@ async function viewPositions(wallet, userName, event) {
     }
     currentPositionsWallet = String(wallet || '').trim();
     currentPositionsName = String(userName || '').trim();
+    setPositionsTabUi('active');
     const modalEl = document.getElementById('positionsModal');
     const modal = bootstrap.Offcanvas.getOrCreateInstance(modalEl);
-    document.getElementById('positionsModalTitle').textContent = currentPositionsName ? `${currentPositionsName} 的生效持仓` : '生效持仓列表';
+    document.getElementById('positionsModalTitle').textContent = '';
     modal.show();
     await loadPositions();
 }
@@ -885,7 +1090,11 @@ async function refreshPositions(event) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
     try {
-        await loadPositions();
+        if (currentPositionsTab === 'active') {
+            await loadPositions();
+        } else {
+            await loadPositionsSubpage(currentPositionsTab);
+        }
     } finally {
         btn.disabled = false;
         btn.innerHTML = oldHtml;
@@ -899,6 +1108,8 @@ document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas'
     currentPositionsItems = [];
     currentPositionsWallet = '';
     currentPositionsName = '';
+    currentPositionsTab = 'active';
+    positionsSubpageRequestInFlight = false;
 });
 
 function stopPositionMetaBatchTimer() {
@@ -1016,6 +1227,7 @@ function positionChangeClass(n) {
 
 window.viewPositions = viewPositions;
 window.refreshPositions = refreshPositions;
+window.switchPositionsTab = switchPositionsTab;
 window.openPositionOrderPanel = openPositionOrderPanel;
 window.refreshPositionOrderChart = refreshPositionOrderChart;
 window.submitSelectedOrder = submitSelectedOrder;
