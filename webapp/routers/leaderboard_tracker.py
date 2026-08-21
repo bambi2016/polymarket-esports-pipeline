@@ -6,8 +6,9 @@
 
 import threading
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 import json
 
@@ -33,7 +34,7 @@ _position_refresh_lock = threading.Lock()
 _position_refresh_task: Optional[Dict[str, Any]] = None
 _followed_account_refresh_lock = threading.Lock()
 _followed_account_refresh_wallets = set()
-_GAMMA_MARKET_BY_SLUG_API = "https://gamma-api.polymarket.com/markets/slug/"
+_GAMMA_EVENT_BY_SLUG_API = "https://gamma-api.polymarket.com/events/slug/"
 """后台任务状态:
 {
     "status": "running" | "done" | "error",
@@ -49,6 +50,24 @@ def init(_templates, _stats_service):
     global templates, stats_service
     templates = _templates
     stats_service = _stats_service
+
+
+def _convert_to_beijing_time(iso_str: str) -> str:
+    """将 ISO 8601 UTC 时间转为带北京时间时区标记的 ISO 字符串。"""
+    raw = str(iso_str or "").strip()
+    if not raw:
+        return ""
+    try:
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        dt = datetime.fromisoformat(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        bj = dt.astimezone(ZoneInfo("Asia/Shanghai"))
+        return bj.strftime("%Y-%m-%d %H:%M")
+    except Exception as exc:
+        print(f"Convert time failed: {iso_str} {exc}")
+        return ""
 
 
 def _extract_market_slug(position: Dict[str, Any]) -> str:
@@ -87,17 +106,29 @@ def _has_market_raw_data(meta: Dict[str, Any]) -> bool:
     return bool(raw_data)
 
 
+def _has_event_start_time(meta: Dict[str, Any]) -> bool:
+    """仅接受事件接口原始响应中的 startTime，避免复用旧市场接口时间。"""
+    raw_data = (meta or {}).get("raw_data") or {}
+    if isinstance(raw_data, str):
+        try:
+            raw_data = json.loads(raw_data)
+        except Exception:
+            return False
+    return isinstance(raw_data, dict) and bool(str(raw_data.get("startTime") or "").strip())
+
+
 def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
+    """按事件 slug 获取事件信息，时间只取响应中的 startTime。"""
     slug = str(slug or "").strip()
     if not slug:
         return None
     try:
         resp = requests.get(
-            _GAMMA_MARKET_BY_SLUG_API + quote(slug, safe=""),
-            timeout=20,
+            _GAMMA_EVENT_BY_SLUG_API + quote(slug, safe=""),
+            timeout=10,
         )
         if resp.status_code == 404:
-            print(f"Fetch market meta skipped: {slug} 404 Not Found")
+            print(f"Fetch event meta skipped: {slug} 404 Not Found")
             return None
         resp.raise_for_status()
         raw_text = resp.text
@@ -106,19 +137,18 @@ def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
             data = data[0] if data else {}
         if not isinstance(data, dict):
             return None
-        event_start_time = str(data.get("eventStartTime") or "").strip()
-        if not event_start_time:
-            event_start_time = str(data.get("gameStartTime") or "").strip()
+        start_time = str(data.get("startTime") or data.get("startDate")  or "").strip()
+        event_start_time = _convert_to_beijing_time(start_time)
         return {
             "market_slug": slug,
-            "market_id": str(data.get("id") or data.get("market_id") or "").strip(),
+            "market_id": str(data.get("id") or data.get("eventId") or "").strip(),
             "title": str(data.get("title") or "").strip(),
             "event_start_time": event_start_time,
             "market_type": _classify_position_market_type(raw_text),
             "raw_data": data,
         }
     except Exception as exc:
-        print(f"Fetch market meta failed: {slug} {exc}")
+        print(f"Fetch event meta failed: {slug} {exc}")
         return None
 
 
@@ -136,7 +166,7 @@ def _attach_market_meta_to_positions(db, positions: list) -> list:
     missing_slugs = []
     for slug in slugs:
         meta = meta_map.get(slug) or {}
-        if not meta.get("event_start_time") or not _has_market_raw_data(meta):
+        if not meta.get("event_start_time") or not _has_event_start_time(meta):
             missing_slugs.append(slug)
 
     for slug in missing_slugs:
@@ -191,7 +221,6 @@ def _format_position_market_meta(slug: str, meta: Dict[str, Any]) -> Dict[str, A
         "marketId": str(meta.get("market_id") or "").strip(),
         "title": str(meta.get("title") or "").strip(),
         "eventStartTime": event_start_time,
-        "event_start_time": event_start_time,
         "icon": icon,
         "marketType": market_type,
         "market_type": market_type,
@@ -212,7 +241,7 @@ def _load_position_market_meta_batch(db, slugs: list) -> Dict[str, Dict[str, Any
     meta_map = db.get_position_market_meta_map(deduped_slugs)
     for slug in deduped_slugs:
         meta = meta_map.get(slug) or {}
-        if meta.get("event_start_time") and _has_market_raw_data(meta):
+        if meta.get("event_start_time") and _has_event_start_time(meta):
             continue
         fetched = _fetch_market_static_meta(slug)
         if fetched:

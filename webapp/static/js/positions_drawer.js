@@ -140,7 +140,7 @@ function getPositionStatusMeta(pos, now = new Date()) {
         };
     }
 
-    const startDate = parsePositionDate(pos?.eventStartTime || pos?.event_start_time || '');
+    const startDate = parsePositionDate(pos?.eventStartTime || '');
     if (!startDate) {
         return {
             state: 'unknown',
@@ -309,7 +309,7 @@ function renderPositionRows(items) {
         const marketIcon = String(pos?.icon || pos?.market_icon || pos?.marketIcon || '').trim();
         const marketSlug = String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
         const marketUrl = marketSlug ? `https://polymarket.com/zh/event/${encodeURIComponent(marketSlug)}` : 'https://polymarket.com/zh/events';
-        const eventStartRaw = pos?.eventStartTime || pos?.event_start_time || '';
+        const eventStartRaw = pos?.eventStartTime || '';
         const eventStartTime = positionSafeText(fmtDateTimeMinute(eventStartRaw));
         const direction = positionSafeText(pickPositionText(pos, ['outcome', 'side', 'direction', 'position', 'token_outcome', 'tokenOutcome'], '-'));
         const avgPrice = positionSafeText(fmtDecimal(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price, 3));
