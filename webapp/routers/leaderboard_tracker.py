@@ -114,7 +114,7 @@ def _has_event_start_time(meta: Dict[str, Any]) -> bool:
             raw_data = json.loads(raw_data)
         except Exception:
             return False
-    return isinstance(raw_data, dict) and bool(str(raw_data.get("startTime") or "").strip())
+    return isinstance(raw_data, dict) and bool(str(raw_data.get("startTime") or raw_data.get("startDate") or "").strip())
 
 
 def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:

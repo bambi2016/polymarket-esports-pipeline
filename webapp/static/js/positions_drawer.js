@@ -286,6 +286,25 @@ function bindPositionRowSelection() {
     }, true);
 }
 
+function getPositionBuyValue(pos) {
+    const totalBought = parseUsdLikeValue(pos?.totalBought ?? pos?.total_bought ?? pos?.size ?? pos?.quantity ?? pos?.amount ?? pos?.shares);
+    const avgPrice = parseFloat(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price);
+    if (totalBought == null || !Number.isFinite(avgPrice)) return null;
+    return totalBought * avgPrice;
+}
+
+function sortPositionsByBuyValue(items) {
+    return (items || []).map((pos, index) => ({
+        pos,
+        index,
+        buyValue: getPositionBuyValue(pos),
+    })).sort((a, b) => {
+        const aValue = a.buyValue == null ? -Infinity : a.buyValue;
+        const bValue = b.buyValue == null ? -Infinity : b.buyValue;
+        return bValue - aValue || a.index - b.index;
+    }).map(item => item.pos);
+}
+
 function renderPositionRows(items) {
     const tbody = document.getElementById('positionsTableBody');
     if (!items || items.length === 0) {
@@ -299,6 +318,7 @@ function renderPositionRows(items) {
 
     document.getElementById('positionsEmpty').classList.add('d-none');
     document.getElementById('positionsTableWrap').classList.remove('d-none');
+    items = sortPositionsByBuyValue(items);
     currentPositionsItems = items;
     tbody.innerHTML = items.map((pos, idx) => {
         const positionKey = String(pos?.asset || pos?.token_id || pos?.tokenId || pos?.conditionId || pos?.slug || idx);

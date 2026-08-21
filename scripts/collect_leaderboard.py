@@ -326,9 +326,31 @@ def _fetch_positions(proxy_wallet: str, retries: int = 3, **extra_params) -> Lis
     return []
 
 
+def _position_buy_value(position: Dict) -> float:
+    """计算持仓买入价值：持仓数量 × 平均买入价。"""
+    try:
+        size = float(
+            position.get("size")
+            or position.get("quantity")
+            or position.get("amount")
+            or position.get("shares")
+            or 0
+        )
+        avg_price = float(
+            position.get("avgPrice")
+            or position.get("avg_price")
+            or position.get("averagePrice")
+            or position.get("average_price")
+            or 0
+        )
+        return size * avg_price
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _fetch_active_positions(proxy_wallet: str) -> List[Dict]:
-    """获取生效持仓（API 原生过滤：size>=0.1、不可赎回、按当前价值降序，最多50条）"""
-    return _fetch_positions(
+    """获取生效持仓，并按买入价值从高到低排序。"""
+    positions = _fetch_positions(
         proxy_wallet,
         sortBy="CURRENT",
         sortDirection="DESC",
@@ -336,6 +358,7 @@ def _fetch_active_positions(proxy_wallet: str) -> List[Dict]:
         limit=ACTIVE_POSITIONS_LIMIT,
         redeemable="false",  # 传字符串，避免 requests 编码为 True/False
     )
+    return sorted(positions, key=_position_buy_value, reverse=True)
 
 
 def _compute_active_positions(proxy_wallet: str) -> int:
