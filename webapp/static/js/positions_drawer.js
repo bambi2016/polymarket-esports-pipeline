@@ -1457,12 +1457,14 @@ function renderOwnHoldingDetails(pos) {
         const amount = parseUsdLikeValue(match?.initialValue ?? match?.initial_value);
         const amountText = amount == null ? '-' : positionFmtFullMoney(amount);
         const avgText = fmtOwnHoldingAvgPrice(match?.avgPrice ?? match?.avg_price);
+        const curText = fmtOwnHoldingAvgPrice(match?.curPrice ?? match?.cur_price ?? match?.currentPrice ?? match?.current_price);
         const matchAsset = getPositionAssetId(match);
         const reverse = rowAsset && matchAsset && rowAsset !== matchAsset;
         return `<div class="position-own-holding-detail">
             <span class="position-own-holding-detail-label">持仓</span>
             <span>金额 ${positionSafeText(amountText)}</span>
             <span>均价 ${positionSafeText(avgText)}</span>
+            <span>当前价格 ${positionSafeText(curText)}</span>
             ${reverse ? '<span class="position-own-holding-reverse">反向</span>' : ''}
         </div>`;
     }).join('');
