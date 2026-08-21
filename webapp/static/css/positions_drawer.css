@@ -164,6 +164,24 @@
     font-weight: 400;
     white-space: nowrap;
 }
+.positions-activity-side.buy {
+    color: #16a05a;
+}
+.positions-activity-side.sell {
+    color: #dc1f2a;
+}
+.positions-activity-side.redeem {
+    color: #2563eb;
+}
+.positions-activity-side.loss {
+    color: #b42318;
+}
+.positions-activity-side.rebate {
+    color: #7c3aed;
+}
+.positions-activity-side.other {
+    color: #64748b;
+}
 .positions-activity-icon-wrap {
     display: flex;
     align-items: center;
@@ -221,14 +239,30 @@ a.positions-activity-market:hover {
     line-height: 1.15;
     overflow-wrap: anywhere;
 }
-.positions-activity-outcome.buy,
-.positions-activity-outcome.neutral {
+.positions-activity-outcome.buy {
     background: #e7f7ee;
     color: #16a05a;
 }
 .positions-activity-outcome.sell {
     background: #fdebec;
     color: #dc1f2a;
+}
+.positions-activity-outcome.redeem {
+    background: #eff6ff;
+    color: #2563eb;
+}
+.positions-activity-outcome.loss {
+    background: #fef3f2;
+    color: #b42318;
+}
+.positions-activity-outcome.rebate {
+    background: #f3e8ff;
+    color: #7c3aed;
+}
+.positions-activity-outcome.other,
+.positions-activity-outcome.neutral {
+    background: #f1f5f9;
+    color: #64748b;
 }
 .positions-activity-shares {
     color: #8b95a5;

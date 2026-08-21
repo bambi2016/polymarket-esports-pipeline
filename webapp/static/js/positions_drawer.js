@@ -60,7 +60,7 @@ let positionsSubpageRequestInFlight = false;
 let currentPositionsItems = [];
 let currentSelfWallet = '';
 let currentSelfWalletLoaded = false;
-let currentSelfPositionsByCondition = new Map();
+let currentSelfPositionsByEvent = new Map();
 let selfPositionsLoadSeq = 0;
 let positionsStatusTimer = null;
 let positionsRequestInFlight = false;
@@ -992,11 +992,17 @@ function getActivitySide(item) {
     const raw = pickPositionText(item, ['side', 'type', 'tradeType', 'action'], '').toUpperCase();
     const sellValues = ['SELL', 'ASK', '卖出'];
     const buyValues = ['BUY', 'BID', '买入'];
+    const redeemValues = ['REDEEM', '兑换'];
+    const rebateValues = ['TAKER_REBATE', 'REBATE', 'MAKER_REBATE', '返佣', '吃单返佣'];
+    const lossValues = ['LOSS', 'LOSE', '亏损', 'REALIZED_LOSS', 'NEGATIVE_PNL'];
     if (sellValues.includes(raw)) return { label: '卖出', className: 'sell' };
     if (buyValues.includes(raw)) return { label: '买入', className: 'buy' };
-    if (raw === 'REDEEM') return { label: '兑换', className: 'neutral' };
-    if (raw === 'TAKER_REBATE') return { label: '吃单返佣', className: 'neutral' };
-    return { label: raw || '-', className: 'neutral' };
+    if (redeemValues.includes(raw)) return { label: '兑换', className: 'redeem' };
+    if (rebateValues.includes(raw)) return { label: '吃单返佣', className: 'rebate' };
+    if (lossValues.includes(raw)) return { label: '亏损', className: 'loss' };
+    const pnl = parseUsdLikeValue(item?.cashPnl ?? item?.cash_pnl ?? item?.realizedPnl ?? item?.realized_pnl ?? item?.pnl);
+    if (pnl != null && pnl < 0) return { label: '亏损', className: 'loss' };
+    return { label: raw || '其他', className: 'other' };
 }
 
 function formatActivityPrice(value) {
@@ -1243,7 +1249,7 @@ async function viewPositions(wallet, userName, event) {
 async function loadPositions({ silent = false } = {}) {
     if (!currentPositionsWallet || positionsRequestInFlight) return;
     positionsRequestInFlight = true;
-    currentSelfPositionsByCondition = new Map();
+    currentSelfPositionsByEvent = new Map();
     selfPositionsLoadSeq += 1;
     if (!silent) {
         hidePositionPanels();
@@ -1299,7 +1305,7 @@ document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas'
     closePositionOrderPanel();
     stopPositionMetaBatchTimer();
     currentPositionsItems = [];
-    currentSelfPositionsByCondition = new Map();
+    currentSelfPositionsByEvent = new Map();
     selfPositionsLoadSeq += 1;
     currentPositionsWallet = '';
     currentPositionsName = '';
@@ -1424,8 +1430,8 @@ function normalizePositionId(value) {
     return String(value || '').trim().toLowerCase();
 }
 
-function getPositionConditionId(pos) {
-    return normalizePositionId(pos?.conditionId ?? pos?.condition_id ?? pos?.condition);
+function getPositionEventId(pos) {
+    return normalizePositionId(pos?.eventId ?? pos?.event_id);
 }
 
 function getPositionAssetId(pos) {
@@ -1439,9 +1445,9 @@ function fmtOwnHoldingAvgPrice(value) {
 }
 
 function getOwnHoldingMatchesForPosition(pos) {
-    const conditionId = getPositionConditionId(pos);
-    if (!conditionId || !currentSelfPositionsByCondition.size) return [];
-    return currentSelfPositionsByCondition.get(conditionId) || [];
+    const eventId = getPositionEventId(pos);
+    if (!eventId || !currentSelfPositionsByEvent.size) return [];
+    return currentSelfPositionsByEvent.get(eventId) || [];
 }
 
 function renderOwnHoldingDetails(pos) {
@@ -1478,15 +1484,15 @@ function applySelfPositionBadges() {
     });
 }
 
-function buildSelfPositionsConditionMap(items) {
+function buildSelfPositionsEventMap(items) {
     const next = new Map();
     (items || []).forEach(item => {
-        const conditionId = getPositionConditionId(item);
-        if (!conditionId) return;
-        if (!next.has(conditionId)) next.set(conditionId, []);
-        next.get(conditionId).push(item);
+        const eventId = getPositionEventId(item);
+        if (!eventId) return;
+        if (!next.has(eventId)) next.set(eventId, []);
+        next.get(eventId).push(item);
     });
-    currentSelfPositionsByCondition = next;
+    currentSelfPositionsByEvent = next;
 }
 
 async function getConfiguredSelfWallet() {
@@ -1501,16 +1507,19 @@ async function getConfiguredSelfWallet() {
 
 async function loadSelfPositionsForComparison() {
     const seq = ++selfPositionsLoadSeq;
-    currentSelfPositionsByCondition = new Map();
+    currentSelfPositionsByEvent = new Map();
     applySelfPositionBadges();
     try {
         const wallet = await getConfiguredSelfWallet();
         if (!wallet || seq !== selfPositionsLoadSeq || !currentPositionsWallet) return;
+        if (normalizePositionId(currentPositionsWallet) === wallet) {
+            return;
+        }
         const resp = await fetch('/api/followed-accounts/positions?wallet=' + encodeURIComponent(wallet));
         const result = await resp.json();
         if (result.code !== 0) throw new Error(result.msg || '加载自己的持仓失败');
         if (seq !== selfPositionsLoadSeq) return;
-        buildSelfPositionsConditionMap(Array.isArray(result.data) ? result.data : []);
+        buildSelfPositionsEventMap(Array.isArray(result.data) ? result.data : []);
         applySelfPositionBadges();
     } catch (e) {
         console.warn('Load self positions for comparison failed:', e);
