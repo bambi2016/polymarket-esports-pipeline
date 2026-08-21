@@ -244,6 +244,7 @@ function setPositionsTabUi(tab) {
     document.getElementById('positionsSubpageError').classList.toggle('d-none', active);
     document.getElementById('positionsSubpageEmpty').classList.toggle('d-none', active);
     document.getElementById('positionsSubpageTableWrap').classList.toggle('d-none', active);
+    document.getElementById('positionsActivityList').classList.add('d-none');
     updatePositionsPanelChrome(tab);
     resetPositionsSummary(tab);
 }
@@ -942,35 +943,198 @@ async function submitSelectedOrder() {
 }
 
 function renderPositionsSubpageRows(items, tab) {
+    if (tab === 'activity') {
+        renderPositionsActivityRows(items);
+        return;
+    }
+    if (tab === 'closed') {
+        renderPositionsClosedRows(items);
+        return;
+    }
     const head = document.getElementById('positionsSubpageHead');
     const body = document.getElementById('positionsSubpageBody');
-    const closed = tab === 'closed';
-    const columns = closed
-        ? [
-            { title: '市场', keys: ['title', 'question', 'market', 'slug'], cls: 'positions-market-subcell' },
-            { title: '方向', keys: ['outcome', 'side'], cls: 'positions-direction-subcell' },
-            { title: '数量', keys: ['size', 'quantity'], cls: 'text-end', type: 'decimal' },
-            { title: '平均价格', keys: ['avgPrice', 'avg_price'], cls: 'text-end', type: 'price' },
-            { title: '已实现盈亏', keys: ['realizedPnl', 'realized_pnl', 'realizedPnlUsd'], cls: 'text-end', type: 'money' },
-            { title: '结束时间', keys: ['timestamp', 'endDate', 'end_date'], type: 'date' },
-        ]
-        : [
-            { title: '时间', keys: ['timestamp', 'createdAt', 'created_at'], type: 'date' },
-            { title: '买/卖', keys: ['side', 'type'], type: 'side' },
-            { title: '市场', keys: ['title', 'question', 'market', 'slug'], cls: 'positions-market-subcell' },
-            { title: '方向', keys: ['outcome', 'outcomeName'], cls: 'positions-direction-subcell' },
-            { title: '订单类型', keys: ['orderType', 'order_type', 'type'] },
-            { title: '价格', keys: ['price', 'avgPrice', 'avg_price'], cls: 'text-end', type: 'price' },
-            { title: '份额', keys: ['size', 'quantity', 'shares'], cls: 'text-end', type: 'decimal' },
-            { title: '金额', keys: ['usdcSize', 'usdc_size', 'amount'], cls: 'text-end', type: 'money' },
-            { title: '状态', keys: ['status'], type: 'status' },
-            { title: '交易号', keys: ['transactionHash', 'transaction_hash', 'txHash'], cls: 'positions-hash-subcell' },
-        ];
+    const columns = [
+        { title: '市场', keys: ['title', 'question', 'market', 'slug'], cls: 'positions-market-subcell' },
+        { title: '方向', keys: ['outcome', 'side'], cls: 'positions-direction-subcell' },
+        { title: '数量', keys: ['size', 'quantity'], cls: 'text-end', type: 'decimal' },
+        { title: '平均价格', keys: ['avgPrice', 'avg_price'], cls: 'text-end', type: 'price' },
+        { title: '已实现盈亏', keys: ['realizedPnl', 'realized_pnl', 'realizedPnlUsd'], cls: 'text-end', type: 'money' },
+        { title: '结束时间', keys: ['timestamp', 'endDate', 'end_date'], type: 'date' },
+    ];
     head.innerHTML = columns.map(column => `<th class="${column.cls || ''}">${column.title}</th>`).join('');
     body.innerHTML = (items || []).map(item => `<tr>${columns.map(column => {
         const value = pickPositionText(item, column.keys, '-');
         return `<td class="${column.cls || ''}">${formatPositionsSubpageValue(value, column.type)}</td>`;
     }).join('')}</tr>`).join('');
+}
+
+function getActivitySide(item) {
+    const raw = pickPositionText(item, ['side', 'type', 'tradeType', 'action'], '').toUpperCase();
+    const sellValues = ['SELL', 'ASK', '卖出'];
+    const buyValues = ['BUY', 'BID', '买入'];
+    if (sellValues.includes(raw)) return { label: '卖出', className: 'sell' };
+    if (buyValues.includes(raw)) return { label: '买入', className: 'buy' };
+    if (raw === 'REDEEM') return { label: '兑换', className: 'neutral' };
+    if (raw === 'TAKER_REBATE') return { label: '吃单返佣', className: 'neutral' };
+    return { label: raw || '-', className: 'neutral' };
+}
+
+function formatActivityPrice(value) {
+    const price = parseFloat(value);
+    if (!Number.isFinite(price)) return '';
+    const cents = price > 1 ? price : price * 100;
+    return Math.round(cents) + '¢';
+}
+
+function formatActivityShares(value) {
+    const shares = parseUsdLikeValue(value);
+    if (shares == null) return '-';
+    return shares.toLocaleString('zh-CN', {
+        minimumFractionDigits: shares % 1 === 0 ? 0 : 1,
+        maximumFractionDigits: 1,
+    }) + ' 份额';
+}
+
+function formatActivityMoney(value) {
+    const amount = parseUsdLikeValue(value);
+    if (amount == null) return '-';
+    return '$' + amount.toLocaleString('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+}
+
+function formatActivityRelativeTime(value) {
+    if (value == null || value === '') return '-';
+    const numeric = Number(value);
+    let date = Number.isFinite(numeric)
+        ? new Date(numeric < 1000000000000 ? numeric * 1000 : numeric)
+        : parsePositionDate(value);
+    if (!date || isNaN(date.getTime())) return fmtDateTimeMinute(value);
+    const diffSeconds = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+    if (diffSeconds < 60) return diffSeconds + ' 秒前';
+    const minutes = Math.floor(diffSeconds / 60);
+    if (minutes < 60) return minutes + ' 分钟前';
+    const hours = Math.floor(minutes / 60);
+    if (hours < 24) return hours + ' 小时前';
+    const days = Math.floor(hours / 24);
+    if (days < 7) return days + ' 天前';
+    return fmtDateTimeMinute(value);
+}
+
+function getActivityLink(item) {
+    const tx = pickPositionText(item, ['transactionHash', 'transaction_hash', 'txHash'], '');
+    if (tx && tx !== '-') return 'https://polygonscan.com/tx/' + encodeURIComponent(tx);
+    return getPolymarketMarketLink(item);
+}
+
+function getPolymarketMarketLink(item) {
+    const slug = pickPositionText(item, ['eventSlug', 'event_slug', 'slug'], '');
+    if (slug && slug !== '-') return 'https://polymarket.com/zh/event/' + encodeURIComponent(slug);
+    return '';
+}
+
+function renderPositionsActivityRows(items) {
+    const list = document.getElementById('positionsActivityList');
+    list.innerHTML = (items || []).map(item => {
+        const side = getActivitySide(item);
+        const marketRaw = pickPositionText(item, ['title', 'question', 'market', 'slug'], '-');
+        const outcome = pickPositionText(item, ['outcome', 'outcomeName', 'assetName', 'asset_name'], '-');
+        const price = formatActivityPrice(pickPositionText(item, ['price', 'avgPrice', 'avg_price', 'outcomePrice', 'outcome_price'], ''));
+        const shares = formatActivityShares(pickPositionText(item, ['size', 'quantity', 'shares'], ''));
+        const amount = formatActivityMoney(pickPositionText(item, ['usdcSize', 'usdc_size', 'amount', 'value'], ''));
+        const time = formatActivityRelativeTime(pickPositionText(item, ['timestamp', 'createdAt', 'created_at', 'time'], ''));
+        const icon = String(item?.icon || item?.marketIcon || item?.market_icon || '').trim();
+        const link = getActivityLink(item);
+        const marketLink = getPolymarketMarketLink(item);
+        return `<div class="positions-activity-card">
+            <div class="positions-activity-side ${side.className}">${positionSafeText(side.label)}</div>
+            <div class="positions-activity-icon-wrap">
+                ${icon ? `<img class="positions-activity-icon" src="${positionSafeText(icon)}" alt="" loading="lazy">` : `<div class="positions-activity-icon-placeholder">P</div>`}
+            </div>
+            <div class="positions-activity-main">
+                ${marketLink ? `<a class="positions-activity-market" href="${positionSafeText(marketLink)}" target="_blank" rel="noopener">${positionSafeText(marketRaw)}</a>` : `<div class="positions-activity-market">${positionSafeText(marketRaw)}</div>`}
+                <div class="positions-activity-detail">
+                    <span class="positions-activity-outcome ${side.className}">${positionSafeText(outcome)}${price ? ' ' + positionSafeText(price) : ''}</span>
+                    <span class="positions-activity-shares">${positionSafeText(shares)}</span>
+                </div>
+            </div>
+            <div class="positions-activity-right">
+                <div class="positions-activity-amount">${positionSafeText(amount)}</div>
+                <div class="positions-activity-time">
+                    <span>${positionSafeText(time)}</span>
+                    ${link ? `<a class="positions-activity-link" href="${positionSafeText(link)}" target="_blank" rel="noopener" title="打开详情"><i class="bi bi-box-arrow-up-right"></i></a>` : ''}
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function getClosedCostValue(item) {
+    const totalBought = parseUsdLikeValue(item?.totalBought ?? item?.total_bought);
+    const price = parseFloat(item?.avgPrice ?? item?.avg_price ?? item?.price);
+    if (totalBought != null && Number.isFinite(price)) return totalBought * price;
+    const direct = parseUsdLikeValue(item?.usdcSize ?? item?.usdc_size ?? item?.amount ?? item?.totalValue ?? item?.total_value ?? item?.initialValue ?? item?.initial_value ?? item?.grossInitialValue ?? item?.gross_initial_value);
+    if (direct != null) return direct;
+    const size = parseUsdLikeValue(item?.size ?? item?.quantity ?? item?.shares);
+    if (size != null && Number.isFinite(price)) return size * price;
+    return null;
+}
+
+function getClosedPnlPercent(item, pnl, cost) {
+    const raw = parseFloat(item?.percentRealizedPnl ?? item?.percent_realized_pnl ?? item?.percentPnl ?? item?.percent_pnl ?? item?.pnlPercent ?? item?.pnl_percent);
+    if (Number.isFinite(raw)) return Math.abs(raw) <= 1 ? raw * 100 : raw;
+    if (cost && Number.isFinite(pnl)) return (pnl / cost) * 100;
+    return null;
+}
+
+function renderPositionsClosedRows(items) {
+    const list = document.getElementById('positionsActivityList');
+    const header = `<div class="positions-closed-header">
+        <div>结果</div>
+        <div>盘口</div>
+        <div>总交易金额</div>
+        <div>赢利金额</div>
+        <div></div>
+    </div>`;
+    const rows = (items || []).map(item => {
+        const marketRaw = pickPositionText(item, ['title', 'question', 'market', 'slug'], '-');
+        const outcome = pickPositionText(item, ['outcome', 'outcomeName', 'assetName', 'asset_name', 'side'], '-');
+        const price = formatActivityPrice(pickPositionText(item, ['avgPrice', 'avg_price', 'price'], ''));
+        const shares = formatActivityShares(pickPositionText(item, ['size', 'quantity', 'shares'], ''));
+        const cost = getClosedCostValue(item);
+        const pnl = parseUsdLikeValue(item?.realizedPnl ?? item?.realized_pnl ?? item?.realizedPnlUsd ?? item?.pnl);
+        const closeValue = parseUsdLikeValue(item?.currentValue ?? item?.current_value ?? item?.value ?? item?.redeemedValue ?? item?.redeemed_value ?? item?.proceeds)
+            ?? (cost != null && pnl != null ? cost + pnl : null);
+        const pnlPct = getClosedPnlPercent(item, pnl, cost);
+        const icon = String(item?.icon || item?.marketIcon || item?.market_icon || '').trim();
+        const marketLink = getPolymarketMarketLink(item);
+        const resultWin = (pnl || 0) >= 0;
+        const pnlClass = resultWin ? 'win' : 'loss';
+        const pnlPercentText = pnlPct == null ? '' : ` (${pnlPct.toFixed(2)}%)`;
+        return `<div class="positions-closed-card">
+            <div class="positions-closed-result ${pnlClass}">
+                <i class="bi ${resultWin ? 'bi-check-circle-fill' : 'bi-x-circle-fill'}"></i>
+                <span>${resultWin ? '已赢利' : '已亏损'}</span>
+            </div>
+            <div class="positions-activity-icon-wrap">
+                ${icon ? `<img class="positions-activity-icon" src="${positionSafeText(icon)}" alt="" loading="lazy">` : `<div class="positions-activity-icon-placeholder">P</div>`}
+            </div>
+            <div class="positions-activity-main">
+                ${marketLink ? `<a class="positions-activity-market" href="${positionSafeText(marketLink)}" target="_blank" rel="noopener">${positionSafeText(marketRaw)}</a>` : `<div class="positions-activity-market">${positionSafeText(marketRaw)}</div>`}
+                <div class="positions-closed-line">${positionSafeText(shares)} ${positionSafeText(outcome)}${price ? ' at ' + positionSafeText(price) : ''}</div>
+            </div>
+            <div class="positions-closed-money">${positionSafeText(cost == null ? '-' : formatActivityMoney(cost))}</div>
+            <div class="positions-closed-pnl ${pnlClass}">
+                <div class="positions-closed-close-value">${positionSafeText(closeValue == null ? '-' : formatActivityMoney(closeValue))}</div>
+                <div>${positionSafeText(pnl == null ? '' : formatActivityMoney(pnl) + pnlPercentText)}</div>
+            </div>
+            <div class="positions-closed-action">
+                ${marketLink ? `<a class="positions-activity-link" href="${positionSafeText(marketLink)}" target="_blank" rel="noopener" title="打开市场"><i class="bi bi-upload"></i></a>` : ''}
+            </div>
+        </div>`;
+    }).join('');
+    list.innerHTML = header + rows;
 }
 
 function formatPositionsSubpageValue(value, type) {
@@ -1001,10 +1165,12 @@ async function loadPositionsSubpage(tab) {
     const error = document.getElementById('positionsSubpageError');
     const empty = document.getElementById('positionsSubpageEmpty');
     const table = document.getElementById('positionsSubpageTableWrap');
+    const activityList = document.getElementById('positionsActivityList');
     loading.classList.remove('d-none');
     error.classList.add('d-none');
     empty.classList.add('d-none');
     table.classList.add('d-none');
+    activityList.classList.add('d-none');
     try {
         const endpoint = tab === 'closed' ? '/api/followed-accounts/closed-positions' : '/api/followed-accounts/activity';
         const resp = await fetch(endpoint + '?wallet=' + encodeURIComponent(currentPositionsWallet) + '&limit=30&offset=0');
@@ -1013,8 +1179,12 @@ async function loadPositionsSubpage(tab) {
         const items = Array.isArray(result.data) ? result.data : [];
         updateSubpagePositionsSummary(items, tab);
         renderPositionsSubpageRows(items, tab);
-        if (items.length) table.classList.remove('d-none');
-        else empty.classList.remove('d-none');
+        if (items.length) {
+            if (tab === 'activity' || tab === 'closed') activityList.classList.remove('d-none');
+            else table.classList.remove('d-none');
+        } else {
+            empty.classList.remove('d-none');
+        }
     } catch (e) {
         error.textContent = '加载记录失败: ' + e.message;
         error.classList.remove('d-none');

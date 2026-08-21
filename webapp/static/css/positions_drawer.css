@@ -137,6 +137,210 @@
     width: 1180px;
     min-width: 1180px;
 }
+.positions-activity-list {
+    grid-column: 1 / -1;
+    order: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    min-width: 0;
+}
+.positions-activity-card {
+    display: grid;
+    grid-template-columns: 92px 76px minmax(0, 1fr) minmax(150px, auto);
+    align-items: center;
+    gap: 1rem;
+    padding: 1rem 1.05rem;
+    border-radius: 8px;
+    background: #f8fafc;
+    min-width: 0;
+}
+.positions-activity-card:nth-child(even) {
+    background: #fff;
+}
+.positions-activity-side {
+    color: #0f172a;
+    font-size: 0.86rem;
+    font-weight: 400;
+    white-space: nowrap;
+}
+.positions-activity-icon-wrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.positions-activity-icon,
+.positions-activity-icon-placeholder {
+    width: 56px;
+    height: 56px;
+    border-radius: 8px;
+    object-fit: cover;
+    flex: 0 0 auto;
+}
+.positions-activity-icon-placeholder {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: #f4f0e7;
+    color: #bd8a1f;
+    font-size: 1.55rem;
+    font-weight: 900;
+}
+.positions-activity-main {
+    min-width: 0;
+}
+.positions-activity-market {
+    display: block;
+    color: #111827;
+    font-size: 0.86rem;
+    font-weight: 400;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-decoration: none;
+}
+a.positions-activity-market:hover {
+    color: #003b95;
+    text-decoration: underline;
+}
+.positions-activity-detail {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-top: 0.42rem;
+}
+.positions-activity-outcome {
+    display: inline-flex;
+    align-items: center;
+    max-width: 100%;
+    padding: 0.24rem 0.5rem;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    font-weight: 400;
+    line-height: 1.15;
+    overflow-wrap: anywhere;
+}
+.positions-activity-outcome.buy,
+.positions-activity-outcome.neutral {
+    background: #e7f7ee;
+    color: #16a05a;
+}
+.positions-activity-outcome.sell {
+    background: #fdebec;
+    color: #dc1f2a;
+}
+.positions-activity-shares {
+    color: #8b95a5;
+    font-size: 0.82rem;
+    font-weight: 400;
+}
+.positions-activity-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0.35rem;
+    min-width: 0;
+    justify-self: end;
+    width: 150px;
+    margin-right: 2rem;
+}
+.positions-activity-amount {
+    color: #111827;
+    font-size: 0.86rem;
+    font-weight: 400;
+    white-space: nowrap;
+}
+.positions-activity-time {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: #7b8493;
+    font-size: 0.82rem;
+    font-weight: 400;
+    white-space: nowrap;
+}
+.positions-activity-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #7b8493;
+    text-decoration: none;
+    font-size: 0.95rem;
+}
+.positions-activity-link:hover {
+    color: #003b95;
+}
+.positions-closed-header,
+.positions-closed-card {
+    display: grid;
+    grid-template-columns: 104px 64px minmax(0, 1fr) 128px 166px 28px;
+    gap: 1rem;
+    align-items: center;
+    min-width: 0;
+    margin-right: 7rem;
+}
+.positions-closed-header {
+    color: #7b8493;
+    font-size: 0.82rem;
+    font-weight: 400;
+    padding: 0.1rem 1.05rem 0.35rem;
+}
+.positions-closed-header > div:nth-child(2) {
+    grid-column: 2 / span 2;
+}
+.positions-closed-card {
+    padding: 1rem 1.05rem;
+    border-radius: 8px;
+    background: #f8fafc;
+}
+.positions-closed-card:nth-child(odd) {
+    background: #fff;
+}
+.positions-closed-result {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.86rem;
+    font-weight: 400;
+    white-space: nowrap;
+}
+.positions-closed-result.win,
+.positions-closed-pnl.win {
+    color: #22c55e;
+}
+.positions-closed-result.loss,
+.positions-closed-pnl.loss {
+    color: #dc3545;
+}
+.positions-closed-line {
+    color: #8b95a5;
+    font-size: 0.82rem;
+    font-weight: 400;
+    line-height: 1.25;
+    margin-top: 0.35rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.positions-closed-money,
+.positions-closed-pnl {
+    font-size: 0.86rem;
+    font-weight: 400;
+    line-height: 1.35;
+    white-space: nowrap;
+}
+.positions-closed-money {
+    color: #111827;
+}
+.positions-closed-close-value {
+    color: #111827;
+}
+.positions-closed-action {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
 .positions-table th,
 .positions-table td {
     padding: 0.46rem 0.42rem;
@@ -835,6 +1039,10 @@
     overflow-y: visible;
 }
 
+.positions-activity-list {
+    order: 20;
+}
+
 .positions-active-table {
     width: 1480px;
     min-width: 1480px;
@@ -857,5 +1065,70 @@
         grid-column: 1 / -1;
         position: static;
         max-height: none;
+    }
+}
+
+@media (max-width: 760px) {
+    .positions-activity-card {
+        grid-template-columns: 58px minmax(0, 1fr);
+        gap: 0.75rem;
+        align-items: flex-start;
+    }
+
+    .positions-activity-side {
+        grid-column: 1;
+        grid-row: 1;
+        font-size: 0.95rem;
+    }
+
+    .positions-activity-icon-wrap {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    .positions-activity-main {
+        grid-column: 2;
+        grid-row: 1 / span 2;
+    }
+
+    .positions-activity-right {
+        grid-column: 1 / -1;
+        grid-row: 3;
+        align-items: flex-start;
+        padding-left: 0;
+    }
+
+    .positions-closed-header {
+        display: none;
+    }
+
+    .positions-closed-card {
+        grid-template-columns: 58px minmax(0, 1fr);
+        gap: 0.75rem;
+        align-items: flex-start;
+    }
+
+    .positions-closed-result {
+        grid-column: 1 / -1;
+    }
+
+    .positions-closed-card .positions-activity-icon-wrap {
+        grid-column: 1;
+        grid-row: 2;
+    }
+
+    .positions-closed-card .positions-activity-main {
+        grid-column: 2;
+        grid-row: 2;
+    }
+
+    .positions-closed-money,
+    .positions-closed-pnl {
+        grid-column: 1 / -1;
+    }
+
+    .positions-closed-action {
+        grid-column: 1 / -1;
+        justify-content: flex-start;
     }
 }
