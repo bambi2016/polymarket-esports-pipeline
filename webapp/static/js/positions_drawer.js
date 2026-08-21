@@ -378,10 +378,17 @@ function pickPositionRaw(pos, keys) {
 
 function selectPositionRow(row) {
     if (!row) return;
+    if (row.classList.contains('position-own-holding-detail-row')) {
+        row = row.previousElementSibling;
+        if (!row) return;
+    }
     document.querySelectorAll('#positionsTableBody tr.position-row-selected').forEach(item => {
         item.classList.remove('position-row-selected');
     });
     row.classList.add('position-row-selected');
+    if (row.nextElementSibling?.classList?.contains('position-own-holding-detail-row')) {
+        row.nextElementSibling.classList.add('position-row-selected');
+    }
     selectedPositionRowKey = row.dataset.positionKey || '';
 }
 
@@ -462,11 +469,12 @@ function renderPositionRows(items) {
             : (curPriceNum - avgPriceNum) / avgPriceNum;
         const pnlRatio = pnlRatioValue == null ? '-' : fmtPctValue(pnlRatioValue);
         const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
+        const ownHoldingMatches = getOwnHoldingMatchesForPosition(pos);
         return `<tr data-position-index="${idx}" data-position-key="${positionSafeText(positionKey)}" data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw && marketType !== '-' ? '1' : '0'}" class="${isSelected ? 'position-row-selected' : ''}" onclick="selectPositionRow(this)">
             <td>
                 <div class="position-action-cell">
                     <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
-                    <div class="position-own-holdings">${renderOwnHoldingBadgesForPosition(pos)}</div>
+                    <div class="position-own-holding-toggle ${ownHoldingMatches.length ? '' : 'd-none'}">持仓v</div>
                 </div>
             </td>
             <td>
@@ -489,6 +497,11 @@ function renderPositionRows(items) {
             <td class="position-type-cell">${marketType}</td>
             <td class="position-status-cell" data-event-start-time="${positionSafeText(eventStartRaw)}" data-cur-price="${positionSafeText(pos?.curPrice ?? pos?.cur_price ?? pos?.currentPrice ?? pos?.current_price ?? '')}">${renderPositionStatusHtml(pos)}</td>
             <td class="position-start-time-cell">${eventStartTime}</td>
+        </tr>
+        <tr class="position-own-holding-detail-row ${isSelected ? 'position-row-selected' : ''} ${ownHoldingMatches.length ? '' : 'd-none'}" data-position-detail-index="${idx}" onclick="selectPositionRow(this)">
+            <td colspan="11">
+                <div class="position-own-holding-details">${renderOwnHoldingDetails(pos)}</div>
+            </td>
         </tr>`;
     }).join('');
     schedulePositionMetaBatchLoad();
@@ -1230,6 +1243,8 @@ async function viewPositions(wallet, userName, event) {
 async function loadPositions({ silent = false } = {}) {
     if (!currentPositionsWallet || positionsRequestInFlight) return;
     positionsRequestInFlight = true;
+    currentSelfPositionsByCondition = new Map();
+    selfPositionsLoadSeq += 1;
     if (!silent) {
         hidePositionPanels();
         document.getElementById('positionsLoading').classList.remove('d-none');
@@ -1423,10 +1438,14 @@ function fmtOwnHoldingAvgPrice(value) {
     return (price * 100).toFixed(1) + '%';
 }
 
-function renderOwnHoldingBadgesForPosition(pos) {
+function getOwnHoldingMatchesForPosition(pos) {
     const conditionId = getPositionConditionId(pos);
-    if (!conditionId || !currentSelfPositionsByCondition.size) return '';
-    const matches = currentSelfPositionsByCondition.get(conditionId) || [];
+    if (!conditionId || !currentSelfPositionsByCondition.size) return [];
+    return currentSelfPositionsByCondition.get(conditionId) || [];
+}
+
+function renderOwnHoldingDetails(pos) {
+    const matches = getOwnHoldingMatchesForPosition(pos);
     if (!matches.length) return '';
     const rowAsset = getPositionAssetId(pos);
     return matches.map(match => {
@@ -1435,21 +1454,27 @@ function renderOwnHoldingBadgesForPosition(pos) {
         const avgText = fmtOwnHoldingAvgPrice(match?.avgPrice ?? match?.avg_price);
         const matchAsset = getPositionAssetId(match);
         const reverse = rowAsset && matchAsset && rowAsset !== matchAsset;
-        return `<span class="position-own-holding-badge" title="自己的持仓">
-            <span class="position-own-holding-label">持仓 &gt;</span>
-            <span>${positionSafeText(amountText)}</span>
+        return `<div class="position-own-holding-detail">
+            <span class="position-own-holding-detail-label">持仓</span>
+            <span>金额 ${positionSafeText(amountText)}</span>
             <span>均价 ${positionSafeText(avgText)}</span>
             ${reverse ? '<span class="position-own-holding-reverse">反向</span>' : ''}
-        </span>`;
+        </div>`;
     }).join('');
 }
 
 function applySelfPositionBadges() {
     document.querySelectorAll('#positionsTableBody tr[data-position-index]').forEach(row => {
         const idx = Number(row.dataset.positionIndex);
-        const target = row.querySelector('.position-own-holdings');
-        if (!target || !Number.isFinite(idx)) return;
-        target.innerHTML = renderOwnHoldingBadgesForPosition(currentPositionsItems[idx]);
+        const toggle = row.querySelector('.position-own-holding-toggle');
+        const detailRow = document.querySelector(`#positionsTableBody tr[data-position-detail-index="${idx}"]`);
+        const detail = detailRow?.querySelector('.position-own-holding-details');
+        if (!toggle || !detail || !Number.isFinite(idx)) return;
+        const pos = currentPositionsItems[idx];
+        const matches = getOwnHoldingMatchesForPosition(pos);
+        toggle.classList.toggle('d-none', matches.length === 0);
+        detailRow.classList.toggle('d-none', matches.length === 0);
+        detail.innerHTML = renderOwnHoldingDetails(pos);
     });
 }
 
