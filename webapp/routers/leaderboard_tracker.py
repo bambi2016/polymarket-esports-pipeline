@@ -16,6 +16,8 @@ import requests
 from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
 
+from webapp.settings import POLYMARKET_WALLET_ADDRESS
+
 try:
     from src.utils.slug_type import classify_slug
 except Exception as exc:
@@ -52,6 +54,13 @@ def init(_templates, _stats_service):
     global templates, stats_service
     templates = _templates
     stats_service = _stats_service
+
+
+@router.get("/api/current-wallet", tags=["config"])
+async def current_wallet():
+    """返回当前系统配置的钱包地址，供前端做本地持仓匹配。"""
+    wallet = (POLYMARKET_WALLET_ADDRESS or "").strip().lower()
+    return {"code": 0, "data": {"wallet": wallet}}
 
 
 def _convert_to_beijing_time(iso_str: str) -> str:

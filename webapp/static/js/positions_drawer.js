@@ -58,6 +58,10 @@ let currentPositionsName = '';
 let currentPositionsTab = 'active';
 let positionsSubpageRequestInFlight = false;
 let currentPositionsItems = [];
+let currentSelfWallet = '';
+let currentSelfWalletLoaded = false;
+let currentSelfPositionsByCondition = new Map();
+let selfPositionsLoadSeq = 0;
 let positionsStatusTimer = null;
 let positionsRequestInFlight = false;
 let selectedPositionRowKey = '';
@@ -460,7 +464,10 @@ function renderPositionRows(items) {
         const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
         return `<tr data-position-index="${idx}" data-position-key="${positionSafeText(positionKey)}" data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw && marketType !== '-' ? '1' : '0'}" class="${isSelected ? 'position-row-selected' : ''}" onclick="selectPositionRow(this)">
             <td>
-                <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
+                <div class="position-action-cell">
+                    <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
+                    <div class="position-own-holdings">${renderOwnHoldingBadgesForPosition(pos)}</div>
+                </div>
             </td>
             <td>
                 <div class="position-market-cell">
@@ -1237,6 +1244,7 @@ async function loadPositions({ silent = false } = {}) {
         renderPositionRows(items);
         updatePositionStatusCells();
         startPositionStatusTimer();
+        loadSelfPositionsForComparison();
     } catch (e) {
         if (!silent) {
             document.getElementById('positionsLoading').classList.add('d-none');
@@ -1276,6 +1284,8 @@ document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas'
     closePositionOrderPanel();
     stopPositionMetaBatchTimer();
     currentPositionsItems = [];
+    currentSelfPositionsByCondition = new Map();
+    selfPositionsLoadSeq += 1;
     currentPositionsWallet = '';
     currentPositionsName = '';
     currentPositionsTab = 'active';
@@ -1393,6 +1403,93 @@ function positionChangeClass(n) {
     if (isNaN(n)) return '';
     if (Math.abs(n) <= 0.02) return 'position-flat';
     return n > 0 ? 'position-rise' : 'position-fall';
+}
+
+function normalizePositionId(value) {
+    return String(value || '').trim().toLowerCase();
+}
+
+function getPositionConditionId(pos) {
+    return normalizePositionId(pos?.conditionId ?? pos?.condition_id ?? pos?.condition);
+}
+
+function getPositionAssetId(pos) {
+    return normalizePositionId(pos?.asset ?? pos?.token_id ?? pos?.tokenId ?? pos?.clob_token_id);
+}
+
+function fmtOwnHoldingAvgPrice(value) {
+    const price = parseFloat(value);
+    if (!Number.isFinite(price)) return '-';
+    return (price * 100).toFixed(1) + '%';
+}
+
+function renderOwnHoldingBadgesForPosition(pos) {
+    const conditionId = getPositionConditionId(pos);
+    if (!conditionId || !currentSelfPositionsByCondition.size) return '';
+    const matches = currentSelfPositionsByCondition.get(conditionId) || [];
+    if (!matches.length) return '';
+    const rowAsset = getPositionAssetId(pos);
+    return matches.map(match => {
+        const amount = parseUsdLikeValue(match?.initialValue ?? match?.initial_value);
+        const amountText = amount == null ? '-' : positionFmtFullMoney(amount);
+        const avgText = fmtOwnHoldingAvgPrice(match?.avgPrice ?? match?.avg_price);
+        const matchAsset = getPositionAssetId(match);
+        const reverse = rowAsset && matchAsset && rowAsset !== matchAsset;
+        return `<span class="position-own-holding-badge" title="自己的持仓">
+            <span class="position-own-holding-label">持仓 &gt;</span>
+            <span>${positionSafeText(amountText)}</span>
+            <span>均价 ${positionSafeText(avgText)}</span>
+            ${reverse ? '<span class="position-own-holding-reverse">反向</span>' : ''}
+        </span>`;
+    }).join('');
+}
+
+function applySelfPositionBadges() {
+    document.querySelectorAll('#positionsTableBody tr[data-position-index]').forEach(row => {
+        const idx = Number(row.dataset.positionIndex);
+        const target = row.querySelector('.position-own-holdings');
+        if (!target || !Number.isFinite(idx)) return;
+        target.innerHTML = renderOwnHoldingBadgesForPosition(currentPositionsItems[idx]);
+    });
+}
+
+function buildSelfPositionsConditionMap(items) {
+    const next = new Map();
+    (items || []).forEach(item => {
+        const conditionId = getPositionConditionId(item);
+        if (!conditionId) return;
+        if (!next.has(conditionId)) next.set(conditionId, []);
+        next.get(conditionId).push(item);
+    });
+    currentSelfPositionsByCondition = next;
+}
+
+async function getConfiguredSelfWallet() {
+    if (currentSelfWalletLoaded) return currentSelfWallet;
+    const resp = await fetch('/api/current-wallet');
+    const result = await resp.json();
+    if (result.code !== 0) throw new Error(result.msg || '获取当前钱包失败');
+    currentSelfWallet = normalizePositionId(result.data?.wallet || '');
+    currentSelfWalletLoaded = true;
+    return currentSelfWallet;
+}
+
+async function loadSelfPositionsForComparison() {
+    const seq = ++selfPositionsLoadSeq;
+    currentSelfPositionsByCondition = new Map();
+    applySelfPositionBadges();
+    try {
+        const wallet = await getConfiguredSelfWallet();
+        if (!wallet || seq !== selfPositionsLoadSeq || !currentPositionsWallet) return;
+        const resp = await fetch('/api/followed-accounts/positions?wallet=' + encodeURIComponent(wallet));
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载自己的持仓失败');
+        if (seq !== selfPositionsLoadSeq) return;
+        buildSelfPositionsConditionMap(Array.isArray(result.data) ? result.data : []);
+        applySelfPositionBadges();
+    } catch (e) {
+        console.warn('Load self positions for comparison failed:', e);
+    }
 }
 
 window.viewPositions = viewPositions;
