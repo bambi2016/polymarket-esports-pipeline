@@ -60,7 +60,7 @@ let positionsSubpageRequestInFlight = false;
 let currentPositionsItems = [];
 let currentSelfWallet = '';
 let currentSelfWalletLoaded = false;
-let currentSelfPositionsByEvent = new Map();
+let currentSelfPositionsByCondition = new Map();
 let selfPositionsLoadSeq = 0;
 let positionsStatusTimer = null;
 let positionsRequestInFlight = false;
@@ -449,8 +449,9 @@ function renderPositionRows(items) {
         const market = positionSafeText(marketRaw);
         const marketType = positionSafeText(pickPositionText(pos, ['marketType', 'market_type'], '-'));
         const marketIcon = String(pos?.icon || pos?.market_icon || pos?.marketIcon || '').trim();
-        const marketSlug = String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
-        const marketUrl = marketSlug ? `https://polymarket.com/zh/event/${encodeURIComponent(marketSlug)}` : 'https://polymarket.com/zh/events';
+        const marketSlug = getPositionMarketSlug(pos);
+        const marketUrlSlug = String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
+        const marketUrl = marketUrlSlug ? `https://polymarket.com/zh/event/${encodeURIComponent(marketUrlSlug)}` : 'https://polymarket.com/zh/events';
         const eventStartRaw = pos?.eventStartTime || '';
         const eventStartTime = positionSafeText(fmtDateTimeMinute(eventStartRaw));
         const direction = positionSafeText(pickPositionText(pos, ['outcome', 'side', 'direction', 'position', 'token_outcome', 'tokenOutcome'], '-'));
@@ -470,7 +471,7 @@ function renderPositionRows(items) {
         const pnlRatio = pnlRatioValue == null ? '-' : fmtPctValue(pnlRatioValue);
         const pnlRatioClass = pnlRatioValue == null ? '' : positionChangeClass(pnlRatioValue);
         const ownHoldingMatches = getOwnHoldingMatchesForPosition(pos);
-        return `<tr data-position-index="${idx}" data-position-key="${positionSafeText(positionKey)}" data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw && marketType !== '-' ? '1' : '0'}" class="${isSelected ? 'position-row-selected' : ''}" onclick="selectPositionRow(this)">
+        return `<tr data-position-index="${idx}" data-position-key="${positionSafeText(positionKey)}" data-market-slug="${positionSafeText(marketSlug)}" data-meta-loaded="${eventStartRaw && marketType !== '-' ? '1' : '0'}" data-has-original-icon="${marketIcon ? '1' : '0'}" data-has-original-type="${marketType !== '-' ? '1' : '0'}" data-has-original-start="${eventStartRaw ? '1' : '0'}" class="${isSelected ? 'position-row-selected' : ''}" onclick="selectPositionRow(this)">
             <td>
                 <div class="position-action-cell">
                     <button type="button" class="follow-op-trade-btn" title="下单" onclick="openPositionOrderPanel(${idx}, event)">下单</button>
@@ -1249,7 +1250,7 @@ async function viewPositions(wallet, userName, event) {
 async function loadPositions({ silent = false } = {}) {
     if (!currentPositionsWallet || positionsRequestInFlight) return;
     positionsRequestInFlight = true;
-    currentSelfPositionsByEvent = new Map();
+    currentSelfPositionsByCondition = new Map();
     selfPositionsLoadSeq += 1;
     if (!silent) {
         hidePositionPanels();
@@ -1305,7 +1306,7 @@ document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas'
     closePositionOrderPanel();
     stopPositionMetaBatchTimer();
     currentPositionsItems = [];
-    currentSelfPositionsByEvent = new Map();
+    currentSelfPositionsByCondition = new Map();
     selfPositionsLoadSeq += 1;
     currentPositionsWallet = '';
     currentPositionsName = '';
@@ -1328,7 +1329,7 @@ function schedulePositionMetaBatchLoad() {
 }
 
 function getPositionMarketSlug(pos) {
-    return String(pos?.eventSlug || pos?.event_slug || pos?.slug || '').trim();
+    return String(pos?.slug || pos?.marketSlug || pos?.market_slug || pos?.eventSlug || pos?.event_slug || '').trim();
 }
 
 async function loadPositionMetaBatches() {
@@ -1371,16 +1372,14 @@ function applyPositionMetaMap(metaMap) {
         const slug = row.dataset.marketSlug || '';
         const meta = metaMap[slug];
         if (!meta) return;
-        const titleCell = row.querySelector('.position-market-link .position-title');
         const iconCell = row.querySelector('.position-market-icon');
         const typeCell = row.querySelector('.position-type-cell');
         const statusCell = row.querySelector('.position-status-cell');
         const startCell = row.querySelector('.position-start-time-cell');
-        if (meta.title && titleCell) titleCell.textContent = meta.title;
-        if ((meta.marketType || meta.market_type) && typeCell) {
+        if (row.dataset.hasOriginalType !== '1' && (meta.marketType || meta.market_type) && typeCell) {
             typeCell.textContent = meta.marketType || meta.market_type;
         }
-        if (meta.icon && !iconCell) {
+        if (meta.icon && row.dataset.hasOriginalIcon !== '1' && !iconCell) {
             const marketCell = row.querySelector('.position-market-cell');
             if (marketCell) {
                 const img = document.createElement('img');
@@ -1390,13 +1389,13 @@ function applyPositionMetaMap(metaMap) {
                 img.src = meta.icon;
                 marketCell.insertBefore(img, marketCell.firstChild);
             }
-        } else if (meta.icon && iconCell) {
+        } else if (meta.icon && row.dataset.hasOriginalIcon !== '1' && iconCell) {
             iconCell.src = meta.icon;
         }
-        if (meta.eventStartTime && startCell) {
+        if (meta.eventStartTime && row.dataset.hasOriginalStart !== '1' && startCell) {
             startCell.textContent = fmtDateTimeMinute(meta.eventStartTime);
         }
-        if (meta.eventStartTime && statusCell) {
+        if (meta.eventStartTime && row.dataset.hasOriginalStart !== '1' && statusCell) {
             statusCell.dataset.eventStartTime = meta.eventStartTime;
         }
         row.dataset.metaLoaded = '1';
@@ -1430,8 +1429,8 @@ function normalizePositionId(value) {
     return String(value || '').trim().toLowerCase();
 }
 
-function getPositionEventId(pos) {
-    return normalizePositionId(pos?.eventId ?? pos?.event_id);
+function getPositionConditionId(pos) {
+    return normalizePositionId(pos?.conditionId ?? pos?.condition_id ?? pos?.condition);
 }
 
 function getPositionAssetId(pos) {
@@ -1445,9 +1444,9 @@ function fmtOwnHoldingAvgPrice(value) {
 }
 
 function getOwnHoldingMatchesForPosition(pos) {
-    const eventId = getPositionEventId(pos);
-    if (!eventId || !currentSelfPositionsByEvent.size) return [];
-    return currentSelfPositionsByEvent.get(eventId) || [];
+    const conditionId = getPositionConditionId(pos);
+    if (!conditionId || !currentSelfPositionsByCondition.size) return [];
+    return currentSelfPositionsByCondition.get(conditionId) || [];
 }
 
 function renderOwnHoldingDetails(pos) {
@@ -1484,15 +1483,15 @@ function applySelfPositionBadges() {
     });
 }
 
-function buildSelfPositionsEventMap(items) {
+function buildSelfPositionsConditionMap(items) {
     const next = new Map();
     (items || []).forEach(item => {
-        const eventId = getPositionEventId(item);
-        if (!eventId) return;
-        if (!next.has(eventId)) next.set(eventId, []);
-        next.get(eventId).push(item);
+        const conditionId = getPositionConditionId(item);
+        if (!conditionId) return;
+        if (!next.has(conditionId)) next.set(conditionId, []);
+        next.get(conditionId).push(item);
     });
-    currentSelfPositionsByEvent = next;
+    currentSelfPositionsByCondition = next;
 }
 
 async function getConfiguredSelfWallet() {
@@ -1507,7 +1506,7 @@ async function getConfiguredSelfWallet() {
 
 async function loadSelfPositionsForComparison() {
     const seq = ++selfPositionsLoadSeq;
-    currentSelfPositionsByEvent = new Map();
+    currentSelfPositionsByCondition = new Map();
     applySelfPositionBadges();
     try {
         const wallet = await getConfiguredSelfWallet();
@@ -1519,7 +1518,7 @@ async function loadSelfPositionsForComparison() {
         const result = await resp.json();
         if (result.code !== 0) throw new Error(result.msg || '加载自己的持仓失败');
         if (seq !== selfPositionsLoadSeq) return;
-        buildSelfPositionsEventMap(Array.isArray(result.data) ? result.data : []);
+        buildSelfPositionsConditionMap(Array.isArray(result.data) ? result.data : []);
         applySelfPositionBadges();
     } catch (e) {
         console.warn('Load self positions for comparison failed:', e);

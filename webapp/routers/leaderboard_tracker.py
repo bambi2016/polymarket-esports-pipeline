@@ -36,7 +36,7 @@ _position_refresh_lock = threading.Lock()
 _position_refresh_task: Optional[Dict[str, Any]] = None
 _followed_account_refresh_lock = threading.Lock()
 _followed_account_refresh_wallets = set()
-_GAMMA_EVENT_BY_SLUG_API = "https://gamma-api.polymarket.com/events/slug/"
+_GAMMA_MARKET_BY_SLUG_API = "https://gamma-api.polymarket.com/markets/slug/"
 _POLYMARKET_CLOSED_POSITIONS_API = "https://data-api.polymarket.com/closed-positions"
 _POLYMARKET_ACTIVITY_API = "https://data-api.polymarket.com/activity"
 """后台任务状态:
@@ -83,9 +83,11 @@ def _convert_to_beijing_time(iso_str: str) -> str:
 
 def _extract_market_slug(position: Dict[str, Any]) -> str:
     return str(
-        position.get("eventSlug")
+        position.get("slug")
+        or position.get("marketSlug")
+        or position.get("market_slug")
+        or position.get("eventSlug")
         or position.get("event_slug")
-        or position.get("slug")
         or ""
     ).strip()
 
@@ -118,28 +120,34 @@ def _has_market_raw_data(meta: Dict[str, Any]) -> bool:
 
 
 def _has_event_start_time(meta: Dict[str, Any]) -> bool:
-    """仅接受事件接口原始响应中的 startTime，避免复用旧市场接口时间。"""
+    """仅接受 Gamma 市场接口原始响应中的开始时间字段。"""
     raw_data = (meta or {}).get("raw_data") or {}
     if isinstance(raw_data, str):
         try:
             raw_data = json.loads(raw_data)
         except Exception:
             return False
-    return isinstance(raw_data, dict) and bool(str(raw_data.get("startTime") or raw_data.get("startDate") or "").strip())
+    return isinstance(raw_data, dict) and bool(str(
+        raw_data.get("eventStartTime")
+        or raw_data.get("gameStartTime")
+        or raw_data.get("startTime")
+        or raw_data.get("startDate")
+        or ""
+    ).strip())
 
 
 def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
-    """按事件 slug 获取事件信息，时间只取响应中的 startTime。"""
+    """按市场 slug 获取静态信息，避免用事件级信息覆盖子市场。"""
     slug = str(slug or "").strip()
     if not slug:
         return None
     try:
         resp = requests.get(
-            _GAMMA_EVENT_BY_SLUG_API + quote(slug, safe=""),
+            _GAMMA_MARKET_BY_SLUG_API + quote(slug, safe=""),
             timeout=10,
         )
         if resp.status_code == 404:
-            print(f"Fetch event meta skipped: {slug} 404 Not Found")
+            print(f"Fetch market meta skipped: {slug} 404 Not Found")
             return None
         resp.raise_for_status()
         raw_text = resp.text
@@ -148,18 +156,24 @@ def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
             data = data[0] if data else {}
         if not isinstance(data, dict):
             return None
-        start_time = str(data.get("startTime") or data.get("startDate")  or "").strip()
+        start_time = str(
+            data.get("eventStartTime")
+            or data.get("gameStartTime")
+            or data.get("startTime")
+            or data.get("startDate")
+            or ""
+        ).strip()
         event_start_time = _convert_to_beijing_time(start_time)
         return {
             "market_slug": slug,
             "market_id": str(data.get("id") or data.get("eventId") or "").strip(),
-            "title": str(data.get("title") or "").strip(),
+            "title": str(data.get("question") or data.get("title") or "").strip(),
             "event_start_time": event_start_time,
             "market_type": _classify_position_market_type(raw_text),
             "raw_data": data,
         }
     except Exception as exc:
-        print(f"Fetch event meta failed: {slug} {exc}")
+        print(f"Fetch market meta failed: {slug} {exc}")
         return None
 
 
