@@ -602,6 +602,46 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     return entry
 
 
+def _refresh_pnl_and_score_entries(db, entries: List[Dict]) -> Dict[str, int]:
+    """更新账号 PnL 缓存并基于本地指标计算评分。"""
+    if not db or not entries:
+        return {"pnl_updated": 0, "score_updated": 0, "failed": 0}
+    try:
+        from webapp.routers.account_score import score_wallet_from_metrics
+        from webapp.services.account_pnl import get_or_fetch_account_pnl
+    except Exception as exc:
+        print(f"  [WARN] 加载评分/盈亏服务失败: {exc}")
+        return {"pnl_updated": 0, "score_updated": 0, "failed": len(entries)}
+
+    pnl_updated = 0
+    score_updated = 0
+    failed = 0
+    for entry in entries:
+        wallet = str(entry.get("proxy_wallet") or "").strip().lower()
+        if not wallet:
+            failed += 1
+            continue
+        try:
+            get_or_fetch_account_pnl(
+                wallet,
+                interval="all",
+                fidelity="1d",
+                prefer_cached=False,
+                db=db,
+            )
+            pnl_updated += 1
+        except Exception as exc:
+            failed += 1
+            print(f"  [WARN] 更新盈亏曲线失败 {wallet}: {exc}")
+        try:
+            score_wallet_from_metrics(wallet, entry)
+            score_updated += 1
+        except Exception as exc:
+            failed += 1
+            print(f"  [WARN] 自动评分失败 {wallet}: {exc}")
+    return {"pnl_updated": pnl_updated, "score_updated": score_updated, "failed": failed}
+
+
 def run_collect(
     db=None,
     top_n_day: int = 150,
@@ -752,16 +792,28 @@ def run_collect(
 
     inserted = 0
     updated = 0
+    pnl_score_result = {"pnl_updated": 0, "score_updated": 0, "failed": 0}
     if db:
         write_result = db.upsert_leaderboard_trackers(final_users)
         inserted = write_result.get("inserted", 0)
         updated = write_result.get("updated", 0)
         print(f"\n  ✅ 数据库写入完成，新增 {inserted} 条，更新 {updated} 条")
+        print("  → 更新本地盈亏曲线并计算评分...")
+        pnl_score_result = _refresh_pnl_and_score_entries(db, final_users)
+        print(
+            "  → 盈亏/评分完成："
+            f"盈亏 {pnl_score_result['pnl_updated']} 个，"
+            f"评分 {pnl_score_result['score_updated']} 个，"
+            f"失败 {pnl_score_result['failed']} 个"
+        )
 
     result = {
         "total_candidates": len(final_users),
         "inserted": inserted,
         "updated": updated,
+        "pnl_updated": pnl_score_result.get("pnl_updated", 0),
+        "score_updated": pnl_score_result.get("score_updated", 0),
+        "pnl_score_failed": pnl_score_result.get("failed", 0),
         "data_date": today,
         "latest_insert_alert_candidates": len(latest_insert_alert_candidates),
         "latest_insert_alert_email_sent": latest_insert_alert_email_sent,

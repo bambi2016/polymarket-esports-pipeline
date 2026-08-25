@@ -29,6 +29,32 @@ function positionFmtFullMoney(n) {
     });
 }
 
+function positionFmtSignedUsd(n) {
+    if (n == null || n === undefined || n === '') return '-';
+    n = parseFloat(n);
+    if (!Number.isFinite(n)) return '-';
+    const sign = n < 0 ? '-' : '';
+    return `${sign}$${Math.abs(n).toLocaleString('zh-CN', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    })}`;
+}
+
+function fmtPnlDate(timestamp) {
+    const value = Number(timestamp || 0);
+    if (!Number.isFinite(value) || value <= 0) return '-';
+    const date = new Date(value * 1000);
+    if (Number.isNaN(date.getTime())) return '-';
+    return new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        month: '2-digit',
+        day: '2-digit',
+        hour: positionsPnlFidelity === '1h' ? '2-digit' : undefined,
+        minute: positionsPnlFidelity === '1h' ? '2-digit' : undefined,
+        hour12: false,
+    }).format(date);
+}
+
 function showPositionStatus(message, type = 'success', options = {}) {
     if (window.showToast) {
         window.showToast(message, type, options);
@@ -75,6 +101,11 @@ let currentPositionOrderChartDrawPoints = [];
 let positionOrderChartTimer = null;
 let positionOrderChartRefreshUntil = 0;
 let positionOrderChartLoading = false;
+let positionsPnlInterval = 'all';
+let positionsPnlFidelity = '1d';
+let positionsPnlSeq = 0;
+let currentPositionsPnlPoints = [];
+let currentPositionsPnlDrawPoints = [];
 
 function normalizeDateInput(value) {
     if (value == null) return '';
@@ -288,6 +319,181 @@ function resetPositionsSummary(tab = currentPositionsTab) {
     document.getElementById('positionsSummaryCount').textContent = '-';
     document.getElementById('positionsSummaryCurrentValue').textContent = '-';
     document.getElementById('positionsSummaryBuyValue').textContent = '-';
+}
+
+function setPositionsPnlRangeUi() {
+    document.querySelectorAll('.positions-pnl-ranges button').forEach(button => {
+        const selected = button.dataset.pnlInterval === positionsPnlInterval
+            && button.dataset.pnlFidelity === positionsPnlFidelity;
+        button.classList.toggle('active', selected);
+    });
+}
+
+function normalizePositionsPnlPoints(data) {
+    const raw = Array.isArray(data) ? data : (Array.isArray(data?.history) ? data.history : []);
+    return raw.map(item => {
+        const t = Number(item?.t ?? item?.timestamp ?? item?.time ?? 0);
+        const p = Number(item?.p ?? item?.pnl ?? item?.value ?? item?.profit ?? 0);
+        return { t, p };
+    }).filter(item => Number.isFinite(item.t) && item.t > 0 && Number.isFinite(item.p))
+        .sort((a, b) => a.t - b.t);
+}
+
+function setPositionsPnlPlaceholder(text) {
+    const placeholder = document.getElementById('positionsPnlPlaceholder');
+    if (!placeholder) return;
+    placeholder.textContent = text || '';
+    placeholder.style.display = text ? 'flex' : 'none';
+}
+
+function updatePositionsPnlValue(points) {
+    const valueEl = document.getElementById('positionsPnlValue');
+    const subtitleEl = document.getElementById('positionsPnlSubtitle');
+    if (!valueEl || !subtitleEl) return;
+    if (!points.length) {
+        valueEl.textContent = '-';
+        valueEl.classList.remove('negative');
+        subtitleEl.textContent = '暂无数据';
+        return;
+    }
+    const last = points[points.length - 1];
+    valueEl.textContent = positionFmtSignedUsd(last.p);
+    valueEl.classList.toggle('negative', last.p < 0);
+    subtitleEl.textContent = positionsPnlInterval === 'all' ? '历史累计' : '区间累计';
+}
+
+function drawPositionsPnlChart(points = currentPositionsPnlPoints) {
+    const canvas = document.getElementById('positionsPnlChart');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const rect = canvas.getBoundingClientRect();
+    const width = Math.max(320, Math.floor(rect.width || canvas.clientWidth || 900));
+    const height = Math.max(160, Math.floor(rect.height || canvas.clientHeight || 180));
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.floor(width * dpr);
+    canvas.height = Math.floor(height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+    currentPositionsPnlDrawPoints = [];
+    updatePositionsPnlValue(points);
+    if (!points || points.length < 2) {
+        setPositionsPnlPlaceholder(points && points.length ? '' : '暂无盈亏曲线数据');
+        return;
+    }
+    setPositionsPnlPlaceholder('');
+
+    const padX = 2;
+    const padTop = 18;
+    const padBottom = 18;
+    const minP = Math.min(...points.map(point => point.p));
+    const maxP = Math.max(...points.map(point => point.p));
+    const range = Math.max(1, maxP - minP);
+    const xStep = (width - padX * 2) / Math.max(1, points.length - 1);
+    const yFor = value => padTop + (maxP - value) / range * (height - padTop - padBottom);
+    const drawPoints = points.map((point, idx) => ({
+        ...point,
+        x: padX + idx * xStep,
+        y: yFor(point.p),
+    }));
+    currentPositionsPnlDrawPoints = drawPoints;
+
+    const areaGradient = ctx.createLinearGradient(0, padTop, 0, height);
+    areaGradient.addColorStop(0, 'rgba(41, 91, 255, 0.20)');
+    areaGradient.addColorStop(0.75, 'rgba(126, 83, 235, 0.05)');
+    areaGradient.addColorStop(1, 'rgba(126, 83, 235, 0)');
+    ctx.beginPath();
+    ctx.moveTo(drawPoints[0].x, height - padBottom);
+    drawPoints.forEach(point => ctx.lineTo(point.x, point.y));
+    ctx.lineTo(drawPoints[drawPoints.length - 1].x, height - padBottom);
+    ctx.closePath();
+    ctx.fillStyle = areaGradient;
+    ctx.fill();
+
+    const lineGradient = ctx.createLinearGradient(0, 0, width, 0);
+    lineGradient.addColorStop(0, '#7b4ce2');
+    lineGradient.addColorStop(1, '#2454ff');
+    ctx.beginPath();
+    drawPoints.forEach((point, idx) => {
+        if (idx === 0) ctx.moveTo(point.x, point.y);
+        else ctx.lineTo(point.x, point.y);
+    });
+    ctx.strokeStyle = lineGradient;
+    ctx.lineWidth = 3.2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+}
+
+async function loadPositionsPnl({ silent = false } = {}) {
+    if (!currentPositionsWallet) return;
+    const seq = ++positionsPnlSeq;
+    setPositionsPnlRangeUi();
+    if (!silent) setPositionsPnlPlaceholder('加载盈亏曲线...');
+    try {
+        const params = new URLSearchParams({
+            wallet: currentPositionsWallet,
+            interval: positionsPnlInterval,
+            fidelity: positionsPnlFidelity,
+        });
+        const resp = await fetch('/api/followed-accounts/pnl?' + params.toString());
+        const result = await resp.json();
+        if (seq !== positionsPnlSeq) return;
+        if (result.code !== 0) throw new Error(result.msg || '加载盈亏曲线失败');
+        currentPositionsPnlPoints = normalizePositionsPnlPoints(result.data);
+        drawPositionsPnlChart(currentPositionsPnlPoints);
+    } catch (e) {
+        if (seq === positionsPnlSeq) {
+            currentPositionsPnlPoints = [];
+            drawPositionsPnlChart([]);
+            setPositionsPnlPlaceholder('盈亏曲线加载失败');
+        }
+    }
+}
+
+function switchPositionsPnlRange(interval, fidelity, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    positionsPnlInterval = interval || 'all';
+    positionsPnlFidelity = fidelity || '1d';
+    loadPositionsPnl();
+}
+
+function handlePositionsPnlMouseMove(event) {
+    const tooltip = document.getElementById('positionsPnlTooltip');
+    const canvas = document.getElementById('positionsPnlChart');
+    if (!tooltip || !canvas || !currentPositionsPnlDrawPoints.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = event.clientX - rect.left;
+    let best = currentPositionsPnlDrawPoints[0];
+    let bestDist = Math.abs(best.x - x);
+    for (const point of currentPositionsPnlDrawPoints) {
+        const dist = Math.abs(point.x - x);
+        if (dist < bestDist) {
+            best = point;
+            bestDist = dist;
+        }
+    }
+    tooltip.innerHTML = `${positionSafeText(fmtPnlDate(best.t))}<span class="pnl">${positionSafeText(positionFmtSignedUsd(best.p))}</span>`;
+    tooltip.style.display = 'block';
+    tooltip.style.left = `${Math.max(70, Math.min(rect.width - 70, best.x))}px`;
+    tooltip.style.top = `${Math.max(44, best.y)}px`;
+}
+
+function clearPositionsPnlChart() {
+    positionsPnlSeq += 1;
+    currentPositionsPnlPoints = [];
+    currentPositionsPnlDrawPoints = [];
+    updatePositionsPnlValue([]);
+    setPositionsPnlPlaceholder('加载盈亏曲线...');
+    const tooltip = document.getElementById('positionsPnlTooltip');
+    if (tooltip) tooltip.style.display = 'none';
+    const canvas = document.getElementById('positionsPnlChart');
+    if (canvas) {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
 }
 
 function updateActivePositionsSummary(items) {
@@ -1239,11 +1445,15 @@ async function viewPositions(wallet, userName, event) {
     }
     currentPositionsWallet = String(wallet || '').trim();
     currentPositionsName = String(userName || '').trim();
+    positionsPnlInterval = 'all';
+    positionsPnlFidelity = '1d';
     setPositionsTabUi('active');
     const modalEl = document.getElementById('positionsModal');
     const modal = bootstrap.Offcanvas.getOrCreateInstance(modalEl);
     document.getElementById('positionsModalTitle').textContent = '';
     modal.show();
+    clearPositionsPnlChart();
+    loadPositionsPnl().catch(() => {});
     await loadPositions();
 }
 
@@ -1290,6 +1500,7 @@ async function refreshPositions(event) {
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
     try {
+        loadPositionsPnl({ silent: true }).catch(() => {});
         if (currentPositionsTab === 'active') {
             await loadPositions();
         } else {
@@ -1312,6 +1523,7 @@ document.getElementById('positionsModal').addEventListener('hidden.bs.offcanvas'
     currentPositionsName = '';
     currentPositionsTab = 'active';
     positionsSubpageRequestInFlight = false;
+    clearPositionsPnlChart();
 });
 
 function stopPositionMetaBatchTimer() {
@@ -1530,6 +1742,7 @@ async function loadSelfPositionsForComparison() {
 window.viewPositions = viewPositions;
 window.refreshPositions = refreshPositions;
 window.switchPositionsTab = switchPositionsTab;
+window.switchPositionsPnlRange = switchPositionsPnlRange;
 window.openPositionOrderPanel = openPositionOrderPanel;
 window.refreshPositionOrderChart = refreshPositionOrderChart;
 window.submitSelectedOrder = submitSelectedOrder;
@@ -1541,4 +1754,17 @@ window.copyPositionMarketName = copyPositionMarketName;
 window.selectPositionRow = selectPositionRow;
 window.selectPositionRowByIndex = selectPositionRowByIndex;
 bindPositionRowSelection();
+const positionsPnlCanvas = document.getElementById('positionsPnlChart');
+if (positionsPnlCanvas) {
+    positionsPnlCanvas.addEventListener('mousemove', handlePositionsPnlMouseMove);
+    positionsPnlCanvas.addEventListener('mouseleave', () => {
+        const tooltip = document.getElementById('positionsPnlTooltip');
+        if (tooltip) tooltip.style.display = 'none';
+    });
+}
+window.addEventListener('resize', () => {
+    if (currentPositionsPnlPoints.length) {
+        drawPositionsPnlChart(currentPositionsPnlPoints);
+    }
+});
 })();

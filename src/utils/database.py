@@ -362,6 +362,25 @@ class Database:
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS account_pnl_history (
+                proxy_wallet TEXT NOT NULL,
+                interval TEXT NOT NULL DEFAULT 'all',
+                fidelity TEXT NOT NULL DEFAULT '1d',
+                points_json TEXT DEFAULT '[]',
+                latest_pnl REAL DEFAULT 0,
+                points_count INTEGER DEFAULT 0,
+                fetched_at TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY (proxy_wallet, interval, fidelity)
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_account_pnl_history_updated_at
+            ON account_pnl_history(updated_at DESC)
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS polymarket_order_attempts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 market_title TEXT DEFAULT '',
@@ -1639,6 +1658,94 @@ class Database:
             return item
         except Exception as e:
             print(f"Get account score error: {e}")
+            return None
+        finally:
+            conn.close()
+
+    def upsert_account_pnl_history(self, record: Dict[str, Any]) -> bool:
+        """保存账号盈亏曲线缓存。"""
+        wallet = str(record.get("proxy_wallet") or record.get("wallet") or "").strip().lower()
+        if not wallet:
+            return False
+        interval = str(record.get("interval") or "all").strip().lower()
+        fidelity = str(record.get("fidelity") or "1d").strip().lower()
+        points = record.get("points") or record.get("data") or []
+        if not isinstance(points, list):
+            points = []
+        latest_pnl = 0.0
+        clean_points = []
+        for item in points:
+            if not isinstance(item, dict):
+                continue
+            try:
+                t = float(item.get("t") or item.get("timestamp") or item.get("time") or 0)
+                p = float(item.get("p") or item.get("pnl") or item.get("value") or item.get("profit") or 0)
+            except (TypeError, ValueError):
+                continue
+            if t <= 0:
+                continue
+            clean_points.append({"t": int(t), "p": p})
+        clean_points.sort(key=lambda item: item["t"])
+        if clean_points:
+            latest_pnl = float(clean_points[-1].get("p") or 0)
+        fetched_at = record.get("fetched_at") or datetime.now().isoformat()
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO account_pnl_history (
+                    proxy_wallet, interval, fidelity, points_json, latest_pnl,
+                    points_count, fetched_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ON CONFLICT(proxy_wallet, interval, fidelity) DO UPDATE SET
+                    points_json=excluded.points_json,
+                    latest_pnl=excluded.latest_pnl,
+                    points_count=excluded.points_count,
+                    fetched_at=excluded.fetched_at,
+                    updated_at=datetime('now')
+            """, (
+                wallet,
+                interval,
+                fidelity,
+                json.dumps(clean_points, ensure_ascii=False),
+                latest_pnl,
+                len(clean_points),
+                fetched_at,
+            ))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Upsert account pnl history error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def get_account_pnl_history(self, proxy_wallet: str,
+                                interval: str = "all",
+                                fidelity: str = "1d") -> Optional[Dict[str, Any]]:
+        """查询账号盈亏曲线缓存。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return None
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT *
+                FROM account_pnl_history
+                WHERE proxy_wallet = ? AND interval = ? AND fidelity = ?
+            """, (wallet, str(interval or "all").lower(), str(fidelity or "1d").lower()))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            try:
+                item["points"] = json.loads(item.get("points_json") or "[]")
+            except Exception:
+                item["points"] = []
+            return item
+        except Exception as e:
+            print(f"Get account pnl history error: {e}")
             return None
         finally:
             conn.close()

@@ -89,6 +89,25 @@
         }).join('');
     }
 
+    function cleanupModalBackdropIfIdle() {
+        const hasVisibleModal = !!document.querySelector('.modal.show');
+        if (hasVisibleModal) return;
+        document.querySelectorAll('.modal-backdrop').forEach(backdrop => backdrop.remove());
+        document.body.classList.remove('modal-open');
+        document.body.style.removeProperty('overflow');
+        document.body.style.removeProperty('padding-right');
+    }
+
+    function showAccountScoreModal(modalEl) {
+        if (!modalEl || !window.bootstrap) return;
+        const modal = bootstrap.Modal.getOrCreateInstance(modalEl);
+        if (!modalEl.dataset.scoreCleanupBound) {
+            modalEl.addEventListener('hidden.bs.modal', cleanupModalBackdropIfIdle);
+            modalEl.dataset.scoreCleanupBound = '1';
+        }
+        modal.show();
+    }
+
     function renderDetail(result) {
         const metrics = result.metrics || {};
         const score = result.score || {};
@@ -156,7 +175,7 @@
         if (title) title.textContent = (metrics.user_name || '账号') + ' 评分';
         if (subtitle) subtitle.textContent = metrics.wallet || result.wallet || '';
         if (body) body.innerHTML = renderDetail(result);
-        new bootstrap.Modal(modalEl).show();
+        showAccountScoreModal(modalEl);
     }
 
     async function openAccountScoreDetail(wallet, event) {
@@ -174,7 +193,7 @@
         if (title) title.textContent = '账号评分';
         if (subtitle) subtitle.textContent = key;
         if (body) body.innerHTML = '<div class="text-center text-muted py-4">加载评分明细...</div>';
-        if (modalEl) new bootstrap.Modal(modalEl).show();
+        showAccountScoreModal(modalEl);
         try {
             const resp = await fetch('/api/account-score/detail?wallet=' + encodeURIComponent(key));
             const data = await resp.json();

@@ -1,0 +1,143 @@
+"""账号盈亏曲线缓存服务。"""
+
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+import requests
+
+from src.utils.database import Database
+
+POLYMARKET_USER_PNL_API = "https://user-pnl-api.polymarket.com/user-pnl"
+ALLOWED_INTERVALS = {"1d", "1w", "1m", "1y", "ytd", "all"}
+ALLOWED_FIDELITY = {"1h", "6h", "1d", "1w"}
+
+_PNL_MEMORY_CACHE: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+
+
+def normalize_pnl_points(data: Any) -> List[Dict[str, Any]]:
+    raw = data if isinstance(data, list) else []
+    points: List[Dict[str, Any]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            t = float(item.get("t") or item.get("timestamp") or item.get("time") or 0)
+            p = float(item.get("p") or item.get("pnl") or item.get("value") or item.get("profit") or 0)
+        except (TypeError, ValueError):
+            continue
+        if t <= 0:
+            continue
+        points.append({"t": int(t), "p": p})
+    points.sort(key=lambda point: point["t"])
+    return points
+
+
+def normalize_interval(interval: str = "all", fidelity: str = "1d") -> Tuple[str, str]:
+    interval = str(interval or "all").strip().lower()
+    fidelity = str(fidelity or "1d").strip().lower()
+    if interval not in ALLOWED_INTERVALS:
+        interval = "all"
+    if fidelity not in ALLOWED_FIDELITY:
+        fidelity = "1d"
+    return interval, fidelity
+
+
+def _cache_key(wallet: str, interval: str, fidelity: str) -> Tuple[str, str, str]:
+    return (str(wallet or "").strip().lower(), interval, fidelity)
+
+
+def _slice_points(points: List[Dict[str, Any]], interval: str) -> List[Dict[str, Any]]:
+    if interval == "1y":
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=365)).timestamp()
+    elif interval == "ytd":
+        now = datetime.now(timezone.utc)
+        cutoff = datetime(now.year, 1, 1, tzinfo=timezone.utc).timestamp()
+    else:
+        return points
+    return [point for point in points if float(point.get("t") or 0) >= cutoff]
+
+
+def get_cached_account_pnl(wallet: str,
+                           interval: str = "all",
+                           fidelity: str = "1d",
+                           db: Optional[Database] = None) -> Optional[Dict[str, Any]]:
+    wallet = str(wallet or "").strip().lower()
+    interval, fidelity = normalize_interval(interval, fidelity)
+    key = _cache_key(wallet, interval, fidelity)
+    if key in _PNL_MEMORY_CACHE:
+        return _PNL_MEMORY_CACHE[key]
+    database = db or Database()
+    cached = database.get_account_pnl_history(wallet, interval, fidelity)
+    if cached:
+        _PNL_MEMORY_CACHE[key] = cached
+        return cached
+    if interval in {"1y", "ytd"}:
+        base = get_cached_account_pnl(wallet, "all", fidelity, database)
+        if base:
+            points = _slice_points(base.get("points") or [], interval)
+            derived = {
+                "proxy_wallet": wallet,
+                "interval": interval,
+                "fidelity": fidelity,
+                "points": points,
+                "latest_pnl": points[-1]["p"] if points else 0,
+                "points_count": len(points),
+                "fetched_at": base.get("fetched_at") or "",
+            }
+            _PNL_MEMORY_CACHE[key] = derived
+            return derived
+    return None
+
+
+def fetch_account_pnl(wallet: str,
+                      interval: str = "all",
+                      fidelity: str = "1d",
+                      timeout: int = 20) -> List[Dict[str, Any]]:
+    wallet = str(wallet or "").strip().lower()
+    interval, fidelity = normalize_interval(interval, fidelity)
+    upstream_interval = "all" if interval in {"1y", "ytd"} else interval
+    resp = requests.get(
+        POLYMARKET_USER_PNL_API,
+        params={
+            "user_address": wallet,
+            "interval": upstream_interval,
+            "fidelity": fidelity,
+        },
+        timeout=timeout,
+    )
+    try:
+        resp.raise_for_status()
+    except requests.exceptions.HTTPError:
+        if resp.status_code == 400:
+            return []
+        raise
+    points = normalize_pnl_points(resp.json())
+    return _slice_points(points, interval)
+
+
+def get_or_fetch_account_pnl(wallet: str,
+                             interval: str = "all",
+                             fidelity: str = "1d",
+                             prefer_cached: bool = True,
+                             db: Optional[Database] = None) -> Dict[str, Any]:
+    wallet = str(wallet or "").strip().lower()
+    interval, fidelity = normalize_interval(interval, fidelity)
+    database = db or Database()
+    if prefer_cached:
+        cached = get_cached_account_pnl(wallet, interval, fidelity, database)
+        if cached:
+            return {**cached, "source": "cache"}
+
+    points = fetch_account_pnl(wallet, interval, fidelity)
+    record = {
+        "proxy_wallet": wallet,
+        "interval": interval,
+        "fidelity": fidelity,
+        "points": points,
+        "latest_pnl": points[-1]["p"] if points else 0,
+        "points_count": len(points),
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+    }
+    database.upsert_account_pnl_history(record)
+    _PNL_MEMORY_CACHE[_cache_key(wallet, interval, fidelity)] = record
+    return {**record, "source": "api"}

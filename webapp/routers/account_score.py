@@ -19,6 +19,7 @@ from scripts.collect_leaderboard import (
     _fetch_user_stats,
 )
 from src.utils.database import Database
+from webapp.services.account_pnl import get_cached_account_pnl
 
 router = APIRouter(tags=["account_score"])
 
@@ -177,7 +178,7 @@ def _max_profit_dependency_penalty(max_profit: float, total_profit: float) -> Di
     }
 
 
-def _merge_period_metrics(base: Dict[str, Any], wallet: str) -> Dict[str, Any]:
+def _merge_period_metrics(base: Dict[str, Any], wallet: str, fetch_missing: bool = True) -> Dict[str, Any]:
     merged = dict(base or {})
     period_map = {
         "day": ("day_vol", "day_pnl", "day_roi"),
@@ -186,6 +187,9 @@ def _merge_period_metrics(base: Dict[str, Any], wallet: str) -> Dict[str, Any]:
         "all": ("all_vol", "all_pnl", "all_roi"),
     }
     for period, fields in period_map.items():
+        has_local = any(_to_float(merged.get(field)) != 0 for field in fields)
+        if has_local or not fetch_missing:
+            continue
         try:
             item = _fetch_user_by_wallet(period, wallet) or {}
         except Exception as exc:
@@ -204,51 +208,79 @@ def _merge_period_metrics(base: Dict[str, Any], wallet: str) -> Dict[str, Any]:
     return merged
 
 
-def _build_metrics(wallet: str) -> Dict[str, Any]:
+def _attach_local_pnl_metrics(metrics: Dict[str, Any], wallet: str, db: Optional[Database] = None) -> None:
+    database = db or Database()
+    cached = get_cached_account_pnl(wallet, "all", "1d", database)
+    points = (cached or {}).get("points") or []
+    metrics["pnl_history"] = points
+    metrics["pnl_points_count"] = len(points)
+    if points:
+        metrics["latest_curve_pnl"] = _to_float(points[-1].get("p"))
+
+
+def _build_metrics(wallet: str,
+                   base_metrics: Optional[Dict[str, Any]] = None,
+                   fetch_missing: bool = True) -> Dict[str, Any]:
     db = Database()
     cached = db.get_leaderboard_tracker(wallet) or {}
-    metrics = _merge_period_metrics(cached, wallet)
+    metrics = dict(cached)
+    if base_metrics:
+        metrics.update({k: v for k, v in base_metrics.items() if v is not None})
+    metrics = _merge_period_metrics(metrics, wallet, fetch_missing=fetch_missing)
 
-    try:
-        user_stats = _fetch_user_stats(wallet) or {}
-    except Exception as exc:
-        print(f"Fetch user stats failed: {wallet} {exc}")
-        user_stats = {}
-    if user_stats:
-        metrics["total_predictions"] = user_stats.get("trades", metrics.get("total_predictions", 0))
-        metrics["max_profit"] = user_stats.get("largest_win", metrics.get("max_profit", 0))
-        metrics["profile_views"] = user_stats.get("profile_views", metrics.get("profile_views", 0))
-        metrics["join_time"] = user_stats.get("join_time", metrics.get("join_time", ""))
+    if fetch_missing and (
+        _to_int(metrics.get("total_predictions")) <= 0
+        or _to_float(metrics.get("max_profit")) <= 0
+        or not metrics.get("join_time")
+    ):
+        try:
+            user_stats = _fetch_user_stats(wallet) or {}
+        except Exception as exc:
+            print(f"Fetch user stats failed: {wallet} {exc}")
+            user_stats = {}
+        if user_stats:
+            metrics["total_predictions"] = user_stats.get("trades", metrics.get("total_predictions", 0))
+            metrics["max_profit"] = user_stats.get("largest_win", metrics.get("max_profit", 0))
+            metrics["profile_views"] = user_stats.get("profile_views", metrics.get("profile_views", 0))
+            metrics["join_time"] = user_stats.get("join_time", metrics.get("join_time", ""))
 
-    try:
-        active_positions = _fetch_active_positions(wallet)
-    except Exception as exc:
-        print(f"Fetch active positions failed: {wallet} {exc}")
-        active_positions = []
-    metrics["active_positions"] = len(active_positions) if active_positions else _to_int(metrics.get("active_positions"))
+    active_positions = []
+    if fetch_missing and _to_int(metrics.get("active_positions")) <= 0:
+        try:
+            active_positions = _fetch_active_positions(wallet)
+        except Exception as exc:
+            print(f"Fetch active positions failed: {wallet} {exc}")
+            active_positions = []
+        metrics["active_positions"] = len(active_positions) if active_positions else _to_int(metrics.get("active_positions"))
 
     fallback_position_value = _sum_current_position_value(active_positions)
-    if metrics.get("user_name"):
+    if fetch_missing and metrics.get("user_name") and _to_float(metrics.get("position_value")) <= 0:
         scraped_position_value = _fetch_position_value(metrics.get("user_name", ""))
     else:
         scraped_position_value = 0.0
     metrics["position_value"] = scraped_position_value or fallback_position_value or _to_float(metrics.get("position_value"))
     metrics["active_position_buy_value"] = sum(_position_buy_value(p) for p in active_positions)
 
-    try:
-        activities = _fetch_activity_data(wallet)
-    except Exception as exc:
-        print(f"Fetch activity failed: {wallet} {exc}")
-        activities = []
-    metrics["max_trade_amount"] = _compute_max_trade_amount(activities) or _to_float(metrics.get("max_trade_amount"))
-    metrics["core_median_amount"] = _compute_core_median_amount(activities) or _to_float(metrics.get("core_median_amount"))
+    if fetch_missing and (
+        _to_float(metrics.get("max_trade_amount")) <= 0
+        or _to_float(metrics.get("core_median_amount")) <= 0
+    ):
+        try:
+            activities = _fetch_activity_data(wallet)
+        except Exception as exc:
+            print(f"Fetch activity failed: {wallet} {exc}")
+            activities = []
+        metrics["max_trade_amount"] = _compute_max_trade_amount(activities) or _to_float(metrics.get("max_trade_amount"))
+        metrics["core_median_amount"] = _compute_core_median_amount(activities) or _to_float(metrics.get("core_median_amount"))
 
-    closed_count = _fetch_closed_positions_count(wallet)
-    if closed_count is not None:
-        metrics["closed_positions"] = closed_count
+    if fetch_missing and metrics.get("closed_positions") is None:
+        closed_count = _fetch_closed_positions_count(wallet)
+        if closed_count is not None:
+            metrics["closed_positions"] = closed_count
 
     metrics["position_value_history"] = _fetch_followed_position_history(wallet)
     metrics["roi_history"] = _fetch_tracker_roi_history(wallet)
+    _attach_local_pnl_metrics(metrics, wallet, db)
     metrics["follower_count"] = None
     metrics["created_events"] = None
     return metrics
@@ -285,7 +317,14 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
     position_history = metrics.get("position_value_history") or []
     position_values = [_to_float(row.get("position_value")) for row in position_history]
     position_volatility = _volatility(position_values)
-    volatility_candidates = [v for v in (roi_volatility, position_volatility) if v is not None]
+    pnl_history = metrics.get("pnl_history") or []
+    pnl_values = [_to_float(row.get("p")) for row in pnl_history if isinstance(row, dict)]
+    pnl_changes = [
+        pnl_values[idx] - pnl_values[idx - 1]
+        for idx in range(1, len(pnl_values))
+    ]
+    pnl_volatility = _volatility(pnl_changes)
+    volatility_candidates = [v for v in (roi_volatility, position_volatility, pnl_volatility) if v is not None]
     combined_volatility = sum(volatility_candidates) / len(volatility_candidates) if volatility_candidates else None
 
     metric_defs = [
@@ -344,6 +383,7 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
         "volatility": {
             "roi": None if roi_volatility is None else round(roi_volatility, 4),
             "position_value": None if position_volatility is None else round(position_volatility, 4),
+            "pnl_curve": None if pnl_volatility is None else round(pnl_volatility, 4),
             "combined": None if combined_volatility is None else round(combined_volatility, 4),
         },
     }
@@ -363,7 +403,14 @@ def account_score_realtime(wallet: str = Query(..., min_length=4)):
 def score_wallet(wallet: str) -> Dict[str, Any]:
     """实时计算并保存单个钱包评分。"""
     wallet = (wallet or "").strip().lower()
-    metrics = _build_metrics(wallet)
+    metrics = _build_metrics(wallet, fetch_missing=True)
+    return score_wallet_from_metrics(wallet, metrics)
+
+
+def score_wallet_from_metrics(wallet: str, metrics: Dict[str, Any]) -> Dict[str, Any]:
+    """使用本地已有指标计算并保存评分，不额外拉取排行榜/持仓/活动接口。"""
+    wallet = (wallet or "").strip().lower()
+    metrics = _build_metrics(wallet, base_metrics=metrics, fetch_missing=False)
     score = calculate_account_score(metrics)
     response_metrics = {
         "wallet": wallet,
@@ -383,6 +430,8 @@ def score_wallet(wallet: str) -> Dict[str, Any]:
         "core_median_amount": _to_float(metrics.get("core_median_amount")),
         "follower_count": metrics.get("follower_count"),
         "created_events": metrics.get("created_events"),
+        "latest_curve_pnl": _to_float(metrics.get("latest_curve_pnl")),
+        "pnl_points_count": _to_int(metrics.get("pnl_points_count")),
     }
     result = {
         "wallet": wallet,

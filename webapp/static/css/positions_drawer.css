@@ -111,6 +111,147 @@
 .positions-summary-card.current .value {
     color: #198754;
 }
+.positions-pnl-card {
+    grid-column: 1 / -1;
+    order: 1;
+    position: relative;
+    padding: 1.15rem 1.25rem 1rem;
+    border: 1px solid #e0e4ea;
+    border-radius: 8px;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    min-width: 0;
+}
+.positions-pnl-top,
+.positions-pnl-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-width: 0;
+}
+.positions-pnl-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: #687487;
+    font-size: 1rem;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.positions-pnl-triangle {
+    width: 0;
+    height: 0;
+    border-left: 8px solid transparent;
+    border-right: 8px solid transparent;
+    border-bottom: 14px solid #36c978;
+    border-radius: 3px;
+}
+.positions-pnl-ranges {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+.positions-pnl-ranges button {
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: #687487;
+    padding: 0.42rem 0.62rem;
+    font-size: 0.84rem;
+    font-weight: 800;
+    line-height: 1;
+}
+.positions-pnl-ranges button:hover,
+.positions-pnl-ranges button.active {
+    background: #eef3ff;
+    color: #2454ff;
+}
+.positions-pnl-main {
+    margin-top: 0.55rem;
+    align-items: flex-start;
+}
+.positions-pnl-value {
+    color: #111317;
+    font-size: 2.35rem;
+    font-weight: 900;
+    letter-spacing: 0;
+    line-height: 1.05;
+}
+.positions-pnl-value.negative {
+    color: #dc3545;
+}
+.positions-pnl-subtitle {
+    margin-top: 0.28rem;
+    color: #687487;
+    font-size: 0.82rem;
+    font-weight: 800;
+}
+.positions-pnl-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    color: #a7adb8;
+    font-size: 1rem;
+    font-weight: 800;
+    white-space: nowrap;
+}
+.positions-pnl-logo {
+    width: 26px;
+    height: 22px;
+    display: inline-block;
+    background:
+        linear-gradient(30deg, transparent 45%, #a7adb8 46% 55%, transparent 56%),
+        linear-gradient(150deg, transparent 45%, #a7adb8 46% 55%, transparent 56%);
+    border: 3px solid #a7adb8;
+    border-right: 0;
+    clip-path: polygon(0 0, 100% 18%, 100% 82%, 0 100%);
+}
+.positions-pnl-chart-box {
+    position: relative;
+    height: 180px;
+    margin-top: 0.25rem;
+    overflow: hidden;
+}
+.positions-pnl-chart-box canvas {
+    display: block;
+    width: 100%;
+    height: 180px;
+}
+.positions-pnl-placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #8b95a5;
+    font-size: 0.82rem;
+    pointer-events: none;
+}
+.positions-pnl-tooltip {
+    position: absolute;
+    z-index: 4;
+    display: none;
+    min-width: 132px;
+    padding: 0.4rem 0.5rem;
+    border-radius: 8px;
+    background: rgba(17, 24, 39, 0.94);
+    color: #fff;
+    font-size: 0.72rem;
+    line-height: 1.35;
+    pointer-events: none;
+    transform: translate(-50%, -112%);
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+    white-space: nowrap;
+}
+.positions-pnl-tooltip .pnl {
+    display: block;
+    margin-top: 0.08rem;
+    font-size: 0.84rem;
+    font-weight: 800;
+}
 .positions-table-wrap {
     grid-column: 1 / -1;
     order: 20;
@@ -845,6 +986,14 @@ a.positions-activity-market:hover {
         .positions-summary-grid {
             grid-template-columns: 1fr;
         }
+        .positions-pnl-top,
+        .positions-pnl-main {
+            align-items: flex-start;
+            flex-direction: column;
+        }
+        .positions-pnl-ranges {
+            justify-content: flex-start;
+        }
         .positions-panel-head {
             align-items: flex-start;
         }
@@ -1065,6 +1214,7 @@ a.positions-activity-market:hover {
 }
 
 .positions-panel-head,
+.positions-pnl-card,
 .positions-subtabs,
 .positions-summary-grid,
 .positions-loading,
@@ -1079,8 +1229,12 @@ a.positions-activity-market:hover {
     order: 0;
 }
 
-.positions-subtabs {
+.positions-pnl-card {
     order: 1;
+}
+
+.positions-subtabs {
+    order: 2;
 }
 
 .positions-summary-grid {
@@ -1150,6 +1304,10 @@ a.positions-activity-market:hover {
         grid-column: 1 / -1;
         position: static;
         max-height: none;
+    }
+
+    .positions-pnl-value {
+        font-size: 1.9rem;
     }
 }
 

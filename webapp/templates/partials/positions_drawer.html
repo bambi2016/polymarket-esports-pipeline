@@ -19,6 +19,37 @@
                 </button>
             </div>
         </div>
+        <div class="positions-pnl-card" id="positionsPnlCard">
+            <div class="positions-pnl-top">
+                <div class="positions-pnl-title">
+                    <span class="positions-pnl-triangle"></span>
+                    <span>盈亏</span>
+                </div>
+                <div class="positions-pnl-ranges" role="tablist" aria-label="盈亏曲线区间">
+                    <button type="button" data-pnl-interval="1d" data-pnl-fidelity="1h" onclick="switchPositionsPnlRange('1d', '1h', event)">1天</button>
+                    <button type="button" data-pnl-interval="1w" data-pnl-fidelity="1h" onclick="switchPositionsPnlRange('1w', '1h', event)">1周</button>
+                    <button type="button" data-pnl-interval="1m" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('1m', '1d', event)">1个月</button>
+                    <button type="button" data-pnl-interval="1y" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('1y', '1d', event)">1年</button>
+                    <button type="button" data-pnl-interval="ytd" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('ytd', '1d', event)">年初至今</button>
+                    <button type="button" class="active" data-pnl-interval="all" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('all', '1d', event)">全部</button>
+                </div>
+            </div>
+            <div class="positions-pnl-main">
+                <div>
+                    <div class="positions-pnl-value" id="positionsPnlValue">-</div>
+                    <div class="positions-pnl-subtitle" id="positionsPnlSubtitle">历史累计</div>
+                </div>
+                <div class="positions-pnl-brand">
+                    <span class="positions-pnl-logo"></span>
+                    <span>Polymarket</span>
+                </div>
+            </div>
+            <div class="positions-pnl-chart-box">
+                <canvas id="positionsPnlChart" width="1180" height="230"></canvas>
+                <div class="positions-pnl-placeholder" id="positionsPnlPlaceholder">加载盈亏曲线...</div>
+                <div class="positions-pnl-tooltip" id="positionsPnlTooltip"></div>
+            </div>
+        </div>
         <div class="positions-subtabs" role="tablist" aria-label="持仓页面">
             <button class="positions-subtab active" data-position-tab="active" role="tab" aria-selected="true" onclick="window.switchPositionsTab('active')">生效持仓</button>
             <button class="positions-subtab" data-position-tab="closed" role="tab" aria-selected="false" onclick="window.switchPositionsTab('closed')">结束持仓</button>

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
 
 from webapp.settings import POLYMARKET_WALLET_ADDRESS
+from webapp.services.account_pnl import get_or_fetch_account_pnl, normalize_interval
 
 try:
     from src.utils.slug_type import classify_slug
@@ -762,6 +763,36 @@ def _fmt_leaderboard_record(record: Dict) -> Dict:
     }
 
 
+def _update_local_pnl_and_score(db, wallet: str, metrics: Dict[str, Any]) -> Dict[str, Any]:
+    """更新本地 PnL 曲线并基于本地指标保存评分；失败不影响主流程。"""
+    result = {"pnl_updated": False, "score_updated": False, "errors": []}
+    wallet = str(wallet or "").strip().lower()
+    if not wallet:
+        return result
+    try:
+        get_or_fetch_account_pnl(
+            wallet,
+            interval="all",
+            fidelity="1d",
+            prefer_cached=False,
+            db=db,
+        )
+        result["pnl_updated"] = True
+    except Exception as exc:
+        msg = f"更新盈亏曲线失败: {exc}"
+        print(f"  [WARN] {wallet} {msg}")
+        result["errors"].append(msg)
+    try:
+        from webapp.routers.account_score import score_wallet_from_metrics
+        score_wallet_from_metrics(wallet, metrics or {})
+        result["score_updated"] = True
+    except Exception as exc:
+        msg = f"自动评分失败: {exc}"
+        print(f"  [WARN] {wallet} {msg}")
+        result["errors"].append(msg)
+    return result
+
+
 @router.get("/api/followed-accounts/list", tags=["followed_accounts"])
 async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
                                  offset: int = Query(default=0, ge=0),
@@ -881,6 +912,7 @@ async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
             if entry is None:
                 return JSONResponse(status_code=500, content={"code": 1, "msg": "同步账号数据失败"})
             db.insert_leaderboard_trackers([entry])
+            _update_local_pnl_and_score(db, wallet, entry)
             record = db.get_leaderboard_tracker(wallet) or entry
 
         ok = db.add_followed_account({
@@ -894,6 +926,7 @@ async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
         })
         if not ok:
             return JSONResponse(status_code=500, content={"code": 1, "msg": "新增关注账号失败"})
+        _update_local_pnl_and_score(db, wallet, record)
         return {"code": 0, "msg": "已新增关注账号", "data": {"existed": False, "wallet": wallet}}
     except Exception as e:
         traceback.print_exc()
@@ -927,6 +960,7 @@ async def followed_accounts_add(
         })
         if not ok:
             return JSONResponse(status_code=500, content={"code": 1, "msg": "加入关注账号失败"})
+        _update_local_pnl_and_score(db, wallet, record)
         return {"code": 0, "msg": "已加入关注账号"}
     except Exception as e:
         traceback.print_exc()
@@ -1104,6 +1138,30 @@ async def followed_accounts_activity(
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
+@router.get("/api/followed-accounts/pnl", tags=["followed_accounts"])
+async def followed_accounts_pnl(
+    wallet: str = Query(..., description="钱包地址 0x..."),
+    interval: str = Query(default="all", description="1d/1w/1m/1y/ytd/all"),
+    fidelity: str = Query(default="1d", description="1h/1d 等"),
+):
+    """查询指定账号的 Polymarket 累计盈亏曲线，优先使用本地缓存。"""
+    try:
+        wallet = (wallet or "").strip().lower()
+        if not wallet.lower().startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        interval, fidelity = normalize_interval(interval, fidelity)
+        record = get_or_fetch_account_pnl(
+            wallet,
+            interval=interval,
+            fidelity=fidelity,
+            prefer_cached=True,
+        )
+        return {"code": 0, "data": record.get("points") or [], "source": record.get("source", "cache")}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
 @router.post("/api/followed-accounts/positions/meta", tags=["followed_accounts"])
 async def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)): 
     """按市场 slug 批量补齐持仓市场静态信息，如事件开始时间、图标等。"""
@@ -1172,11 +1230,16 @@ def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
         if not ok:
             return {"code": 1, "http_status": 500, "msg": "更新关注账号刷新时间失败"}
 
+        score_update = _update_local_pnl_and_score(db, wallet, entry)
         record = db.get_leaderboard_tracker(wallet) or entry
         return {
             "code": 0,
             "msg": "账号已刷新",
-            "data": {"wallet": wallet, "record": _fmt_leaderboard_record(record)},
+            "data": {
+                "wallet": wallet,
+                "record": _fmt_leaderboard_record(record),
+                "score_update": score_update,
+            },
         }
     except Exception as e:
         traceback.print_exc()
@@ -1222,6 +1285,7 @@ async def leaderboard_tracker_query_account(
 
         # 3. 写入数据库
         db.insert_leaderboard_trackers([entry])
+        _update_local_pnl_and_score(db, wallet, entry)
 
         # 4. 从数据库重新查询（确保返回格式一致）
         today = beijing_today()
