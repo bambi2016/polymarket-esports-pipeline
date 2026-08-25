@@ -339,6 +339,29 @@ class Database:
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS account_scores (
+                proxy_wallet TEXT PRIMARY KEY,
+                user_name TEXT DEFAULT '',
+                expert_score REAL DEFAULT 0,
+                hidden_master_score REAL DEFAULT 0,
+                confidence REAL DEFAULT 0,
+                base_score REAL DEFAULT 0,
+                hidden_degree_score REAL DEFAULT 0,
+                max_profit_dependency_ratio REAL,
+                max_profit_dependency_penalty REAL DEFAULT 0,
+                metrics_json TEXT DEFAULT '{}',
+                score_json TEXT DEFAULT '{}',
+                generated_at TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_account_scores_updated_at
+            ON account_scores(updated_at DESC)
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS polymarket_order_attempts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 market_title TEXT DEFAULT '',
@@ -767,9 +790,14 @@ class Database:
                                    comment_count, live, pm_sport, pm_url, data_updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(event_id) DO UPDATE SET
+                    slug=excluded.slug,
                     title=excluded.title,
+                    game=excluded.game,
+                    league=excluded.league,
+                    end_time=excluded.end_time,
                     status=excluded.status,
                     teams=excluded.teams,
+                    tag_ids=excluded.tag_ids,
                     start_time=excluded.start_time,
                     raw_data=excluded.raw_data,
                     volume=excluded.volume,
@@ -804,6 +832,149 @@ class Database:
             return True
         except Exception as e:
             print(f"Insert event error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def list_market_events(
+        self,
+        keyword: str = "",
+        event_type: str = "",
+        limit: int = 2000,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """查询市场管理事件列表，日期范围由上层按时区做精确过滤。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            conditions = []
+            params: List[Any] = []
+            keyword = (keyword or "").strip()
+            event_type = (event_type or "").strip()
+
+            if keyword:
+                like = f"%{keyword}%"
+                conditions.append("(title LIKE ? OR slug LIKE ? OR event_id LIKE ?)")
+                params.extend([like, like, like])
+
+            if event_type:
+                like = f"%{event_type}%"
+                conditions.append("(game LIKE ? OR league LIKE ? OR pm_sport LIKE ? OR tag_ids LIKE ? OR raw_data LIKE ?)")
+                params.extend([like, like, like, like, like])
+
+            where_sql = "WHERE " + " AND ".join(conditions) if conditions else ""
+            cursor.execute(f"SELECT COUNT(*) AS cnt FROM events {where_sql}", params)
+            total = int(cursor.fetchone()["cnt"] or 0)
+
+            cursor.execute(f"""
+                SELECT *
+                FROM events
+                {where_sql}
+                ORDER BY datetime(start_time) ASC, start_time ASC, updated_at DESC
+                LIMIT ? OFFSET ?
+            """, [*params, limit, offset])
+
+            items = []
+            for row in cursor.fetchall():
+                item = dict(row)
+                for key in ("teams", "tag_ids", "raw_data"):
+                    value = item.get(key)
+                    if isinstance(value, str):
+                        try:
+                            item[key] = json.loads(value) if value else ([] if key != "raw_data" else {})
+                        except Exception:
+                            item[key] = [] if key != "raw_data" else {}
+                items.append(item)
+
+            return {"items": items, "total": total}
+        except Exception as e:
+            print(f"List market events error: {e}")
+            return {"items": [], "total": 0}
+        finally:
+            conn.close()
+
+    def get_market_event(self, event_id: str = "", slug: str = "") -> Optional[Dict[str, Any]]:
+        """按 event_id 或 slug 查询单个市场管理事件。"""
+        event_id = str(event_id or "").strip()
+        slug = str(slug or "").strip()
+        if not event_id and not slug:
+            return None
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            if event_id:
+                cursor.execute("SELECT * FROM events WHERE event_id = ? LIMIT 1", (event_id,))
+            else:
+                cursor.execute("SELECT * FROM events WHERE slug = ? LIMIT 1", (slug,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            for key in ("teams", "tag_ids", "raw_data"):
+                value = item.get(key)
+                if isinstance(value, str):
+                    try:
+                        item[key] = json.loads(value) if value else ([] if key != "raw_data" else {})
+                    except Exception:
+                        item[key] = [] if key != "raw_data" else {}
+            return item
+        except Exception as e:
+            print(f"Get market event error: {e}")
+            return None
+        finally:
+            conn.close()
+
+    def update_market_event_raw_data(self, event_id: str, raw_data: Dict[str, Any]) -> bool:
+        """更新市场事件原始数据，供按需补全 markets 使用。"""
+        event_id = str(event_id or "").strip()
+        if not event_id:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE events
+                SET raw_data = ?, updated_at = datetime('now')
+                WHERE event_id = ?
+            """, (json.dumps(raw_data or {}, ensure_ascii=False), event_id))
+            conn.commit()
+            return (cursor.rowcount or 0) > 0
+        except Exception as e:
+            print(f"Update market event raw data error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def update_event_volume(self, event_id: str, volume_data: Dict[str, Any]) -> bool:
+        """更新事件交易量与相关热度字段。"""
+        if not event_id:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE events
+                SET volume = COALESCE(?, volume),
+                    volume_24hr = COALESCE(?, volume_24hr),
+                    open_interest = COALESCE(?, open_interest),
+                    liquidity = COALESCE(?, liquidity),
+                    data_updated_at = COALESCE(NULLIF(?, ''), data_updated_at),
+                    raw_data = COALESCE(NULLIF(?, ''), raw_data),
+                    updated_at = datetime('now')
+                WHERE event_id = ?
+            """, (
+                volume_data.get("volume"),
+                volume_data.get("volume_24hr"),
+                volume_data.get("open_interest"),
+                volume_data.get("liquidity"),
+                volume_data.get("data_updated_at") or "",
+                json.dumps(volume_data.get("raw_data")) if volume_data.get("raw_data") else "",
+                event_id,
+            ))
+            conn.commit()
+            return (cursor.rowcount or 0) > 0
+        except Exception as e:
+            print(f"Update event volume error: {e}")
             return False
         finally:
             conn.close()
@@ -1390,6 +1561,88 @@ class Database:
         finally:
             conn.close()
 
+    def upsert_account_score(self, record: Dict[str, Any]) -> bool:
+        """保存账号最新评分结果。"""
+        wallet = str(record.get("proxy_wallet") or record.get("wallet") or "").strip().lower()
+        if not wallet:
+            return False
+        score = record.get("score") or {}
+        metrics = record.get("metrics") or {}
+        penalty = ((score.get("penalties") or {}).get("max_profit_dependency") or {})
+        generated_at = record.get("generated_at") or datetime.now().isoformat()
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO account_scores (
+                    proxy_wallet, user_name, expert_score, hidden_master_score,
+                    confidence, base_score, hidden_degree_score,
+                    max_profit_dependency_ratio, max_profit_dependency_penalty,
+                    metrics_json, score_json, generated_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ON CONFLICT(proxy_wallet) DO UPDATE SET
+                    user_name=excluded.user_name,
+                    expert_score=excluded.expert_score,
+                    hidden_master_score=excluded.hidden_master_score,
+                    confidence=excluded.confidence,
+                    base_score=excluded.base_score,
+                    hidden_degree_score=excluded.hidden_degree_score,
+                    max_profit_dependency_ratio=excluded.max_profit_dependency_ratio,
+                    max_profit_dependency_penalty=excluded.max_profit_dependency_penalty,
+                    metrics_json=excluded.metrics_json,
+                    score_json=excluded.score_json,
+                    generated_at=excluded.generated_at,
+                    updated_at=datetime('now')
+            """, (
+                wallet,
+                metrics.get("user_name") or record.get("user_name") or "",
+                float(score.get("expert_score") or 0),
+                float(score.get("hidden_master_score") or 0),
+                float(score.get("confidence") or 0),
+                float(score.get("base_score") or 0),
+                float(score.get("hidden_degree_score") or 0),
+                penalty.get("ratio"),
+                float(penalty.get("deduction") or 0),
+                json.dumps(metrics, ensure_ascii=False),
+                json.dumps(score, ensure_ascii=False),
+                generated_at,
+            ))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Upsert account score error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def get_account_score(self, proxy_wallet: str) -> Optional[Dict[str, Any]]:
+        """查询账号最新评分结果。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return None
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("SELECT * FROM account_scores WHERE proxy_wallet = ?", (wallet,))
+            row = cursor.fetchone()
+            if not row:
+                return None
+            item = dict(row)
+            try:
+                item["metrics"] = json.loads(item.get("metrics_json") or "{}")
+            except Exception:
+                item["metrics"] = {}
+            try:
+                item["score"] = json.loads(item.get("score_json") or "{}")
+            except Exception:
+                item["score"] = {}
+            return item
+        except Exception as e:
+            print(f"Get account score error: {e}")
+            return None
+        finally:
+            conn.close()
+
     def update_leaderboard_tracker_position_value(self, proxy_wallet: str,
                                                   position_value: float) -> bool:
         """只更新跟单追踪账号的持仓价值，不触碰其它指标。"""
@@ -1804,6 +2057,7 @@ class Database:
                 "join_time": "COALESCE(lt.join_time, '')",
                 "max_trade_amount": "COALESCE(lt.max_trade_amount, 0)",
                 "core_median_amount": "COALESCE(lt.core_median_amount, 0)",
+                "account_score": "COALESCE(acs.expert_score, -1)",
             }
             sort_expr = sort_fields.get(sort_by, sort_fields["position_value"])
             sort_direction = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
@@ -1812,6 +2066,8 @@ class Database:
                 FROM followed_accounts fa
                 LEFT JOIN leaderboard_trackers lt
                     ON lt.proxy_wallet = fa.proxy_wallet
+                LEFT JOIN account_scores acs
+                    ON acs.proxy_wallet = fa.proxy_wallet
             """
             cursor.execute(f"SELECT COUNT(*) AS cnt {from_sql} {where_sql}", tuple(params))
             row = cursor.fetchone()
@@ -1844,7 +2100,11 @@ class Database:
                     COALESCE(lt.max_trade_amount, 0) AS max_trade_amount,
                     COALESCE(lt.core_median_amount, 0) AS core_median_amount,
                     COALESCE(lt.data_date, '') AS data_date,
-                    COALESCE(lt.created_at, '') AS tracker_updated_at
+                    COALESCE(lt.created_at, '') AS tracker_updated_at,
+                    acs.expert_score AS account_score,
+                    acs.hidden_master_score AS hidden_master_score,
+                    acs.confidence AS score_confidence,
+                    acs.generated_at AS score_generated_at
                 {from_sql}
                 {where_sql}
                 ORDER BY {order_sql}

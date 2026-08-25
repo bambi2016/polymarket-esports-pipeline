@@ -2,6 +2,7 @@
 venv/
 .venv/
 env/
+data/
 
 # 编译产物
 __pycache__/

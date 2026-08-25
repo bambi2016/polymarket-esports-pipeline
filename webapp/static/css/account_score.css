@@ -1,0 +1,179 @@
+.account-score-btn {
+    border: 0;
+    background: #edf7ff;
+    color: #0f5e9c;
+    font-weight: 800;
+}
+
+.account-score-btn:hover {
+    background: #003b95;
+    color: #fff;
+}
+
+.account-score-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 3.2rem;
+    padding: 0.16rem 0.38rem;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
+.account-score-badge.score-high {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.account-score-badge.score-mid {
+    background: #fef9c3;
+    color: #854d0e;
+}
+
+.account-score-badge.score-low {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.account-score-badge.score-loading {
+    background: #e0f2fe;
+    color: #075985;
+}
+
+.account-score-modal {
+    border: 1px solid #dbe4ef;
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.account-score-subtitle {
+    color: #64748b;
+    font-size: 0.78rem;
+    margin-top: 0.18rem;
+}
+
+.account-score-hero {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.account-score-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 0.75rem;
+    background: #fff;
+}
+
+.account-score-card .label {
+    color: #64748b;
+    font-size: 0.75rem;
+    margin-bottom: 0.35rem;
+}
+
+.account-score-card .value {
+    color: #0f172a;
+    font-size: 1.55rem;
+    font-weight: 800;
+    line-height: 1;
+}
+
+.account-score-card .hint {
+    color: #64748b;
+    font-size: 0.72rem;
+    margin-top: 0.35rem;
+}
+
+.account-score-section-title {
+    color: #334155;
+    font-size: 0.86rem;
+    font-weight: 700;
+    margin: 0.9rem 0 0.45rem;
+}
+
+.account-score-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.45rem 0.75rem;
+}
+
+.account-score-metric {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    border-bottom: 1px solid #edf2f7;
+    padding: 0.38rem 0;
+    font-size: 0.78rem;
+}
+
+.account-score-metric span:first-child {
+    color: #64748b;
+}
+
+.account-score-metric span:last-child {
+    color: #0f172a;
+    font-weight: 600;
+    text-align: right;
+}
+
+.account-score-dimensions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+}
+
+.account-score-dimension {
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 0.55rem 0.65rem;
+    background: #f8fafc;
+}
+
+.account-score-dimension .dimension-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    font-size: 0.76rem;
+    color: #334155;
+    margin-bottom: 0.35rem;
+}
+
+.account-score-bar {
+    height: 6px;
+    border-radius: 999px;
+    background: #e2e8f0;
+    overflow: hidden;
+}
+
+.account-score-bar span {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: #2563eb;
+}
+
+.account-score-missing {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+}
+
+.account-score-missing span {
+    border-radius: 999px;
+    background: #f1f5f9;
+    color: #64748b;
+    padding: 0.18rem 0.48rem;
+    font-size: 0.72rem;
+}
+
+@media (max-width: 768px) {
+    .account-score-hero,
+    .account-score-grid,
+    .account-score-dimensions {
+        grid-template-columns: 1fr;
+    }
+}

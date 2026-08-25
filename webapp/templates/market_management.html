@@ -1,0 +1,972 @@
+{% extends "base.html" %}
+{% block title %}市场管理 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}市场管理{% endblock %}
+
+{% block extra_head %}
+<style>
+    .market-page { display: grid; gap: 1rem; }
+    .market-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .market-panel-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.82rem 1rem;
+        border-bottom: 1px solid #e9ecef;
+        flex-wrap: wrap;
+    }
+    .market-title-line,
+    .market-actions {
+        display: flex;
+        align-items: center;
+        gap: 0.62rem;
+        flex-wrap: wrap;
+    }
+    .market-title { font-size: 1rem; font-weight: 700; color: #1f2937; }
+    .market-subtle { color: #64748b; font-size: 0.78rem; }
+    .market-config-tags {
+        max-width: 520px;
+        color: #64748b;
+        font-size: 0.76rem;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .market-table-wrap { overflow-x: auto; }
+    .market-table {
+        margin: 0;
+        font-size: 0.82rem;
+        min-width: 1420px;
+        table-layout: fixed;
+    }
+    .market-table th,
+    .market-table td {
+        padding: 0.5rem 0.52rem;
+        vertical-align: middle;
+        white-space: nowrap;
+        line-height: 1.35;
+    }
+    .market-table thead th {
+        background: #f8fafc;
+        color: #475569;
+        border-bottom: 1px solid #dfe5ee;
+        font-weight: 600;
+    }
+    .market-filter-row th {
+        padding: 0.38rem 0.42rem;
+        background: #fbfdff;
+        vertical-align: top;
+    }
+    .market-filter-row .form-control,
+    .market-filter-row .form-select {
+        height: 30px;
+        min-height: 30px;
+        padding: 0.22rem 0.45rem;
+        font-size: 0.78rem;
+    }
+    .market-filter-row .filter-stack {
+        display: grid;
+        gap: 0.32rem;
+    }
+    .market-filter-row .filter-actions {
+        display: flex;
+        gap: 0.35rem;
+        align-items: center;
+        flex-wrap: wrap;
+    }
+    .market-filter-row .filter-actions .btn {
+        height: 30px;
+        min-width: 56px;
+        padding: 0.2rem 0.55rem;
+        font-size: 0.78rem;
+    }
+    .market-table th:nth-child(1),
+    .market-table td:nth-child(1) { width: 92px; }
+    .market-table th:nth-child(2),
+    .market-table td:nth-child(2) { width: 30%; white-space: normal; overflow-wrap: anywhere; }
+    .market-table th:nth-child(3),
+    .market-table td:nth-child(3) { width: 190px; overflow: hidden; text-overflow: ellipsis; }
+    .market-table th:nth-child(4),
+    .market-table td:nth-child(4) { width: 120px; }
+    .market-table th:nth-child(5),
+    .market-table td:nth-child(5) { width: 110px; }
+    .market-table th:nth-child(6),
+    .market-table td:nth-child(6) { width: 160px; overflow: hidden; text-overflow: ellipsis; }
+    .market-table th:nth-child(7),
+    .market-table td:nth-child(7) { width: 150px; }
+    .market-table th:nth-child(8),
+    .market-table td:nth-child(8) { width: 160px; }
+    .market-table th:nth-child(9),
+    .market-table td:nth-child(9) { width: 90px; }
+    .market-table th:nth-child(10),
+    .market-table td:nth-child(10) { width: 150px; }
+    .market-analyze-btn {
+        min-width: 58px;
+        height: 30px;
+        padding: 0.2rem 0.55rem;
+        font-size: 0.78rem;
+    }
+    .market-table .sortable {
+        cursor: pointer;
+        user-select: none;
+    }
+    .market-table .sortable:hover {
+        color: #0d6efd;
+    }
+    .market-volume {
+        font-variant-numeric: tabular-nums;
+        color: #0f172a;
+        font-weight: 700;
+    }
+    .market-name-link {
+        color: #1f2937;
+        font-weight: 600;
+        text-decoration: none;
+    }
+    .market-name-link:hover { color: #0d6efd; text-decoration: underline; }
+    .market-slug {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        color: #475569;
+        font-size: 0.78rem;
+    }
+    .market-status {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 999px;
+        padding: 0.18rem 0.58rem;
+        font-size: 0.76rem;
+        font-weight: 700;
+        background: #eef2f7;
+        color: #475569;
+    }
+    .market-status.not-started { background: #f1f5f9; color: #475569; }
+    .market-status.running { background: #d1e7dd; color: #0f5132; }
+    .market-status.ended { background: #f8d7da; color: #842029; }
+    .market-ended-yes { color: #dc3545; font-weight: 700; }
+    .market-ended-no { color: #198754; font-weight: 700; }
+    .market-empty,
+    .market-loading {
+        color: #6c757d;
+        text-align: center;
+        padding: 2rem 0.5rem;
+    }
+    .market-pager {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.65rem;
+        padding: 0.75rem 1rem;
+        border-top: 1px solid #eef2f7;
+        color: #64748b;
+        font-size: 0.82rem;
+    }
+    .holder-analysis-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.28);
+        z-index: 1040;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 0.16s ease;
+    }
+    .holder-analysis-backdrop.show { opacity: 1; pointer-events: auto; }
+    .holder-analysis-drawer {
+        position: fixed;
+        top: 0;
+        right: 0;
+        width: min(1280px, 98vw);
+        height: 100vh;
+        background: #f8fafc;
+        border-left: 1px solid #dbe3ee;
+        z-index: 1041;
+        transform: translateX(100%);
+        transition: transform 0.18s ease;
+        display: flex;
+        flex-direction: column;
+        box-shadow: -18px 0 42px rgba(15, 23, 42, 0.18);
+    }
+    .holder-analysis-drawer.show { transform: translateX(0); }
+    .holder-analysis-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 0.9rem;
+        padding: 1rem 1.1rem;
+        background: #fff;
+        border-bottom: 1px solid #e2e8f0;
+    }
+    .holder-analysis-title {
+        font-size: 1rem;
+        font-weight: 700;
+        color: #0f172a;
+        line-height: 1.35;
+    }
+    .holder-analysis-meta {
+        margin-top: 0.28rem;
+        color: #64748b;
+        font-size: 0.78rem;
+        display: flex;
+        gap: 0.65rem;
+        flex-wrap: wrap;
+    }
+    .holder-analysis-body {
+        flex: 1;
+        overflow: auto;
+        padding: 1rem;
+    }
+    .holder-analysis-empty,
+    .holder-analysis-loading {
+        min-height: 220px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #64748b;
+        text-align: center;
+    }
+    .holder-analysis-market {
+        background: #fff;
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        margin-bottom: 0.9rem;
+        overflow: hidden;
+    }
+    .holder-analysis-market-head {
+        padding: 0.8rem 0.9rem;
+        border-bottom: 1px solid #eef2f7;
+    }
+    .holder-analysis-market-title {
+        color: #111827;
+        font-weight: 700;
+        line-height: 1.35;
+    }
+    .holder-analysis-market-sub {
+        margin-top: 0.22rem;
+        color: #64748b;
+        font-size: 0.76rem;
+    }
+    .holder-side-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 0.7rem;
+        padding: 0.85rem;
+    }
+    .holder-side-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        background: #f8fafc;
+        padding: 0.75rem;
+    }
+    .holder-side-card.winner {
+        border-color: #22c55e;
+        background: #f0fdf4;
+    }
+    .holder-side-name {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.5rem;
+        color: #0f172a;
+        font-weight: 700;
+    }
+    .holder-side-winner {
+        color: #15803d;
+        font-size: 0.72rem;
+        white-space: nowrap;
+    }
+    .holder-side-stats {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 0.42rem;
+        margin-top: 0.65rem;
+        font-size: 0.74rem;
+        color: #64748b;
+    }
+    .holder-side-stats strong {
+        display: block;
+        color: #111827;
+        font-size: 0.9rem;
+        font-weight: 700;
+    }
+    .holder-table-wrap {
+        padding: 0 0.85rem 0.85rem;
+        overflow-x: auto;
+    }
+    .holder-table {
+        min-width: 900px;
+        margin: 0;
+        font-size: 0.78rem;
+    }
+    .holder-table th {
+        color: #64748b;
+        background: #f8fafc;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .holder-table td { vertical-align: middle; }
+    .holder-roi-positive { color: #16a34a; font-weight: 700; }
+    .holder-roi-negative { color: #dc2626; font-weight: 700; }
+    .holder-wallet {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        color: #475569;
+    }
+    .holder-wallet-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+    .holder-copy-wallet-btn {
+        border: 0;
+        background: transparent;
+        color: #64748b;
+        padding: 0.08rem 0.18rem;
+        line-height: 1;
+        border-radius: 4px;
+    }
+    .holder-copy-wallet-btn:hover {
+        background: #e2e8f0;
+        color: #0d6efd;
+    }
+    .holder-copy-wallet-btn.copied {
+        color: #16a34a;
+        background: #dcfce7;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="market-page">
+    <div class="market-panel">
+        <div class="market-panel-head">
+            <div class="market-title-line">
+                <span class="market-title">市场管理</span>
+                <span class="market-subtle" id="marketCount">加载中...</span>
+                <span class="market-config-tags" id="marketConfigTags"></span>
+            </div>
+            <div class="market-actions">
+                <a class="btn btn-sm btn-outline-secondary" href="/scheduled-tasks">
+                    <i class="bi bi-clock-history me-1"></i>定时任务
+                </a>
+                <button type="button" class="btn btn-sm btn-primary" id="marketRefreshBtn" onclick="loadMarketEvents()">
+                    <i class="bi bi-arrow-clockwise me-1"></i>刷新
+                </button>
+            </div>
+        </div>
+
+        <div class="alert alert-danger d-none m-3 py-2" id="marketError"></div>
+        <div class="market-loading" id="marketLoading">加载中...</div>
+        <div class="market-empty d-none" id="marketEmpty">暂无符合范围的事件</div>
+        <div class="market-table-wrap" id="marketTableWrap">
+            <table class="table table-sm table-hover align-middle market-table">
+                <thead>
+                    <tr class="market-filter-row">
+                        <th></th>
+                        <th>
+                            <input type="text" class="form-control form-control-sm" id="marketKeyword" placeholder="事件名 / slug / id" onkeydown="if(event.key==='Enter') loadMarketEvents(true)">
+                        </th>
+                        <th></th>
+                        <th>
+                            <div class="filter-stack">
+                                <input type="number" class="form-control form-control-sm" id="marketVolumeMax" min="0" step="1000" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="marketVolumeMin" min="0" step="1000" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th></th>
+                        <th>
+                            <input type="text" class="form-control form-control-sm" id="marketType" list="marketTypeOptions" placeholder="全部类型" onkeydown="if(event.key==='Enter') loadMarketEvents(true)">
+                            <datalist id="marketTypeOptions"></datalist>
+                        </th>
+                        <th>
+                            <div class="filter-stack">
+                                <input type="datetime-local" class="form-control form-control-sm" id="marketStartAfter" title="开始时间最小值">
+                                <input type="datetime-local" class="form-control form-control-sm" id="marketStartBefore" title="开始时间最大值">
+                            </div>
+                        </th>
+                        <th>
+                            <select class="form-select form-select-sm" id="marketStatus" onchange="loadMarketEvents(true)">
+                                <option value="not_started" selected>未开始</option>
+                                <option value="running">进行中</option>
+                                <option value="ended">已结束</option>
+                                <option value="">全部状态</option>
+                            </select>
+                        </th>
+                        <th></th>
+                        <th>
+                            <div class="filter-actions">
+                                <button type="button" class="btn btn-sm btn-primary" onclick="loadMarketEvents(true)">查询</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetMarketFilters()">重置</button>
+                            </div>
+                        </th>
+                    </tr>
+                    <tr>
+                        <th>操作</th>
+                        <th>事件名称</th>
+                        <th>Slug</th>
+                        <th class="sortable" onclick="sortMarketBy('volume')">交易量 <i class="bi bi-arrow-down-up" id="marketSortIcon-volume"></i></th>
+                        <th>ID</th>
+                        <th>类型</th>
+                        <th class="sortable" onclick="sortMarketBy('start_time')">开始时间（北京） <i class="bi bi-arrow-down-up" id="marketSortIcon-start_time"></i></th>
+                        <th>事件状态</th>
+                        <th>是否已结束</th>
+                        <th>更新时间</th>
+                    </tr>
+                </thead>
+                <tbody id="marketTableBody"></tbody>
+            </table>
+        </div>
+        <div class="market-pager d-none" id="marketPager">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="marketPrevBtn" onclick="changeMarketPage(-1)">上一页</button>
+            <span id="marketPageInfo">-</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="marketNextBtn" onclick="changeMarketPage(1)">下一页</button>
+        </div>
+    </div>
+</div>
+<div class="holder-analysis-backdrop" id="holderAnalysisBackdrop" onclick="closeHolderAnalysis()"></div>
+<aside class="holder-analysis-drawer" id="holderAnalysisDrawer" aria-hidden="true">
+    <div class="holder-analysis-head">
+        <div>
+            <div class="holder-analysis-title" id="holderAnalysisTitle">顶级持仓者分析</div>
+            <div class="holder-analysis-meta" id="holderAnalysisMeta"></div>
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-secondary" onclick="closeHolderAnalysis()">
+            <i class="bi bi-x-lg"></i>
+        </button>
+    </div>
+    <div class="holder-analysis-body" id="holderAnalysisBody">
+        <div class="holder-analysis-empty">请选择一个市场事件进行分析</div>
+    </div>
+</aside>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let marketLimit = 50;
+let marketOffset = 0;
+let marketTotal = 0;
+let marketDefaultStartAfter = '';
+let marketDefaultStartBefore = '';
+let marketSortBy = 'volume';
+let marketSortDir = 'desc';
+let holderAnalysisPollTimer = null;
+let holderAnalysisCurrentTaskId = '';
+let holderAnalysisRequestSeq = 0;
+
+function marketSafeText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+function formatDurationCN(ms) {
+    let seconds = Math.max(0, Math.floor(Math.abs(ms) / 1000));
+    const days = Math.floor(seconds / 86400);
+    seconds %= 86400;
+    const hours = Math.floor(seconds / 3600);
+    seconds %= 3600;
+    const minutes = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    if (days > 0) return `${days}天 ${hours}时 ${minutes}分`;
+    if (hours > 0) return `${hours}时 ${minutes}分 ${secs}秒`;
+    return `${minutes}分 ${secs}秒`;
+}
+
+function formatMarketVolume(value) {
+    const n = parseFloat(value);
+    if (!Number.isFinite(n)) return '-';
+    if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(2).replace(/\.00$/, '') + 'M';
+    if (Math.abs(n) >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+    return n.toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+}
+
+function formatMarketNumber(value, digits = 2) {
+    const n = parseFloat(value);
+    if (!Number.isFinite(n)) return '-';
+    return n.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
+function formatHolderPercent(value) {
+    const n = parseFloat(value);
+    if (!Number.isFinite(n)) return '-';
+    return (n * 100).toFixed(2) + '%';
+}
+
+function shortMarketWallet(wallet) {
+    const text = String(wallet || '');
+    if (text.length <= 14) return text || '-';
+    return text.slice(0, 6) + '...' + text.slice(-4);
+}
+
+async function copyMarketTextToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    textarea.style.top = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
+}
+
+async function copyHolderWallet(button, wallet, event) {
+    event?.preventDefault();
+    event?.stopPropagation();
+    const text = String(wallet || '').trim();
+    if (!text) return;
+    const oldHtml = button.innerHTML;
+    try {
+        await copyMarketTextToClipboard(text);
+        button.classList.add('copied');
+        button.innerHTML = '<i class="bi bi-check-lg"></i>';
+        setTimeout(() => {
+            button.classList.remove('copied');
+            button.innerHTML = oldHtml;
+        }, 900);
+    } catch (e) {
+        button.innerHTML = '<i class="bi bi-x-lg"></i>';
+        setTimeout(() => {
+            button.innerHTML = oldHtml;
+        }, 900);
+    }
+}
+
+function renderMarketStatusByCell(cell) {
+    const ended = cell.dataset.ended === '1';
+    const ts = parseInt(cell.dataset.startTs || '', 10);
+    if (ended) {
+        cell.innerHTML = '<span class="market-status ended">已结束</span>';
+        return;
+    }
+    if (!ts) {
+        cell.innerHTML = '<span class="market-status not-started">未知</span>';
+        return;
+    }
+    const diff = ts * 1000 - Date.now();
+    if (diff > 0) {
+        cell.innerHTML = `<span class="market-status not-started">未开始 ${marketSafeText(formatDurationCN(diff))}</span>`;
+    } else {
+        cell.innerHTML = `<span class="market-status running">进行中 ${marketSafeText(formatDurationCN(diff))}</span>`;
+    }
+}
+
+function refreshMarketStatusLabels() {
+    document.querySelectorAll('.market-status-cell').forEach(renderMarketStatusByCell);
+}
+
+function setMarketLoading(loading) {
+    const btn = document.getElementById('marketRefreshBtn');
+    document.getElementById('marketLoading').classList.toggle('d-none', !loading);
+    btn.disabled = loading;
+    btn.innerHTML = loading
+        ? '<span class="spinner-border spinner-border-sm"></span> 加载中'
+        : '<i class="bi bi-arrow-clockwise me-1"></i>刷新';
+}
+
+function marketQueryParams() {
+    const params = new URLSearchParams();
+    params.set('limit', String(marketLimit));
+    params.set('offset', String(marketOffset));
+    params.set('start_after', document.getElementById('marketStartAfter').value || '');
+    params.set('start_before', document.getElementById('marketStartBefore').value || '');
+    params.set('keyword', document.getElementById('marketKeyword').value.trim());
+    params.set('event_type', document.getElementById('marketType').value.trim());
+    params.set('event_status', document.getElementById('marketStatus').value);
+    params.set('volume_min', document.getElementById('marketVolumeMin').value || '');
+    params.set('volume_max', document.getElementById('marketVolumeMax').value || '');
+    params.set('sort_by', marketSortBy);
+    params.set('sort_dir', marketSortDir);
+    return params;
+}
+
+function updateMarketSortIcons() {
+    ['volume', 'start_time'].forEach(key => {
+        const icon = document.getElementById('marketSortIcon-' + key);
+        if (!icon) return;
+        icon.className = 'bi ' + (marketSortBy === key ? (marketSortDir === 'asc' ? 'bi-sort-up' : 'bi-sort-down') : 'bi-arrow-down-up');
+    });
+}
+
+function sortMarketBy(key) {
+    if (marketSortBy === key) {
+        marketSortDir = marketSortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+        marketSortBy = key;
+        marketSortDir = key === 'volume' ? 'desc' : 'asc';
+    }
+    updateMarketSortIcons();
+    loadMarketEvents(true);
+}
+
+function updateMarketTypeOptions(tags) {
+    const datalist = document.getElementById('marketTypeOptions');
+    const defaults = ['league-of-legends', 'dota-2', 'counter-strike', 'valorant', 'nba', 'nfl', 'mlb', 'nhl', 'ufc', 'tennis', 'soccer'];
+    const values = Array.from(new Set([...(Array.isArray(tags) ? tags : []), ...defaults].filter(Boolean)));
+    datalist.innerHTML = values.map(tag => `<option value="${marketSafeText(tag)}"></option>`).join('');
+}
+
+function renderMarketRows(items) {
+    const tbody = document.getElementById('marketTableBody');
+    if (!items.length) {
+        tbody.innerHTML = '';
+        document.getElementById('marketEmpty').classList.remove('d-none');
+        return;
+    }
+    document.getElementById('marketEmpty').classList.add('d-none');
+    tbody.innerHTML = items.map(item => {
+        const title = marketSafeText(item.title || '-');
+        const url = marketSafeText(item.pm_url || '');
+        const titleHtml = url
+            ? `<a class="market-name-link" href="${url}" target="_blank" rel="noopener noreferrer">${title}</a>`
+            : title;
+        const endedText = item.is_ended
+            ? '<span class="market-ended-yes">是</span>'
+            : '<span class="market-ended-no">否</span>';
+        return `<tr>
+            <td>
+                <button type="button"
+                        class="btn btn-sm btn-outline-primary market-analyze-btn js-holder-analysis"
+                        data-event-id="${marketSafeText(item.event_id || '')}"
+                        data-slug="${marketSafeText(item.slug || '')}">
+                    分析
+                </button>
+            </td>
+            <td>${titleHtml}</td>
+            <td class="market-slug" title="${marketSafeText(item.slug || '')}">${marketSafeText(item.slug || '-')}</td>
+            <td class="text-end market-volume" title="${marketSafeText(item.volume || 0)}">${marketSafeText(formatMarketVolume(item.volume))}</td>
+            <td class="market-slug" title="${marketSafeText(item.event_id || '')}">${marketSafeText(item.event_id || '-')}</td>
+            <td title="${marketSafeText(item.event_type || '')}">${marketSafeText(item.event_type || '-')}</td>
+            <td>${marketSafeText(item.start_time_text || '-')}</td>
+            <td class="market-status-cell" data-start-ts="${marketSafeText(item.start_time_ts || '')}" data-ended="${item.is_ended ? '1' : '0'}"></td>
+            <td>${endedText}</td>
+            <td>${marketSafeText(item.updated_at || '-')}</td>
+        </tr>`;
+    }).join('');
+    refreshMarketStatusLabels();
+}
+
+function openHolderAnalysisDrawer() {
+    document.getElementById('holderAnalysisBackdrop').classList.add('show');
+    const drawer = document.getElementById('holderAnalysisDrawer');
+    drawer.classList.add('show');
+    drawer.setAttribute('aria-hidden', 'false');
+}
+
+function closeHolderAnalysis() {
+    holderAnalysisRequestSeq += 1;
+    holderAnalysisCurrentTaskId = '';
+    clearHolderAnalysisPolling();
+    document.getElementById('holderAnalysisBackdrop').classList.remove('show');
+    const drawer = document.getElementById('holderAnalysisDrawer');
+    drawer.classList.remove('show');
+    drawer.setAttribute('aria-hidden', 'true');
+}
+
+function clearHolderAnalysisPolling() {
+    if (holderAnalysisPollTimer) {
+        clearTimeout(holderAnalysisPollTimer);
+        holderAnalysisPollTimer = null;
+    }
+}
+
+function setHolderAnalysisLoading(title) {
+    document.getElementById('holderAnalysisTitle').textContent = title || '顶级持仓者分析';
+    document.getElementById('holderAnalysisMeta').innerHTML = '';
+    document.getElementById('holderAnalysisBody').innerHTML = `
+        <div class="holder-analysis-loading">
+            <div>
+                <span class="spinner-border spinner-border-sm me-2"></span>分析任务已提交，正在后台执行...
+            </div>
+        </div>`;
+}
+
+function renderHolderAnalysisTask(task) {
+    const status = task?.status || 'running';
+    const title = task?.event_title || '顶级持仓者分析';
+    document.getElementById('holderAnalysisTitle').textContent = title;
+    const total = parseInt(task?.total_markets || 0, 10);
+    const done = parseInt(task?.done_markets || 0, 10);
+    document.getElementById('holderAnalysisMeta').innerHTML = `
+        <span>任务状态：${marketSafeText(status)}</span>
+        <span>进度：${marketSafeText(done)} / ${marketSafeText(total || '-')}</span>
+        <span>开始时间：${marketSafeText(task?.started_at || '-')}</span>
+    `;
+    const currentMarket = task?.current_market ? `<div class="mt-2 small text-muted">当前分析：${marketSafeText(task.current_market)}</div>` : '';
+    document.getElementById('holderAnalysisBody').innerHTML = `
+        <div class="holder-analysis-loading">
+            <div>
+                <span class="spinner-border spinner-border-sm me-2"></span>后台分析中，不影响页面其他操作
+                ${currentMarket}
+            </div>
+        </div>`;
+}
+
+function renderHolderAnalysis(data) {
+    const eventItem = data.event || {};
+    document.getElementById('holderAnalysisTitle').textContent = `${eventItem.title || '顶级持仓者分析'}`;
+    document.getElementById('holderAnalysisMeta').innerHTML = `
+        <span>交易量：${marketSafeText(formatMarketVolume(eventItem.volume))} USDC</span>
+        <span>阈值：${marketSafeText(formatMarketVolume(data.min_volume))} USDC</span>
+        <span>持仓数量阈值：${marketSafeText(formatMarketNumber(data.min_holder_amount || 1000, 0))}</span>
+        <span>分析时间：${marketSafeText(data.analyzed_at || '-')}</span>
+        <span>每个方向最多 ${marketSafeText(data.holder_limit || 20)} 人</span>
+    `;
+
+    if (data.status === 'skipped') {
+        document.getElementById('holderAnalysisBody').innerHTML = `
+            <div class="alert alert-warning mb-0">${marketSafeText(data.msg || '交易量不足，已忽略')}</div>`;
+        return;
+    }
+
+    const markets = Array.isArray(data.markets) ? data.markets : [];
+    const sortedMarkets = markets.slice().sort((a, b) => {
+        const aHasResult = a && a.status === 'ok' && Array.isArray(a.sides) && a.sides.length > 0;
+        const bHasResult = b && b.status === 'ok' && Array.isArray(b.sides) && b.sides.length > 0;
+        if (aHasResult !== bHasResult) return aHasResult ? -1 : 1;
+        const aHolders = aHasResult ? a.sides.reduce((sum, side) => sum + (parseInt(side.holder_count || 0, 10) || 0), 0) : 0;
+        const bHolders = bHasResult ? b.sides.reduce((sum, side) => sum + (parseInt(side.holder_count || 0, 10) || 0), 0) : 0;
+        return bHolders - aHolders;
+    });
+    if (!sortedMarkets.length) {
+        document.getElementById('holderAnalysisBody').innerHTML = `
+            <div class="holder-analysis-empty">${marketSafeText(data.msg || '暂无可分析的预测市场')}</div>`;
+        return;
+    }
+
+    document.getElementById('holderAnalysisBody').innerHTML = sortedMarkets.map(renderHolderAnalysisMarket).join('');
+}
+
+function renderHolderAnalysisMarket(market) {
+    const title = marketSafeText(market.market_title || '-');
+    const conditionId = marketSafeText(market.condition_id || '-');
+    const status = market.status || 'ok';
+    if (status === 'error' || status === 'empty' || status === 'skipped') {
+        const alertClass = status === 'error' ? 'alert-danger' : (status === 'skipped' ? 'alert-warning' : 'alert-secondary');
+        return `<section class="holder-analysis-market">
+            <div class="holder-analysis-market-head">
+                <div class="holder-analysis-market-title">${title}</div>
+                <div class="holder-analysis-market-sub">
+                    conditionId：${conditionId} · 市场交易量：${marketSafeText(formatMarketVolume(market.volume))}
+                </div>
+            </div>
+            <div class="alert ${alertClass} m-3 py-2">
+                ${marketSafeText(market.msg || '暂无顶级持仓者数据')}
+            </div>
+        </section>`;
+    }
+
+    const sides = Array.isArray(market.sides) ? market.sides : [];
+    const sideCards = sides.map(side => `
+        <div class="holder-side-card ${side.is_winner ? 'winner' : ''}">
+            <div class="holder-side-name">
+                <span>${marketSafeText(side.outcome || '未知方向')}</span>
+                ${side.is_winner ? '<span class="holder-side-winner">正 ROI 更多</span>' : ''}
+            </div>
+            <div class="holder-side-stats">
+                <span><strong>${marketSafeText(side.holder_count || 0)}</strong>人数</span>
+                <span><strong>${marketSafeText(side.positive_count || 0)}</strong>正 ROI</span>
+                <span><strong>${marketSafeText(side.negative_count || 0)}</strong>非正</span>
+                <span><strong>${marketSafeText(side.unknown_count || 0)}</strong>未知</span>
+            </div>
+        </div>
+    `).join('');
+    const rows = sides.flatMap(side => Array.isArray(side.holders) ? side.holders : []);
+    const tableRows = rows.map(holder => {
+        const roi = parseFloat(holder.all_roi);
+        const roiClass = Number.isFinite(roi) && roi > 0 ? 'holder-roi-positive' : (Number.isFinite(roi) ? 'holder-roi-negative' : '');
+        const wallet = marketSafeText(holder.wallet || '');
+        return `<tr>
+            <td>${marketSafeText(holder.user_name || '-')}</td>
+            <td title="${wallet}">
+                <span class="holder-wallet-cell">
+                    <span class="holder-wallet">${marketSafeText(shortMarketWallet(holder.wallet))}</span>
+                    <button type="button"
+                            class="holder-copy-wallet-btn"
+                            title="复制钱包地址"
+                            onclick="copyHolderWallet(this, '${wallet}', event)">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                </span>
+            </td>
+            <td>${marketSafeText(holder.outcome || '-')}</td>
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.amount || 0, 2))}</td>
+            <td class="text-end ${roiClass}">${marketSafeText(formatHolderPercent(holder.all_roi))}</td>
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.all_pnl, 2))}</td>
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.all_vol, 2))}</td>
+        </tr>`;
+    }).join('');
+
+    return `<section class="holder-analysis-market">
+        <div class="holder-analysis-market-head">
+            <div class="holder-analysis-market-title">${title}</div>
+            <div class="holder-analysis-market-sub">
+                conditionId：${conditionId} · 市场交易量：${marketSafeText(formatMarketVolume(market.volume))}
+            </div>
+        </div>
+        <div class="holder-side-grid">${sideCards || '<div class="text-muted small">暂无方向统计</div>'}</div>
+        <div class="holder-table-wrap">
+            <table class="table table-sm align-middle holder-table">
+                <thead>
+                    <tr>
+                        <th>用户</th>
+                        <th>钱包</th>
+                        <th>方向</th>
+                        <th class="text-end">持仓数量</th>
+                        <th class="text-end">全部ROI</th>
+                        <th class="text-end">总盈亏</th>
+                        <th class="text-end">总交易量</th>
+                    </tr>
+                </thead>
+                <tbody>${tableRows || '<tr><td colspan="7" class="text-center text-muted py-3">暂无顶级持仓者</td></tr>'}</tbody>
+            </table>
+        </div>
+    </section>`;
+}
+
+async function openTopHolderAnalysis(eventId, slug) {
+    const requestSeq = ++holderAnalysisRequestSeq;
+    openHolderAnalysisDrawer();
+    clearHolderAnalysisPolling();
+    setHolderAnalysisLoading('顶级持仓者分析');
+    const params = new URLSearchParams();
+    params.set('event_id', eventId || '');
+    params.set('slug', slug || '');
+    params.set('min_volume', '10000');
+    params.set('holder_limit', '20');
+    try {
+        const resp = await fetch('/api/market-management/top-holder-analysis?' + params.toString(), {
+            method: 'POST',
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '提交分析任务失败');
+        if (requestSeq !== holderAnalysisRequestSeq) return;
+        const task = result.data || {};
+        holderAnalysisCurrentTaskId = task.task_id || '';
+        if (!holderAnalysisCurrentTaskId) throw new Error('分析任务缺少 task_id');
+        renderHolderAnalysisTask(task);
+        pollHolderAnalysisStatus(holderAnalysisCurrentTaskId);
+    } catch (e) {
+        document.getElementById('holderAnalysisBody').innerHTML = `
+            <div class="alert alert-danger mb-0">顶级持仓者分析失败：${marketSafeText(e.message)}</div>`;
+    }
+}
+
+async function pollHolderAnalysisStatus(taskId) {
+    if (!taskId || taskId !== holderAnalysisCurrentTaskId) return;
+    const requestSeq = holderAnalysisRequestSeq;
+    clearHolderAnalysisPolling();
+    try {
+        const params = new URLSearchParams({ task_id: taskId });
+        const resp = await fetch('/api/market-management/top-holder-analysis-status?' + params.toString());
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询分析任务状态失败');
+        if (requestSeq !== holderAnalysisRequestSeq) return;
+        const task = result.data || {};
+        if (task.task_id !== holderAnalysisCurrentTaskId) return;
+        if (task.status === 'done' || task.status === 'skipped') {
+            renderHolderAnalysis(task.result || {});
+            return;
+        }
+        if (task.status === 'error') {
+            document.getElementById('holderAnalysisBody').innerHTML = `
+                <div class="alert alert-danger mb-0">顶级持仓者分析失败：${marketSafeText(task.error_msg || '未知错误')}</div>`;
+            return;
+        }
+        renderHolderAnalysisTask(task);
+        holderAnalysisPollTimer = setTimeout(() => pollHolderAnalysisStatus(taskId), 1500);
+    } catch (e) {
+        if (requestSeq !== holderAnalysisRequestSeq) return;
+        document.getElementById('holderAnalysisBody').innerHTML = `
+            <div class="alert alert-danger mb-0">查询分析任务状态失败：${marketSafeText(e.message)}</div>`;
+    }
+}
+
+function updateMarketPager(itemsCount) {
+    const pager = document.getElementById('marketPager');
+    if (marketTotal <= marketLimit) {
+        pager.classList.add('d-none');
+        return;
+    }
+    pager.classList.remove('d-none');
+    const start = marketOffset + 1;
+    const end = Math.min(marketOffset + itemsCount, marketTotal);
+    document.getElementById('marketPageInfo').textContent = `${start}-${end} / ${marketTotal}`;
+    document.getElementById('marketPrevBtn').disabled = marketOffset <= 0;
+    document.getElementById('marketNextBtn').disabled = marketOffset + marketLimit >= marketTotal;
+}
+
+async function loadMarketEvents(resetPage = false) {
+    if (resetPage) marketOffset = 0;
+    const errorBox = document.getElementById('marketError');
+    errorBox.classList.add('d-none');
+    setMarketLoading(true);
+    try {
+        const resp = await fetch('/api/market-management/events?' + marketQueryParams().toString());
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载市场事件失败');
+        const data = result.data || {};
+        const items = Array.isArray(data.items) ? data.items : [];
+        marketTotal = parseInt(data.total || 0, 10);
+        marketDefaultStartAfter = data.default_start_after || marketDefaultStartAfter;
+        marketDefaultStartBefore = data.default_start_before || marketDefaultStartBefore;
+        if (!document.getElementById('marketStartAfter').value) document.getElementById('marketStartAfter').value = marketDefaultStartAfter;
+        if (!document.getElementById('marketStartBefore').value) document.getElementById('marketStartBefore').value = marketDefaultStartBefore;
+        document.getElementById('marketConfigTags').textContent = data.configured_tag_slugs?.length
+            ? '采集类型：' + data.configured_tag_slugs.join('，')
+            : '采集类型：未配置';
+        updateMarketTypeOptions(data.configured_tag_slugs || []);
+        document.getElementById('marketCount').textContent = `共 ${marketTotal} 个事件`;
+        renderMarketRows(items);
+        updateMarketPager(items.length);
+    } catch (e) {
+        document.getElementById('marketCount').textContent = '加载失败';
+        document.getElementById('marketEmpty').classList.add('d-none');
+        errorBox.textContent = '加载市场事件失败：' + e.message;
+        errorBox.classList.remove('d-none');
+    } finally {
+        setMarketLoading(false);
+    }
+}
+
+function resetMarketFilters() {
+    marketOffset = 0;
+    document.getElementById('marketStartAfter').value = marketDefaultStartAfter;
+    document.getElementById('marketStartBefore').value = marketDefaultStartBefore;
+    document.getElementById('marketKeyword').value = '';
+    document.getElementById('marketType').value = '';
+    document.getElementById('marketStatus').value = 'not_started';
+    document.getElementById('marketVolumeMin').value = '';
+    document.getElementById('marketVolumeMax').value = '';
+    marketSortBy = 'volume';
+    marketSortDir = 'desc';
+    updateMarketSortIcons();
+    loadMarketEvents(true);
+}
+
+function changeMarketPage(dir) {
+    const next = Math.max(0, marketOffset + dir * marketLimit);
+    if (next === marketOffset) return;
+    marketOffset = next;
+    loadMarketEvents();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    updateMarketTypeOptions([]);
+    updateMarketSortIcons();
+    loadMarketEvents();
+    setInterval(refreshMarketStatusLabels, 1000);
+    document.getElementById('marketTableBody').addEventListener('click', (event) => {
+        const btn = event.target.closest('.js-holder-analysis');
+        if (!btn) return;
+        event.preventDefault();
+        openTopHolderAnalysis(btn.dataset.eventId || '', btn.dataset.slug || '');
+    });
+});
+</script>
+{% endblock %}

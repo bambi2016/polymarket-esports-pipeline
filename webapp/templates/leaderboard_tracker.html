@@ -4,6 +4,7 @@
 
 {% block extra_head %}
 <link rel="stylesheet" href="/static/css/positions_drawer.css?v=20260822-own-holding-current-price">
+<link rel="stylesheet" href="/static/css/account_score.css?v=20260825-score">
 <style>
     .tracker-panel {
         background: #fff;
@@ -87,13 +88,14 @@
         overflow-x: auto;
     }
     .tracker-table {
-        min-width: 1810px;
+        min-width: 1910px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
     }
     .tracker-table col.col-rank { width: 46px; }
-    .tracker-table col.col-op { width: 76px; }
+    .tracker-table col.col-op { width: 104px; }
+    .tracker-table col.col-score { width: 86px; }
     .tracker-table col.col-name { width: 220px; }
     .tracker-table col.col-number { width: 96px; }
     .tracker-table col.col-money { width: 106px; }
@@ -405,6 +407,7 @@
             <colgroup>
                 <col class="col-rank">
                 <col class="col-op">
+                <col class="col-score">
                 <col class="col-name">
                 <col class="col-tags">
                 <col class="col-roi">
@@ -427,6 +430,9 @@
                         <span class="result-count" id="queryResultCount">查询结果：5</span>
                     </th>
                     <th></th>
+                    <th>
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="batchTrackerScoreBtn" title="批量评分当前页" onclick="batchScoreTrackerAccounts(event)">批量</button>
+                    </th>
                     <th>
                         <div class="name-filter-cell">
                             <input type="text" class="form-control form-control-sm" id="trackerUserNameFilter" placeholder="用户名" onkeydown="if(event.key==='Enter') loadEvents()">
@@ -729,6 +735,7 @@
                 <tr class="header-row">
                     <th>#</th>
                     <th>操作</th>
+                    <th class="sortable" onclick="sortBy('account_score')">评分 <i class="bi bi-arrow-down-up" id="sortIcon-account_score"></i></th>
                     <th class="name-col">用户名</th>
                     <th>标签</th>
                     <th class="sortable roi-header" onclick="sortBy('day_roi')">
@@ -778,7 +785,7 @@
                 </tr>
             </thead>
             <tbody id="tableBody">
-                <tr><td colspan="17" class="text-center text-muted py-4">加载中...</td></tr>
+                <tr><td colspan="18" class="text-center text-muted py-4">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -849,11 +856,13 @@
 </div>
 
 {% include "partials/positions_drawer.html" %}
+{% include "partials/account_score_modal.html" %}
 
 {% endblock %}
 
 {% block extra_scripts %}
 <script src="/static/js/positions_drawer.js?v=20260822-own-holding-current-price"></script>
+<script src="/static/js/account_score.js?v=20260825-score"></script>
 <script>
 // ── 状态 ──
 let currentSort = { by: 'day_roi', dir: 'desc' };
@@ -905,6 +914,49 @@ function applyTrackerRowSelection() {
 function selectTrackerRow(wallet) {
     selectedTrackerWallet = String(wallet || '').toLowerCase();
     applyTrackerRowSelection();
+}
+
+function renderTrackerScoreCell(wallet) {
+    const item = currentTrackerItems.find(row => String(row.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase());
+    return window.AccountScoreUI ? window.AccountScoreUI.renderScoreCell(wallet, item) : '<span class="text-muted">-</span>';
+}
+
+async function scoreTrackerAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    selectTrackerRow(wallet);
+    if (!window.AccountScoreUI) return;
+    await window.AccountScoreUI.fetchScore(wallet, {
+        rerender: () => renderTrackerRows(currentTrackerItems),
+    }).catch(() => {});
+}
+
+async function batchScoreTrackerAccounts(event) {
+    if (event) event.stopPropagation();
+    const wallets = currentTrackerItems.map(item => item.proxy_wallet).filter(Boolean);
+    if (!wallets.length) {
+        showTrackerStatus('当前页面没有可评分的账号', 'warning');
+        return;
+    }
+    const btn = document.getElementById('batchTrackerScoreBtn');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    }
+    try {
+        const data = await window.AccountScoreUI.batchScore(wallets, {
+            rerender: () => renderTrackerRows(currentTrackerItems),
+        });
+        showTrackerStatus(`批量评分完成：成功 ${data.success} 个，失败 ${data.failed} 个`, data.failed ? 'warning' : 'success');
+        await loadEvents();
+    } catch (e) {
+        showTrackerStatus('批量评分失败: ' + e.message, 'danger');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+        }
+    }
 }
 
 function updatePrivacyHeaders() {
@@ -1298,14 +1350,14 @@ async function loadEvents() {
         currentTrackerItems = [];
         document.getElementById('queryResultCount').textContent = '查询结果：0';
         document.getElementById('tableBody').innerHTML =
-            '<tr><td colspan="17" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
+            '<tr><td colspan="18" class="text-center text-danger py-4">加载失败: ' + e.message + '</td></tr>';
     }
 }
 
 function renderTrackerRows(items) {
     const tbody = document.getElementById('tableBody');
     if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="17" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="18" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
         return;
     }
 
@@ -1334,8 +1386,10 @@ function renderTrackerRows(items) {
                 <span class="tracker-op-cell">
                     <button type="button" class="tracker-op-btn tracker-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="selectTrackerRow('${safeWallet}'); viewPositions('${safeWallet}', this.dataset.accountName, event)">持</button>
                     ${followStarButton}
+                    <button type="button" class="tracker-op-btn account-score-btn" title="实时评分" aria-label="实时评分" onclick="selectTrackerRow('${safeWallet}'); scoreTrackerAccount('${safeWallet}', event)">评</button>
                 </span>
             </td>
+            <td>${renderTrackerScoreCell(item.proxy_wallet)}</td>
             <td class="name-col">
                 <span class="account-name-wrap">
                     <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）" onclick="selectTrackerRow('${safeWallet}'); handleTrackerNameClick('${safeWallet}')">

@@ -4,6 +4,7 @@
 
 {% block extra_head %}
 <link rel="stylesheet" href="/static/css/positions_drawer.css?v=20260822-own-holding-current-price">
+<link rel="stylesheet" href="/static/css/account_score.css?v=20260825-score">
 <style>
     .follow-panel {
         background: #fff;
@@ -60,13 +61,14 @@
         overflow-x: auto;
     }
     .follow-table {
-        min-width: 2200px;
+        min-width: 2290px;
         margin-bottom: 0;
         font-size: 0.78rem;
         border-color: #e7eaf0;
     }
     .follow-table col.col-rank { width: 46px; }
-    .follow-table col.col-op { width: 92px; }
+    .follow-table col.col-op { width: 124px; }
+    .follow-table col.col-score { width: 86px; }
     .follow-table col.col-status { width: 76px; }
     .follow-table col.col-name { width: 220px; }
     .follow-table col.col-source { width: 96px; }
@@ -451,6 +453,7 @@
             <colgroup>
                 <col class="col-rank">
                 <col class="col-op">
+                <col class="col-score">
                 <col class="col-status">
                 <col class="col-name">
                 <col class="col-note">
@@ -460,7 +463,6 @@
                 <col class="col-roi">
                 <col class="col-roi">
                 <col class="col-roi">
-                <col class="col-date">
                 <col class="col-views">
                 <col class="col-money">
                 <col class="col-money">
@@ -477,6 +479,9 @@
                 <tr class="filter-row">
                     <th></th>
                     <th></th>
+                    <th>
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="batchFollowScoreBtn" title="批量评分当前页" onclick="batchScoreFollowedAccounts(event)">批量</button>
+                    </th>
                     <th>
                         <div class="single-filter">
                             <select class="form-select form-select-sm" id="statusFilter">
@@ -547,6 +552,7 @@
                 <tr class="header-row">
                     <th>#</th>
                     <th>操作</th>
+                    <th class="sortable" onclick="sortBy('account_score')">评分 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-account_score"></i></th>
                     <th class="sortable" onclick="sortBy('status')">状态 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-status"></i></th>
                     <th class="sortable name-col" onclick="sortBy('user_name')">用户名 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-user_name"></i></th>
                     <th class="sortable" onclick="sortBy('note')">备注 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-note"></i></th>
@@ -577,7 +583,7 @@
                 </tr>
             </thead>
             <tbody id="followTableBody">
-                <tr><td colspan="22" class="text-center text-muted py-4">加载中...</td></tr>
+                <tr><td colspan="23" class="text-center text-muted py-4">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -608,11 +614,13 @@
 </div>
 
 {% include "partials/positions_drawer.html" %}
+{% include "partials/account_score_modal.html" %}
 
 {% endblock %}
 
 {% block extra_scripts %}
 <script src="/static/js/positions_drawer.js?v=20260822-own-holding-current-price"></script>
+<script src="/static/js/account_score.js?v=20260825-score"></script>
 <script>
 let currentFollowedItems = [];
 let currentSort = { by: 'position_value', dir: 'desc' };
@@ -662,6 +670,49 @@ function applyFollowedRowSelection() {
 function selectFollowedRow(wallet) {
     selectedFollowedWallet = String(wallet || '').toLowerCase();
     applyFollowedRowSelection();
+}
+
+function renderFollowedScoreCell(wallet) {
+    const item = currentFollowedItems.find(row => String(row.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase());
+    return window.AccountScoreUI ? window.AccountScoreUI.renderScoreCell(wallet, item) : '<span class="text-muted">-</span>';
+}
+
+async function scoreFollowedAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    selectFollowedRow(wallet);
+    if (!window.AccountScoreUI) return;
+    await window.AccountScoreUI.fetchScore(wallet, {
+        rerender: () => renderFollowedRows(currentFollowedItems),
+    }).catch(() => {});
+}
+
+async function batchScoreFollowedAccounts(event) {
+    if (event) event.stopPropagation();
+    const wallets = currentFollowedItems.map(item => item.proxy_wallet).filter(Boolean);
+    if (!wallets.length) {
+        showStatus('当前页面没有可评分的账号', 'warning');
+        return;
+    }
+    const btn = document.getElementById('batchFollowScoreBtn');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    }
+    try {
+        const data = await window.AccountScoreUI.batchScore(wallets, {
+            rerender: () => renderFollowedRows(currentFollowedItems),
+        });
+        showStatus(`批量评分完成：成功 ${data.success} 个，失败 ${data.failed} 个`, data.failed ? 'warning' : 'success');
+        await loadFollowedAccounts();
+    } catch (e) {
+        showStatus('批量评分失败: ' + e.message, 'danger');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+        }
+    }
 }
 
 function setNoteEditingState(cell, editing) {
@@ -1168,14 +1219,14 @@ async function loadFollowedAccounts() {
         renderFollowedRows(items);
     } catch (e) {
         currentFollowedItems = [];
-        tbody.innerHTML = '<tr><td colspan="22" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="23" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
     }
 }
 
 function renderFollowedRows(items) {
     const tbody = document.getElementById('followTableBody');
     if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="22" class="text-center text-muted py-4">暂无关注账号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="23" class="text-center text-muted py-4">暂无关注账号</td></tr>';
         return;
     }
 
@@ -1212,8 +1263,12 @@ function renderFollowedRows(items) {
                     <button type="button" class="follow-op-btn follow-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); viewPositions('${safeWallet}', this.dataset.accountName, event)">
                         持
                     </button>
+                    <button type="button" class="follow-op-btn account-score-btn" title="实时评分" aria-label="实时评分" onclick="selectFollowedRow('${safeWallet}'); scoreFollowedAccount('${safeWallet}', event)">
+                        评
+                    </button>
                 </span>
             </td>
+            <td>${renderFollowedScoreCell(wallet)}</td>
             <td>${fmtStatus(item.status)}</td>
             <td class="name-col">
                 <span class="account-name-wrap">

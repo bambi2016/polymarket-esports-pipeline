@@ -33,7 +33,8 @@ from webapp.services.scheduled_tasks import ScheduledTaskManager
 from webapp.jobs.followed_position_monitor import FollowedPositionMonitor
 
 # ── 路由 ────────────────────────────────────────────────────────────────
-from webapp.routers import leaderboard_tracker, positions_management, scheduled_tasks, trading
+from webapp.routers import account_score, leaderboard_tracker, market_management, positions_management, scheduled_tasks, trading
+from src.utils.database import Database
 
 
 # ── Jinja2 模板引擎 ─────────────────────────────────────────────────────
@@ -62,6 +63,7 @@ async def lifespan(app: FastAPI):
     # ── 启动时 ──
     # 备选：如果 DB_PATH 是空字符串或 None，尝试自动发现
     db_path = DB_PATH or _auto_discover_db()
+    Database(db_path=str(db_path))
 
     container.stats_service = StatsService(db_path=db_path)
     container.admin_store = AdminStore(db_path=ADMIN_DB_PATH)
@@ -80,6 +82,7 @@ async def lifespan(app: FastAPI):
 
     # 注入到各路由模块
     leaderboard_tracker.init(container.templates, container.stats_service)
+    market_management.init(container.templates)
     positions_management.init(container.templates)
     scheduled_tasks.init(container.scheduled_task_manager, container.templates)
     trading.init()
@@ -142,6 +145,8 @@ async def catch_exceptions(request: Request, call_next):
 
 # 注册路由
 app.include_router(leaderboard_tracker.router)
+app.include_router(account_score.router)
+app.include_router(market_management.router)
 app.include_router(positions_management.router)
 app.include_router(scheduled_tasks.router)
 app.include_router(trading.router)

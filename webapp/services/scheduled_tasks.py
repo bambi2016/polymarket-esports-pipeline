@@ -11,6 +11,8 @@ from apscheduler.triggers.cron import CronTrigger
 from webapp.settings import (
     FOLLOWED_POSITION_MONITOR_INTERVAL_MINS,
     POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS,
+    POLYMARKET_MARKET_EVENTS_INTERVAL_MINS,
+    POLYMARKET_MARKET_VOLUME_INTERVAL_MINS,
     POSITIONS_TRADE_SYNC_INTERVAL_MINS,
 )
 
@@ -23,6 +25,17 @@ class ScheduledTask:
     default_cron: str
     enabled: bool
     runner: Callable[[], Dict[str, Any]]
+
+
+def _interval_minutes_to_cron(minutes: int) -> str:
+    minutes = max(1, int(minutes or 30))
+    if minutes < 60:
+        return f"*/{minutes} * * * *"
+    if minutes % 1440 == 0:
+        return "0 0 * * *"
+    if minutes % 60 == 0:
+        return f"0 */{max(1, minutes // 60)} * * *"
+    return "*/30 * * * *"
 
 
 class ScheduledTaskManager:
@@ -80,6 +93,22 @@ class ScheduledTaskManager:
             enabled=True,
             runner=self._run_positions_trade_sync,
         ))
+        self.register(ScheduledTask(
+            id="market_events_refresh",
+            name="市场事件刷新",
+            description="按配置的 Polymarket 体育/电竞 tag_slug 定时抓取事件核心信息，去重保存到市场管理。",
+            default_cron=_interval_minutes_to_cron(POLYMARKET_MARKET_EVENTS_INTERVAL_MINS),
+            enabled=True,
+            runner=self._run_market_events_refresh,
+        ))
+        self.register(ScheduledTask(
+            id="market_event_volume_refresh",
+            name="未开始事件交易量刷新",
+            description="每小时更新市场管理中未开始事件的累计交易量、24小时交易量、流动性等字段。",
+            default_cron=_interval_minutes_to_cron(POLYMARKET_MARKET_VOLUME_INTERVAL_MINS),
+            enabled=True,
+            runner=self._run_market_event_volume_refresh,
+        ))
         if self.followed_position_monitor:
             self.register(ScheduledTask(
                 id="followed_position_monitor",
@@ -133,6 +162,18 @@ class ScheduledTaskManager:
         from webapp.jobs.followed_accounts_refresh import refresh_all_followed_accounts
 
         return refresh_all_followed_accounts()
+
+    @staticmethod
+    def _run_market_events_refresh() -> Dict[str, Any]:
+        from webapp.jobs.market_events import refresh_market_events
+
+        return refresh_market_events()
+
+    @staticmethod
+    def _run_market_event_volume_refresh() -> Dict[str, Any]:
+        from webapp.jobs.market_events import refresh_not_started_event_volumes
+
+        return refresh_not_started_event_volumes()
 
     def register(self, task: ScheduledTask):
         self._tasks[task.id] = task

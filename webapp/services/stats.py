@@ -86,7 +86,8 @@ class StatsService:
                 "max_profit", "total_profit",
                 "join_time", "profile_views",
                 "user_name", "proxy_wallet",
-                "position_value", "max_trade_amount", "core_median_amount"}
+                "position_value", "max_trade_amount", "core_median_amount",
+                "account_score"}
             if sort_by not in allowed_sort:
                 sort_by = "day_roi"
             dir_sql = "DESC" if sort_dir == "desc" else "ASC"
@@ -203,13 +204,44 @@ class StatsService:
             else:
                 order_sql = f"{sort_by} {dir_sql}"
 
-            item_rows = conn.execute(
-                f"""SELECT * FROM leaderboard_trackers
-                    WHERE {where_sql}
-                    ORDER BY {order_sql}
-                    LIMIT ? OFFSET ?""",
-                tuple(params) + (limit, offset),
-            ).fetchall()
+            if sort_by == "account_score":
+                item_rows = conn.execute(
+                    f"""SELECT
+                            lt.*,
+                            acs.expert_score AS account_score,
+                            acs.hidden_master_score AS hidden_master_score,
+                            acs.confidence AS score_confidence,
+                            acs.generated_at AS score_generated_at
+                        FROM (
+                            SELECT *
+                            FROM leaderboard_trackers
+                            WHERE {where_sql}
+                        ) lt
+                        LEFT JOIN account_scores acs
+                            ON acs.proxy_wallet = lt.proxy_wallet
+                        ORDER BY COALESCE(acs.expert_score, -1) {dir_sql}, lt.day_roi DESC
+                        LIMIT ? OFFSET ?""",
+                    tuple(params) + (limit, offset),
+                ).fetchall()
+            else:
+                item_rows = conn.execute(
+                    f"""SELECT
+                            lt.*,
+                            acs.expert_score AS account_score,
+                            acs.hidden_master_score AS hidden_master_score,
+                            acs.confidence AS score_confidence,
+                            acs.generated_at AS score_generated_at
+                        FROM (
+                            SELECT *
+                            FROM leaderboard_trackers
+                            WHERE {where_sql}
+                            ORDER BY {order_sql}
+                            LIMIT ? OFFSET ?
+                        ) lt
+                        LEFT JOIN account_scores acs
+                            ON acs.proxy_wallet = lt.proxy_wallet""",
+                    tuple(params) + (limit, offset),
+                ).fetchall()
             items = [dict(r) for r in item_rows]
             wallets = [str(item.get("proxy_wallet") or "").lower() for item in items if item.get("proxy_wallet")]
             followed_wallets = set()

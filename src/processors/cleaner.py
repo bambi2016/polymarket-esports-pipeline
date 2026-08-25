@@ -137,19 +137,69 @@ class DataCleaner:
         return "", ""
 
     @staticmethod
+    def _first_non_empty(raw_data: Dict, keys: Sequence[str], default: Any = None) -> Any:
+        for key in keys:
+            value = raw_data.get(key)
+            if value not in (None, ""):
+                return value
+        return default
+
+    @staticmethod
+    def _extract_event_status(raw_event: Dict) -> str:
+        status = raw_event.get("status")
+        if status:
+            return str(status)
+        if raw_event.get("closed") is True:
+            return "ended"
+        if raw_event.get("active") is False:
+            return "inactive"
+        if raw_event.get("live") is True:
+            return "live"
+        return "pending"
+
+    @staticmethod
+    def _extract_event_tag_ids(raw_event: Dict) -> List[Any]:
+        tag_ids = raw_event.get("tag_ids")
+        if isinstance(tag_ids, list) and tag_ids:
+            return tag_ids
+
+        tags = raw_event.get("tags") or []
+        if not isinstance(tags, list):
+            return []
+
+        values = []
+        for tag in tags:
+            if isinstance(tag, dict):
+                value = tag.get("slug") or tag.get("id") or tag.get("tag_id")
+            else:
+                value = tag
+            if value not in (None, ""):
+                values.append(value)
+        return values
+
+    @staticmethod
     def clean_event(raw_event: Dict) -> Dict:
         """清洗赛事数据"""
+        start_time = DataCleaner._first_non_empty(
+            raw_event,
+            ("eventStartTime", "gameStartTime", "startTime", "startDate", "start_date", "start_time"),
+        )
+        end_time = DataCleaner._first_non_empty(
+            raw_event,
+            ("endDate", "endTime", "end_date", "end_time"),
+        )
+
         return {
             "event_id": raw_event.get("id", raw_event.get("event_id", "")),
             "slug": raw_event.get("slug", ""),
             "title": raw_event.get("title", ""),
             "game": DataCleaner._infer_game(raw_event),
-            "league": "",
-            "start_time": raw_event.get("start_date", raw_event.get("start_time")),
-            "end_time": raw_event.get("end_date"),
-            "status": raw_event.get("status", "pending"),
+            "league": raw_event.get("market_event_tag_slug", ""),
+            "start_time": start_time,
+            "end_time": end_time,
+            "status": DataCleaner._extract_event_status(raw_event),
             "teams": DataCleaner._extract_teams_from_raw(raw_event),
-            "tag_ids": raw_event.get("tag_ids", []),
+            "tag_ids": DataCleaner._extract_event_tag_ids(raw_event),
             "series_id": raw_event.get("series_id"),
             # ── Polymarket 热度与官方链接（Phase A 采集增强）──
             "volume": float(raw_event.get("volume", 0) or 0),
