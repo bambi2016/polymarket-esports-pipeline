@@ -309,6 +309,15 @@
         white-space: nowrap;
     }
     .holder-table td { vertical-align: middle; }
+    .holder-user-link {
+        color: #0f172a;
+        text-decoration: none;
+        font-weight: 500;
+    }
+    .holder-user-link:hover {
+        color: #0d6efd;
+        text-decoration: underline;
+    }
     .holder-roi-positive { color: #16a34a; font-weight: 700; }
     .holder-roi-negative { color: #dc2626; font-weight: 700; }
     .holder-wallet {
@@ -502,6 +511,26 @@ function shortMarketWallet(wallet) {
     const text = String(wallet || '');
     if (text.length <= 14) return text || '-';
     return text.slice(0, 6) + '...' + text.slice(-4);
+}
+
+function holderProfileUrl(holder) {
+    const wallet = String(holder?.wallet || '').trim();
+    const name = String(holder?.user_name || '').trim();
+    const isWalletFallback = /^0x[a-fA-F0-9]{4}\.\.\.[a-fA-F0-9]{4}$/.test(name) || /^0x[a-fA-F0-9]{40}$/.test(name);
+    if (name && name !== '-' && !isWalletFallback) {
+        return 'https://polymarket.com/zh/@' + encodeURIComponent(name);
+    }
+    if (wallet) {
+        return 'https://polymarket.com/zh/profile/' + encodeURIComponent(wallet);
+    }
+    return '';
+}
+
+function renderHolderUserLink(holder) {
+    const label = marketSafeText(holder?.user_name || '-');
+    const url = holderProfileUrl(holder);
+    if (!url) return label;
+    return `<a class="holder-user-link" href="${marketSafeText(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
 function renderHolderScoreCell(holder) {
@@ -804,7 +833,7 @@ function renderHolderAnalysisMarket(market) {
         const roiClass = Number.isFinite(roi) && roi > 0 ? 'holder-roi-positive' : (Number.isFinite(roi) ? 'holder-roi-negative' : '');
         const wallet = marketSafeText(holder.wallet || '');
         return `<tr>
-            <td>${marketSafeText(holder.user_name || '-')}</td>
+            <td>${renderHolderUserLink(holder)}</td>
             <td title="${wallet}">
                 <span class="holder-wallet-cell">
                     <span class="holder-wallet">${marketSafeText(shortMarketWallet(holder.wallet))}</span>

@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional
 
 from apscheduler.triggers.cron import CronTrigger
+from zoneinfo import ZoneInfo
 
 from webapp.settings import (
     FOLLOWED_POSITION_MONITOR_INTERVAL_MINS,
@@ -53,14 +54,6 @@ class ScheduledTaskManager:
         self._register_defaults()
 
     def _register_defaults(self):
-        self.register(ScheduledTask(
-            id="leaderboard_tracker_refresh",
-            name="热门跟单账号追踪刷新",
-            description="定时执行热门跟单账号追踪刷新，拉取最新榜单数据并在入库前发送最新插入账号提醒。",
-            default_cron="*/30 * * * *",
-            enabled=True,
-            runner=self._run_leaderboard_tracker_refresh,
-        ))
         self.register(ScheduledTask(
             id="leaderboard_tracker_daily_refresh",
             name="热门跟单账号追踪每日刷新",
@@ -400,7 +393,8 @@ class ScheduledTaskManager:
 
     @staticmethod
     def _compute_next_fire(cron_expr: str, now: Optional[datetime] = None) -> Optional[datetime]:
-        trigger = CronTrigger.from_crontab(cron_expr)
+        # 所有业务 cron 以北京时间解释，避免服务器时区影响 08:00 触发。
+        trigger = CronTrigger.from_crontab(cron_expr, timezone=ZoneInfo("Asia/Shanghai"))
         if now is None:
             now = datetime.now(trigger.timezone)
         elif trigger.timezone and now.tzinfo is None:

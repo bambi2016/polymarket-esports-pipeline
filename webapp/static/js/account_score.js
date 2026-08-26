@@ -38,8 +38,7 @@
         return Number.isFinite(n) ? n.toFixed(1) : '-';
     }
 
-    function levelClass(score, confidence) {
-        if (confidence != null && Number(confidence) < 45) return 'score-low';
+    function levelClass(score) {
         if (Number(score) >= 75) return 'score-high';
         if (Number(score) >= 55) return 'score-mid';
         return 'score-low';
@@ -66,7 +65,7 @@
         const result = state.scores.get(key) || scoreSummaryFromSaved(key, saved);
         if (!result) return '<span class="text-muted">-</span>';
         const score = result.score || {};
-        return `<button type="button" class="account-score-badge ${levelClass(score.expert_score, score.confidence)} border-0" title="查看评分详情" onclick="openAccountScoreDetail('${text(key)}')">${fmtScore(score.expert_score)}</button>`;
+        return `<button type="button" class="account-score-badge ${levelClass(score.expert_score)} border-0" title="查看评分详情" onclick="openAccountScoreDetail('${text(key)}')">${fmtScore(score.expert_score)}</button>`;
     }
 
     function metricRow(label, value) {
@@ -112,6 +111,8 @@
         const metrics = result.metrics || {};
         const score = result.score || {};
         const penalty = ((score.penalties || {}).max_profit_dependency) || {};
+        const lifetimeContext = score.lifetime_roi_context || {};
+        const roiTrend = score.roi_trend || {};
         const missing = score.missing_fields || [];
         const ratio = penalty.ratio == null ? '-' : fmtPercent(penalty.ratio);
         return `
@@ -155,8 +156,14 @@
                 ${metricRow('核心中位数金额', fmtMoney(metrics.core_median_amount))}
                 ${metricRow('被关注量', metrics.follower_count == null ? '数据不足' : fmtInt(metrics.follower_count))}
                 ${metricRow('用户创建事件', metrics.created_events == null ? '数据不足' : fmtInt(metrics.created_events))}
+                ${metricRow('ROI趋势', text(roiTrend.direction || '数据不足'))}
+                ${metricRow('最近30条趋势分', roiTrend.recent_30_score == null ? '数据不足' : fmtScore(roiTrend.recent_30_score))}
+                ${metricRow('最近60条趋势分', roiTrend.recent_60_score == null ? '数据不足' : fmtScore(roiTrend.recent_60_score))}
                 ${metricRow('综合波动率', score.volatility && score.volatility.combined != null ? fmtPercent(score.volatility.combined) : '数据不足')}
+                ${metricRow('波动稳定性分', score.volatility && score.volatility.stability_score != null ? fmtScore(score.volatility.stability_score) : '数据不足')}
             </div>
+
+            ${lifetimeContext.message ? `<div class="alert ${lifetimeContext.negative_lifetime_exception ? 'alert-warning' : 'alert-danger'} py-2 mb-2">${text(lifetimeContext.message)}</div>` : ''}
 
             <div class="account-score-section-title">维度得分</div>
             <div class="account-score-dimensions">${dimensionCards(score)}</div>

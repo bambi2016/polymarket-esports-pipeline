@@ -69,6 +69,69 @@ def _inverse_score(value: float, good: float, bad: float) -> float:
     return _clamp((bad - value) / (bad - good) * 100.0)
 
 
+def _active_positions_score(count: int) -> float:
+    """生效持仓数量控制评分：1-5 个最高，超过 20 个快速降分。"""
+    count = max(0, int(count or 0))
+    if count <= 0:
+        return 0.0
+    if count <= 5:
+        return 100.0
+    if count <= 10:
+        return 100.0 - (count - 5) * 5.0
+    if count <= 15:
+        return 75.0 - (count - 10) * 7.0
+    if count <= 20:
+        return 40.0 - (count - 15) * 4.0
+    return _clamp(20.0 - (count - 20) * 8.0)
+
+
+def _lifetime_roi_score(
+    all_roi: float,
+    month_roi: Optional[float] = None,
+    week_roi: Optional[float] = None,
+    stability_score: Optional[float] = None,
+    trend_score: Optional[float] = None,
+) -> float:
+    """生命周期 ROI 评分：亏损接近 0，3 倍以上拉满。
+
+    生命周期 ROI 为负时，只有近期 ROI、趋势和稳定性同时足够好，
+    才保留少量恢复分，避免短期反弹掩盖长期亏损。
+    """
+    all_roi = _to_float(all_roi)
+    if all_roi < 0:
+        month_roi = _to_float(month_roi, default=-1.0)
+        week_roi = _to_float(week_roi, default=-1.0)
+        stability = _to_float(stability_score, default=0.0)
+        trend = _to_float(trend_score, default=0.0)
+        if month_roi >= 0.5 and week_roi >= 0.3 and stability >= 70 and trend >= 70:
+            recent_strength = min(1.0, max(0.0, (month_roi - 0.5) / 1.0))
+            return _clamp(10.0 + recent_strength * 8.0 + (stability - 70.0) * 0.15 + (trend - 70.0) * 0.15, 0.0, 25.0)
+        return 0.0
+    if all_roi == 0:
+        return 0.0
+    if all_roi <= 0.5:
+        return _clamp((all_roi / 0.5) * 20.0)
+    if all_roi <= 1.0:
+        return 20.0 + (all_roi - 0.5) / 0.5 * 35.0
+    if all_roi <= 3.0:
+        return 55.0 + (all_roi - 1.0) / 2.0 * 45.0
+    return 100.0
+
+
+def _follower_count_score(count: int) -> float:
+    """被关注量评分：越少越好，2000 以上快速降分。"""
+    count = max(0, int(count or 0))
+    if count <= 100:
+        return 100.0
+    if count <= 500:
+        return 100.0 - (count - 100) * 0.025
+    if count <= 1000:
+        return 90.0 - (count - 500) * 0.04
+    if count <= 2000:
+        return 70.0 - (count - 1000) * 0.055
+    return _clamp(15.0 - (count - 2000) * 0.03)
+
+
 def _position_buy_value(position: Dict[str, Any]) -> float:
     return _to_float(position.get("totalBought")) * _to_float(position.get("avgPrice"))
 
@@ -151,6 +214,79 @@ def _volatility(values: List[float]) -> Optional[float]:
     if avg_abs <= 0:
         return 0.0
     return pstdev(clean) / avg_abs
+
+
+def _extract_roi_history_values(history: List[Dict[str, Any]]) -> List[float]:
+    """按时间正序提取历史全部 ROI，忽略缺失值。"""
+    rows = [row for row in (history or []) if isinstance(row, dict)]
+    rows.sort(key=lambda row: str(row.get("data_date") or row.get("created_at") or ""))
+    values = []
+    for row in rows:
+        raw = row.get("all_roi")
+        if raw is None or raw == "":
+            continue
+        try:
+            values.append(float(raw))
+        except (TypeError, ValueError):
+            continue
+    return values
+
+
+def _single_roi_trend_score(values: List[float]) -> Optional[float]:
+    """评估一段 ROI 是否持续、平滑上升。"""
+    if len(values) < 3:
+        return None
+    deltas = [values[idx] - values[idx - 1] for idx in range(1, len(values))]
+    if not deltas:
+        return None
+    positive_ratio = sum(delta > 1e-9 for delta in deltas) / len(deltas)
+    negative_ratio = sum(delta < -1e-9 for delta in deltas) / len(deltas)
+    net_change = values[-1] - values[0]
+    scale = max(0.25, max(abs(value) for value in values))
+    normalized_change = net_change / scale
+
+    if net_change > 0 and positive_ratio >= 0.75:
+        return _clamp(88.0 + min(12.0, normalized_change * 30.0))
+    if net_change > 0 and positive_ratio >= 0.55:
+        return _clamp(60.0 + positive_ratio * 25.0 + max(0.0, normalized_change) * 20.0)
+    if net_change < 0 and negative_ratio >= 0.75:
+        return _clamp(15.0 - min(15.0, abs(normalized_change) * 20.0))
+    if net_change < 0:
+        return _clamp(42.0 - negative_ratio * 25.0 - min(15.0, abs(normalized_change) * 15.0))
+    return _clamp(45.0 + (positive_ratio - negative_ratio) * 20.0)
+
+
+def _roi_trend_analysis(history: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """返回最近 30/60 条 ROI 的趋势评分和可解释统计。"""
+    values = _extract_roi_history_values(history)
+    recent_30 = values[-30:]
+    recent_60 = values[-60:]
+    score_30 = _single_roi_trend_score(recent_30)
+    score_60 = _single_roi_trend_score(recent_60)
+    scores = [score for score in (score_30, score_60) if score is not None]
+    score = None if not scores else (score_30 * 0.65 + score_60 * 0.35 if score_30 is not None and score_60 is not None else scores[0])
+    recent = recent_30 if len(recent_30) >= 3 else recent_60
+    direction = "数据不足"
+    if len(recent) >= 3:
+        delta = recent[-1] - recent[0]
+        if delta > 1e-9 and score is not None and score >= 65:
+            direction = "稳定上升"
+        elif delta < -1e-9 and score is not None and score < 45:
+            direction = "回落"
+        else:
+            direction = "震荡"
+    deltas = [recent[idx] - recent[idx - 1] for idx in range(1, len(recent))]
+    return {
+        "score": None if score is None else round(_clamp(score), 2),
+        "recent_30_score": None if score_30 is None else round(score_30, 2),
+        "recent_60_score": None if score_60 is None else round(score_60, 2),
+        "sample_count": len(values),
+        "recent_count": len(recent),
+        "positive_steps": sum(delta > 1e-9 for delta in deltas),
+        "negative_steps": sum(delta < -1e-9 for delta in deltas),
+        "direction": direction,
+        "net_change": round(recent[-1] - recent[0], 6) if len(recent) >= 2 else None,
+    }
 
 
 def _max_profit_dependency_penalty(max_profit: float, total_profit: float) -> Dict[str, Any]:
@@ -281,7 +417,6 @@ def _build_metrics(wallet: str,
     metrics["position_value_history"] = _fetch_followed_position_history(wallet)
     metrics["roi_history"] = _fetch_tracker_roi_history(wallet)
     _attach_local_pnl_metrics(metrics, wallet, db)
-    metrics["follower_count"] = None
     metrics["created_events"] = None
     return metrics
 
@@ -326,13 +461,27 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
     pnl_volatility = _volatility(pnl_changes)
     volatility_candidates = [v for v in (roi_volatility, position_volatility, pnl_volatility) if v is not None]
     combined_volatility = sum(volatility_candidates) / len(volatility_candidates) if volatility_candidates else None
+    volatility_stability_score = (
+        _inverse_score(combined_volatility, 0.12, 0.85)
+        if combined_volatility is not None
+        else None
+    )
+    roi_trend = _roi_trend_analysis(roi_history)
+    roi_trend_score = roi_trend.get("score")
+    lifetime_score = _lifetime_roi_score(
+        all_roi,
+        month_roi=month_roi,
+        week_roi=week_roi,
+        stability_score=volatility_stability_score,
+        trend_score=roi_trend_score,
+    )
 
     metric_defs = [
-        ("lifetime_roi", "生命周期ROI", _linear_score(all_roi, -0.20, 0.45), 18, all_roi != 0),
+        ("lifetime_roi", "生命周期ROI", lifetime_score, 18, all_roi != 0),
         ("month_roi", "月ROI", _linear_score(month_roi, -0.15, 0.35), 12, month_roi != 0),
         ("week_roi", "周ROI", _linear_score(week_roi, -0.12, 0.28), 10, week_roi != 0),
         ("day_roi", "日ROI", _linear_score(day_roi, -0.10, 0.20), 5, day_roi != 0),
-        ("active_positions", "生效中持仓", _linear_score(active_positions, 0, 20), 6, active_positions > 0),
+        ("active_positions", "生效持仓控制", _active_positions_score(active_positions), 6, active_positions > 0),
         ("closed_positions", "已结束持仓", _linear_score(_to_float(closed_positions), 0, 40), 5, closed_positions is not None),
         ("position_value", "持仓价值", _log_score(position_value, 50000), 8, position_value > 0),
         ("max_profit", "最高盈利", _log_score(max_profit, 50000), 5, max_profit > 0),
@@ -340,9 +489,10 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
         ("total_profit", "总盈利", _log_score(total_profit, 150000), 8, total_profit != 0),
         ("max_trade_amount", "近100笔最大金额", _log_score(max_trade_amount, 50000), 4, max_trade_amount > 0),
         ("core_median_amount", "核心中位数金额", _log_score(core_median_amount, 8000), 4, core_median_amount > 0),
-        ("follower_count", "被关注量", 50, 4, follower_count is not None),
+        ("follower_count", "被关注量", _follower_count_score(_to_int(follower_count)), 12, follower_count is not None),
         ("created_events", "用户创建事件", 50, 3, created_events is not None),
-        ("volatility", "波动率稳定性", _inverse_score(combined_volatility or 0, 0.12, 0.85), 3, combined_volatility is not None),
+        ("roi_trend", "ROI趋势", roi_trend_score or 0, 7, roi_trend_score is not None),
+        ("volatility", "波动率稳定性", volatility_stability_score or 0, 7, volatility_stability_score is not None),
     ]
 
     weighted = 0.0
@@ -367,7 +517,20 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
     base_score = weighted / available_weight if available_weight else 0.0
     penalty = _max_profit_dependency_penalty(max_profit, total_profit)
     expert_score = _clamp(base_score - _to_float(penalty.get("deduction")))
-    hidden_degree_score = 50.0 if follower_count is None else _inverse_score(_to_float(follower_count), 30, 3000)
+    negative_lifetime_exception = (
+        all_roi < 0
+        and month_roi >= 0.5
+        and week_roi >= 0.3
+        and volatility_stability_score is not None
+        and volatility_stability_score >= 70
+        and roi_trend_score is not None
+        and roi_trend_score >= 70
+    )
+    if all_roi < 0:
+        # 长期亏损默认只保留很低的观察分；近期表现和稳定趋势同时成立时放宽，
+        # 但仍限制上限，避免短期反弹掩盖生命周期亏损。
+        expert_score = min(expert_score, 45.0 if negative_lifetime_exception else 15.0)
+    hidden_degree_score = 50.0 if follower_count is None else _follower_count_score(_to_int(follower_count))
     hidden_master_score = _clamp(expert_score * 0.7 + hidden_degree_score * 0.3)
     confidence = _clamp(available_weight / total_weight * 100.0 if total_weight else 0.0)
 
@@ -380,11 +543,27 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
         "dimension_scores": dimension_scores,
         "penalties": {"max_profit_dependency": penalty},
         "missing_fields": missing_fields,
+        "lifetime_roi_context": {
+            "negative_lifetime_exception": negative_lifetime_exception,
+            "message": (
+                "生命周期ROI为负，但近期ROI、趋势和波动稳定性较好，保留有限观察分"
+                if negative_lifetime_exception
+                else "生命周期ROI为负，持续盈利能力不足，评分设置低上限"
+                if all_roi < 0
+                else ""
+            ),
+        },
+        "roi_trend": roi_trend,
         "volatility": {
             "roi": None if roi_volatility is None else round(roi_volatility, 4),
             "position_value": None if position_volatility is None else round(position_volatility, 4),
             "pnl_curve": None if pnl_volatility is None else round(pnl_volatility, 4),
             "combined": None if combined_volatility is None else round(combined_volatility, 4),
+            "stability_score": (
+                None
+                if volatility_stability_score is None
+                else round(volatility_stability_score, 2)
+            ),
         },
     }
 

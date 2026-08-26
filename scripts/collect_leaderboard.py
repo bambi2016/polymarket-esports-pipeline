@@ -34,12 +34,14 @@ GAMMA_API = "https://gamma-api.polymarket.com"
 # 持仓接口
 # 用途：查询指定账户当前未平仓头寸、持仓份额、标的、盈亏、仓位价值
 POSITIONS_API = "https://data-api.polymarket.com/positions"
+# 账号统计接口：按需求分别使用 traded 与 public-profile，不混用旧 user-stats 聚合接口
+TRADED_API = "https://data-api.polymarket.com/traded"
+PUBLIC_PROFILE_API = "https://gamma-api.polymarket.com/public-profile"
 REQUESTS_TIMEOUT = 30
 PAGE_SIZE = 20
 MIN_ROI = 0.03  # 最小 ROI 3%
 ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
 ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交易记录）
-USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"  # 用户统计（总预测数/最大盈利/浏览量/加入时间）
 PERIOD_TAG_LABELS = {"day": "日排行", "week": "周排行", "month": "月排行"}
 PROFILE_PAGE_BASE = "https://polymarket.com/zh/@{}"
 LATEST_INSERT_ALERT_SUBJECT = "polymarket热门追踪账号，请跟进"
@@ -361,10 +363,26 @@ def _fetch_active_positions(proxy_wallet: str) -> List[Dict]:
     return sorted(positions, key=_position_buy_value, reverse=True)
 
 
-def _compute_active_positions(proxy_wallet: str) -> int:
-    """计算生效持仓数（==50 表示被 limit 截断，实际 >=50）"""
+def _fetch_position_stats(proxy_wallet: str) -> Dict[str, float]:
+    """通过 positions 接口获取持仓数量与当前总价值。"""
     positions = _fetch_active_positions(proxy_wallet)
-    return len(positions)
+    total_value = 0.0
+    for position in positions:
+        try:
+            total_value += float(
+                position.get("currentValue")
+                or position.get("current_value")
+                or position.get("value")
+                or 0
+            )
+        except (TypeError, ValueError):
+            continue
+    return {"active_positions": len(positions), "position_value": round(total_value, 2)}
+
+
+def _compute_active_positions(proxy_wallet: str) -> int:
+    """计算生效持仓数（==50 表示被 limit 截断，实际 >=50）。"""
+    return int(_fetch_position_stats(proxy_wallet)["active_positions"])
 
 
 def _parse_usd_amount(amount: str, suffix: str = "") -> float:
@@ -417,38 +435,48 @@ def _fetch_position_value(user_name: str, retries: int = 2) -> float:
 
 
 def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
-    """通过 user-stats 接口获取用户统计
-
-    返回字段：
-        trades: 总预测数
-        largestWin: 历史单笔最大盈利
-        views: 首页被浏览量
-        joinDate: 加入时间
-    """
+    """分别调用 traded 与 public-profile，返回总预测数、加入时间和浏览量。"""
+    result = {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
     for attempt in range(1, retries + 1):
         try:
-            resp = requests.get(
-                USER_STATS_API,
-                params={"proxyAddress": proxy_wallet},
-                timeout=REQUESTS_TIMEOUT,
+            traded = requests.get(
+                TRADED_API, params={"user": proxy_wallet}, timeout=REQUESTS_TIMEOUT
             )
-            resp.raise_for_status()
-            data = resp.json()
-            if isinstance(data, dict):
-                return {
-                    "trades": int(data.get("trades", 0) or 0),
-                    "largest_win": float(data.get("largestWin", 0) or 0),
-                    "profile_views": int(data.get("views", 0) or 0),
-                    "join_time": data.get("joinDate", "") or "",
-                }
-            return {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
+            traded.raise_for_status()
+            payload = traded.json()
+            if isinstance(payload, (int, float)):
+                result["trades"] = int(payload)
+            elif isinstance(payload, dict):
+                value = payload.get("traded") or payload.get("count") or payload.get("total") or payload.get("trades")
+                if value is not None:
+                    result["trades"] = int(value or 0)
+            elif isinstance(payload, list):
+                result["trades"] = len(payload)
+            break
         except Exception as e:
             if attempt < retries:
                 time.sleep(1.0 * attempt)
-                continue
-            print(f"  [ERROR] 拉取用户统计失败 {proxy_wallet}: {e}")
-            return {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
-    return {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
+            else:
+                print(f"  [ERROR] 拉取 traded 失败 {proxy_wallet}: {e}")
+
+    for attempt in range(1, retries + 1):
+        try:
+            profile = requests.get(
+                PUBLIC_PROFILE_API, params={"address": proxy_wallet}, timeout=REQUESTS_TIMEOUT
+            )
+            profile.raise_for_status()
+            data = profile.json()
+            if isinstance(data, dict):
+                result["profile_views"] = int(data.get("views", data.get("profileViews", 0)) or 0)
+                result["join_time"] = data.get("createdAt", data.get("created_at", "")) or ""
+                result["largest_win"] = float(data.get("largestWin", 0) or 0)
+            break
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(1.0 * attempt)
+            else:
+                print(f"  [ERROR] 拉取 public-profile 失败 {proxy_wallet}: {e}")
+    return result
 
 
 def _fetch_activity_data(proxy_wallet: str, retries: int = 2) -> List[Dict]:
@@ -582,8 +610,9 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     entry["join_time"] = stats["join_time"]
 
     # 3. 生效持仓
-    entry["active_positions"] = _compute_active_positions(wallet)
-    entry["position_value"] = _fetch_position_value(entry.get("user_name", ""))
+    position_stats = _fetch_position_stats(wallet)
+    entry["active_positions"] = position_stats["active_positions"]
+    entry["position_value"] = position_stats["position_value"]
 
     # 4. 总盈利 = 全部 PNL
     entry["total_profit"] = entry.get("all_pnl", 0)
@@ -754,9 +783,10 @@ def run_collect(
         entry["max_profit"] = stats["largest_win"]
         entry["profile_views"] = stats["profile_views"]
         entry["join_time"] = stats["join_time"]
-        # 生效持仓（API 原生过滤，limit=50）
-        entry["active_positions"] = _compute_active_positions(wallet)
-        entry["position_value"] = _fetch_position_value(entry.get("user_name", ""))
+        # 持仓统计（positions 接口，API 原生过滤，limit=50）
+        position_stats = _fetch_position_stats(wallet)
+        entry["active_positions"] = position_stats["active_positions"]
+        entry["position_value"] = position_stats["position_value"]
         # 总盈利使用全部 PNL
         entry["total_profit"] = entry.get("all_pnl", 0)
         # 活动数据（最近 100 笔 BUY 交易）
