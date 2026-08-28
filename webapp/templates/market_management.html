@@ -31,6 +31,30 @@
     }
     .market-title { font-size: 1rem; font-weight: 700; color: #1f2937; }
     .market-subtle { color: #64748b; font-size: 0.78rem; }
+    .market-url-query {
+        display: grid;
+        grid-template-columns: minmax(260px, 1fr) auto;
+        gap: 0.55rem;
+        padding: 0.78rem 1rem;
+        background: #fbfdff;
+        border-bottom: 1px solid #e9eef5;
+    }
+    .market-url-query .form-control {
+        height: 32px;
+        min-height: 32px;
+        font-size: 0.8rem;
+    }
+    .market-url-query .btn {
+        height: 32px;
+        padding: 0.24rem 0.75rem;
+        font-size: 0.8rem;
+        white-space: nowrap;
+    }
+    .market-import-msg {
+        grid-column: 1 / -1;
+        font-size: 0.78rem;
+        min-height: 1rem;
+    }
     .market-config-tags {
         max-width: 520px;
         color: #64748b;
@@ -370,6 +394,18 @@
             </div>
         </div>
 
+        <div class="market-url-query">
+            <input type="text"
+                   class="form-control form-control-sm"
+                   id="marketUrlInput"
+                   placeholder="输入 Polymarket 事件 URL 或 slug"
+                   onkeydown="if(event.key==='Enter') importMarketByUrl()">
+            <button type="button" class="btn btn-sm btn-outline-primary" id="marketImportBtn" onclick="importMarketByUrl()">
+                <i class="bi bi-search me-1"></i>查询事件
+            </button>
+            <div class="market-import-msg text-muted" id="marketImportMsg"></div>
+        </div>
+
         <div class="alert alert-danger d-none m-3 py-2" id="marketError"></div>
         <div class="market-loading" id="marketLoading">加载中...</div>
         <div class="market-empty d-none" id="marketEmpty">暂无符合范围的事件</div>
@@ -487,6 +523,13 @@ function formatDurationCN(ms) {
     return `${minutes}分 ${secs}秒`;
 }
 
+function toDateTimeLocalInput(date) {
+    const d = date instanceof Date ? date : new Date(date);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = value => String(value).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function formatMarketVolume(value) {
     const n = parseFloat(value);
     if (!Number.isFinite(n)) return '-';
@@ -511,6 +554,26 @@ function shortMarketWallet(wallet) {
     const text = String(wallet || '');
     if (text.length <= 14) return text || '-';
     return text.slice(0, 6) + '...' + text.slice(-4);
+}
+
+function extractMarketSlugFromInput(value) {
+    let text = String(value || '').trim().replace(/^[<\[\("']+|[>\]\)"']+$/g, '');
+    if (!text) return '';
+    const embedded = text.match(/https?:\/\/[^\s\])>"']+/i);
+    if (embedded) text = embedded[0];
+    try {
+        if (/^https?:\/\//i.test(text)) {
+            const url = new URL(text);
+            const parts = url.pathname.split('/').map(part => decodeURIComponent(part).trim()).filter(Boolean);
+            for (let i = parts.length - 1; i >= 0; i -= 1) {
+                if (!['zh', 'event', 'events', 'sports', 'esports'].includes(parts[i])) return parts[i];
+            }
+            return '';
+        }
+    } catch (e) {
+        return '';
+    }
+    return text.replace(/[?#].*$/, '').replace(/^\/+|\/+$/g, '');
 }
 
 function holderProfileUrl(holder) {
@@ -618,6 +681,24 @@ function setMarketLoading(loading) {
     btn.innerHTML = loading
         ? '<span class="spinner-border spinner-border-sm"></span> 加载中'
         : '<i class="bi bi-arrow-clockwise me-1"></i>刷新';
+}
+
+function setMarketImportLoading(loading) {
+    const btn = document.getElementById('marketImportBtn');
+    const input = document.getElementById('marketUrlInput');
+    if (!btn || !input) return;
+    btn.disabled = loading;
+    input.disabled = loading;
+    btn.innerHTML = loading
+        ? '<span class="spinner-border spinner-border-sm"></span> 查询中'
+        : '<i class="bi bi-search me-1"></i>查询事件';
+}
+
+function setMarketImportMessage(text, type = 'muted') {
+    const box = document.getElementById('marketImportMsg');
+    if (!box) return;
+    box.className = 'market-import-msg text-' + type;
+    box.textContent = text || '';
 }
 
 function marketQueryParams() {
@@ -984,6 +1065,48 @@ async function loadMarketEvents(resetPage = false) {
         errorBox.classList.remove('d-none');
     } finally {
         setMarketLoading(false);
+    }
+}
+
+async function importMarketByUrl() {
+    const input = document.getElementById('marketUrlInput');
+    const value = input.value.trim();
+    const slug = extractMarketSlugFromInput(value);
+    if (!slug) {
+        setMarketImportMessage('请输入有效的 Polymarket 事件 URL 或 slug', 'danger');
+        input.focus();
+        return;
+    }
+    setMarketImportLoading(true);
+    setMarketImportMessage('正在查询事件...', 'muted');
+    try {
+        const resp = await fetch('/api/market-management/import-url', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: value }),
+        });
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '查询事件失败');
+        const eventItem = result.data?.event || {};
+        const foundSlug = eventItem.slug || slug;
+        document.getElementById('marketKeyword').value = foundSlug;
+        document.getElementById('marketStatus').value = '';
+        if (eventItem.start_time_ts) {
+            const startMs = Number(eventItem.start_time_ts) * 1000;
+            const after = new Date(startMs - 24 * 3600 * 1000);
+            const before = new Date(startMs + 24 * 3600 * 1000);
+            document.getElementById('marketStartAfter').value = toDateTimeLocalInput(after);
+            document.getElementById('marketStartBefore').value = toDateTimeLocalInput(before);
+        }
+        marketSortBy = 'volume';
+        marketSortDir = 'desc';
+        updateMarketSortIcons();
+        setMarketImportMessage((result.msg || '查询成功') + `：${eventItem.title || foundSlug}`, 'success');
+        await loadMarketEvents(true);
+    } catch (e) {
+        setMarketImportMessage('查询事件失败：' + e.message, 'danger');
+    } finally {
+        setMarketImportLoading(false);
     }
 }
 

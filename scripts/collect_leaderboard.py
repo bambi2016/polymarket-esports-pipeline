@@ -9,7 +9,7 @@ Polymarket 热门跟单账号追踪 数据采集脚本
 2. 将三个周期的筛选结果以 proxyWallet 去重聚合
 3. 对每个候选用户，通过带 user 参数的 leaderboard 接口补全其他周期的数据
    - 即：日排名筛选出的用户，补全周/月/全部ROI；周筛选出的补全日/月/全部ROI，等
-4. 拉取用户统计（user-stats 接口：total_predictions/max_profit/views/joinDate）、持仓统计（positions 接口）、活动数据（activity 接口）
+4. 拉取 traded（total_predictions）、positions（持仓统计）、public-profile（createdAt/profile views）接口数据
 5. 写入数据库时对已有账号更新、对新增账号插入，并标记入选来源/最新插入标签
 """
 
@@ -566,7 +566,7 @@ def _compute_core_median_amount(activities: List[Dict]) -> float:
 def collect_single_account(wallet: str) -> Optional[Dict]:
     """查询单个账号的完整数据（数据库中不存在时调用）
 
-    流程：拉取日/周/月/全部四个周期的排行数据 → user-stats → 生效持仓 → 活动数据
+    流程：拉取日/周/月/全部四个周期的排行数据 → traded/public-profile → 生效持仓 → 活动数据
 
     返回：完整的 entry 字典（含 data_date），失败返回 None
     """
@@ -673,9 +673,9 @@ def _refresh_pnl_and_score_entries(db, entries: List[Dict]) -> Dict[str, int]:
 
 def run_collect(
     db=None,
-    top_n_day: int = 150,
-    top_n_week: int = 20,
-    top_n_month: int = 50,
+    top_n_day: int = 40,
+    top_n_week: int = 100,
+    top_n_month: int = 150,
 ) -> Dict:
     """执行采集流程
 
@@ -777,7 +777,7 @@ def run_collect(
     print(f"\n[3/3] 拉取用户统计、持仓、活动数据 & 写入数据库...")
     for entry in final_users:
         wallet = entry["proxy_wallet"]
-        # 用户统计（user-stats 接口，统一拉取总预测数/最大盈利/浏览量/加入时间）
+        # traded + public-profile：拉取总预测数、加入时间和浏览量
         stats = _fetch_user_stats(wallet)
         entry["total_predictions"] = stats["trades"]
         entry["max_profit"] = stats["largest_win"]
@@ -855,7 +855,7 @@ def run_collect(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Polymarket 跟单账号追踪数据采集")
-    parser.add_argument("--top-n-day", type=int, default=150, help="日排名查询前多少个用户")
+    parser.add_argument("--top-n-day", type=int, default=40, help="日排名查询前多少个用户")
     parser.add_argument("--top-n-week", type=int, default=100, help="星期排名查询前多少个用户")
     parser.add_argument("--top-n-month", type=int, default=150, help="月排名查询前多少个用户")
     args = parser.parse_args()

@@ -233,7 +233,7 @@ class Database:
         cursor.execute("""
             CREATE TABLE IF NOT EXISTS leaderboard_trackers (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                proxy_wallet TEXT NOT NULL UNIQUE,
+                proxy_wallet TEXT NOT NULL,
                 user_name TEXT,
                 x_username TEXT DEFAULT '',
                 verified_badge INTEGER DEFAULT 0,
@@ -265,6 +265,62 @@ class Database:
                 UNIQUE(proxy_wallet, data_date)
             )
         """)
+
+        # 旧版本曾为 proxy_wallet 单独建立 UNIQUE 约束，会导致同一账号无法保存不同日期的历史快照。
+        # 若检测到该约束，重建表并保留已有字段数据，改为 (proxy_wallet, data_date) 联合唯一。
+        cursor.execute("PRAGMA index_list(leaderboard_trackers)")
+        tracker_indexes = cursor.fetchall()
+        has_wallet_only_unique = False
+        for index_row in tracker_indexes:
+            index_name = index_row[1]
+            is_unique = bool(index_row[2])
+            cursor.execute(f"PRAGMA index_info({index_name})")
+            index_columns = [row[2] for row in cursor.fetchall()]
+            if is_unique and index_columns == ["proxy_wallet"]:
+                has_wallet_only_unique = True
+                break
+        if has_wallet_only_unique:
+            cursor.execute("ALTER TABLE leaderboard_trackers RENAME TO leaderboard_trackers_legacy")
+            cursor.execute("""
+                CREATE TABLE leaderboard_trackers (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    proxy_wallet TEXT NOT NULL,
+                    user_name TEXT,
+                    x_username TEXT DEFAULT '',
+                    verified_badge INTEGER DEFAULT 0,
+                    profile_image TEXT DEFAULT '',
+                    total_predictions INTEGER DEFAULT 0,
+                    active_positions INTEGER DEFAULT 0,
+                    max_profit REAL DEFAULT 0,
+                    total_profit REAL DEFAULT 0,
+                    day_vol REAL DEFAULT 0, day_pnl REAL DEFAULT 0, day_roi REAL DEFAULT 0,
+                    week_vol REAL DEFAULT 0, week_pnl REAL DEFAULT 0, week_roi REAL DEFAULT 0,
+                    month_vol REAL DEFAULT 0, month_pnl REAL DEFAULT 0, month_roi REAL DEFAULT 0,
+                    all_vol REAL DEFAULT 0, all_pnl REAL DEFAULT 0, all_roi REAL DEFAULT 0,
+                    join_time TEXT DEFAULT '', profile_views INTEGER DEFAULT 0,
+                    position_value REAL DEFAULT 0, max_trade_amount REAL DEFAULT 0,
+                    core_median_amount REAL DEFAULT 0, tracker_tags TEXT DEFAULT '',
+                    data_date TEXT NOT NULL, created_at TEXT DEFAULT (datetime('now')),
+                    UNIQUE(proxy_wallet, data_date)
+                )
+            """)
+            cursor.execute("PRAGMA table_info(leaderboard_trackers_legacy)")
+            legacy_columns = {row[1] for row in cursor.fetchall()}
+            target_columns = [
+                "id", "proxy_wallet", "user_name", "x_username", "verified_badge", "profile_image",
+                "total_predictions", "active_positions", "max_profit", "total_profit",
+                "day_vol", "day_pnl", "day_roi", "week_vol", "week_pnl", "week_roi",
+                "month_vol", "month_pnl", "month_roi", "all_vol", "all_pnl", "all_roi",
+                "join_time", "profile_views", "position_value", "max_trade_amount",
+                "core_median_amount", "tracker_tags", "data_date", "created_at",
+            ]
+            copied_columns = [column for column in target_columns if column in legacy_columns]
+            column_sql = ", ".join(copied_columns)
+            cursor.execute(
+                f"INSERT OR IGNORE INTO leaderboard_trackers ({column_sql}) "
+                f"SELECT {column_sql} FROM leaderboard_trackers_legacy"
+            )
+            cursor.execute("DROP TABLE leaderboard_trackers_legacy")
 
         # 兼容旧库：为 leaderboard_trackers 补充新增的热度字段列
         # 该表可能已存在（早期版本），需补列
@@ -1490,7 +1546,7 @@ class Database:
                     :max_trade_amount, :core_median_amount, :tracker_tags,
                     :data_date, :created_at
                 )
-                ON CONFLICT(proxy_wallet) DO UPDATE SET
+                ON CONFLICT(proxy_wallet, data_date) DO UPDATE SET
                     user_name=excluded.user_name,
                     x_username=excluded.x_username,
                     verified_badge=excluded.verified_badge,

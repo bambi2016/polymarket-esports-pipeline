@@ -117,9 +117,9 @@ class ScheduledTaskManager:
         from webapp.routers.leaderboard_tracker import run_leaderboard_tracker_refresh_once
 
         result = run_leaderboard_tracker_refresh_once(
-            top_n_day=150,
-            top_n_week=20,
-            top_n_month=20,
+            top_n_day=40,
+            top_n_week=100,
+            top_n_month=150,
         )
         if result.get("status") == "busy":
             return result

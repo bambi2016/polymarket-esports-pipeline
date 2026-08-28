@@ -1,6 +1,7 @@
 """市场管理页面与 API。"""
 
 import json
+import re
 import threading
 import traceback
 import uuid
@@ -9,7 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 import requests
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
 
 from src.utils.config import config
@@ -150,6 +151,59 @@ def _gamma_get_event_by_slug(slug: str) -> Dict[str, Any]:
     resp.raise_for_status()
     data = resp.json()
     return data if isinstance(data, dict) else {}
+
+
+def _extract_slug_from_url_or_text(value: str) -> str:
+    """支持完整 Polymarket URL 或直接输入 slug。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    embedded_url = re.search(r"https?://[^\s\])>\"']+", text)
+    if embedded_url:
+        text = embedded_url.group(0)
+    text = text.strip(" \t\r\n<>[]()\"'")
+    if text.startswith("http://") or text.startswith("https://"):
+        from urllib.parse import unquote, urlparse
+
+        parsed = urlparse(text)
+        parts = [unquote(part).strip() for part in parsed.path.split("/") if part.strip()]
+        for part in reversed(parts):
+            if part not in {"zh", "event", "events", "sports", "esports"}:
+                return part
+        return ""
+    return re.sub(r"[?#].*$", "", text).strip().strip("/")
+
+
+def _save_market_event_from_gamma_slug(slug: str) -> Tuple[Dict[str, Any], str]:
+    """按 slug 查本地；本地不存在时从 Gamma 拉取并保存。"""
+    slug = _extract_slug_from_url_or_text(slug)
+    if not slug:
+        raise ValueError("未识别到事件 slug")
+
+    db = Database()
+    event = db.get_market_event(slug=slug)
+    if event:
+        return event, "local"
+
+    from webapp.jobs.market_events import _normalize_event
+
+    raw_event = _gamma_get_event_by_slug(slug)
+    if not raw_event:
+        raise ValueError("Polymarket 未返回事件信息")
+
+    source_tags = []
+    for tag in raw_event.get("tags") or []:
+        if isinstance(tag, dict):
+            tag_slug = str(tag.get("slug") or "").strip()
+            if tag_slug:
+                source_tags.append(tag_slug)
+    cleaned = _normalize_event(raw_event, source_tags)
+    if not cleaned.get("event_id"):
+        raise ValueError("事件缺少 event_id，无法保存")
+    if not db.insert_event(cleaned):
+        raise RuntimeError("事件保存失败")
+    saved = db.get_market_event(event_id=str(cleaned.get("event_id") or ""), slug=str(cleaned.get("slug") or slug)) or cleaned
+    return saved, "imported"
 
 
 def _extract_markets(raw: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -838,6 +892,37 @@ async def market_management_events(
                 "configured_tag_slugs": POLYMARKET_MARKET_EVENT_TAG_SLUGS,
             },
         }
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.post("/api/market-management/import-url", tags=["market_management"])
+async def market_management_import_url(payload: Dict[str, Any] = Body(...)):
+    """按 Polymarket URL 或 slug 查询事件；本地不存在则从 Gamma 拉取并保存。"""
+    try:
+        raw_value = str(payload.get("url") or payload.get("slug") or "").strip()
+        slug = _extract_slug_from_url_or_text(raw_value)
+        if not slug:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "请输入有效的 Polymarket 事件 URL 或 slug"})
+
+        event, source = _save_market_event_from_gamma_slug(slug)
+        return {
+            "code": 0,
+            "msg": "本地已存在" if source == "local" else "已从 Polymarket 查询并保存",
+            "data": {
+                "source": source,
+                "event": _normalize_event_item(event),
+            },
+        }
+    except requests.HTTPError as exc:
+        status = getattr(exc.response, "status_code", 500) or 500
+        if status == 404:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "Polymarket 未找到这个事件"})
+        traceback.print_exc()
+        return JSONResponse(status_code=502, content={"code": 1, "msg": f"查询 Polymarket 失败：{exc}"})
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": 1, "msg": str(exc)})
     except Exception as exc:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
