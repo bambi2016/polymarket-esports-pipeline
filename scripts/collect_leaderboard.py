@@ -746,16 +746,6 @@ def run_collect(
         else:
             print(f"  [{i+1}/{len(all_candidates)}] {uname}: 数据完整")
 
-    # ── 2.5 剔除总盈利 < 0 的用户 ──
-    before_filter = len(all_candidates)
-    all_candidates = {
-        wallet: entry
-        for wallet, entry in all_candidates.items()
-        if entry.get("all_pnl", 0) >= 0
-    }
-    after_filter = len(all_candidates)
-    print(f"\n  → 剔除 total_profit < 0 的用户: {before_filter} → {after_filter} 人（剔除 {before_filter - after_filter} 人）")
-
     # ── 3. 标记数据日期 ──
     existing_wallets = db.get_leaderboard_tracker_wallets() if db else set()
     latest_insert_wallets = db.get_leaderboard_tracker_latest_insert_wallets() if db else set()

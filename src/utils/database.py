@@ -1351,6 +1351,85 @@ class Database:
         finally:
             conn.close()
 
+    def insert_price_points_unique(self, points: List[Dict[str, Any]]) -> Dict[str, int]:
+        """批量写入价格历史，按 market_id + token_id + timestamp 去重。"""
+        if not points:
+            return {"inserted": 0, "skipped": 0, "total": 0}
+        normalized = []
+        for point in points:
+            market_id = str(point.get("market_id") or "").strip()
+            token_id = str(point.get("token_id") or "").strip()
+            timestamp = str(point.get("timestamp") or "").strip()
+            if not market_id or not token_id or not timestamp:
+                continue
+            try:
+                price = float(point.get("price"))
+            except (TypeError, ValueError):
+                continue
+            try:
+                volume = float(point.get("volume") or 0)
+            except (TypeError, ValueError):
+                volume = 0.0
+            normalized.append({
+                "market_id": market_id,
+                "token_id": token_id,
+                "timestamp": timestamp,
+                "price": price,
+                "volume": volume,
+            })
+        if not normalized:
+            return {"inserted": 0, "skipped": 0, "total": len(points)}
+
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        inserted = 0
+        skipped = 0
+        try:
+            by_pair: Dict[tuple, List[Dict[str, Any]]] = {}
+            for point in normalized:
+                by_pair.setdefault((point["market_id"], point["token_id"]), []).append(point)
+            for (market_id, token_id), pair_points in by_pair.items():
+                timestamps = [point["timestamp"] for point in pair_points]
+                placeholders = ",".join("?" for _ in timestamps)
+                existing = set()
+                if placeholders:
+                    rows = cursor.execute(
+                        f"""
+                        SELECT timestamp FROM price_history
+                        WHERE market_id = ? AND token_id = ? AND timestamp IN ({placeholders})
+                        """,
+                        [market_id, token_id, *timestamps],
+                    ).fetchall()
+                    existing = {str(row["timestamp"]) for row in rows}
+                insert_rows = [
+                    (
+                        point["market_id"],
+                        point["token_id"],
+                        point["timestamp"],
+                        point["price"],
+                        point["volume"],
+                    )
+                    for point in pair_points
+                    if point["timestamp"] not in existing
+                ]
+                skipped += len(pair_points) - len(insert_rows)
+                if insert_rows:
+                    cursor.executemany(
+                        """
+                        INSERT INTO price_history (market_id, token_id, timestamp, price, volume)
+                        VALUES (?, ?, ?, ?, ?)
+                        """,
+                        insert_rows,
+                    )
+                    inserted += len(insert_rows)
+            conn.commit()
+            return {"inserted": inserted, "skipped": skipped, "total": len(points)}
+        except Exception as e:
+            print(f"Insert price points unique error: {e}")
+            return {"inserted": inserted, "skipped": skipped, "total": len(points)}
+        finally:
+            conn.close()
+
     def get_mapping_by_pm_event(self, polymarket_event_id: str) -> Optional[Dict]:
         """按 PM 事件 ID 查数据源映射（取置信度最高的一条）"""
         conn = self._get_conn()
@@ -2016,7 +2095,13 @@ class Database:
                     fa.note AS note
                 FROM followed_accounts fa
                 LEFT JOIN leaderboard_trackers lt
-                    ON lt.proxy_wallet = fa.proxy_wallet
+                    ON lt.id = (
+                        SELECT latest_lt.id
+                        FROM leaderboard_trackers latest_lt
+                        WHERE latest_lt.proxy_wallet = fa.proxy_wallet
+                        ORDER BY latest_lt.data_date DESC, datetime(latest_lt.created_at) DESC, latest_lt.id DESC
+                        LIMIT 1
+                    )
                 WHERE fa.status = 'enabled'
                 ORDER BY COALESCE(lt.day_roi, 0) DESC, fa.created_at DESC, fa.id DESC
             """)
@@ -2228,7 +2313,13 @@ class Database:
             from_sql = """
                 FROM followed_accounts fa
                 LEFT JOIN leaderboard_trackers lt
-                    ON lt.proxy_wallet = fa.proxy_wallet
+                    ON lt.id = (
+                        SELECT latest_lt.id
+                        FROM leaderboard_trackers latest_lt
+                        WHERE latest_lt.proxy_wallet = fa.proxy_wallet
+                        ORDER BY latest_lt.data_date DESC, datetime(latest_lt.created_at) DESC, latest_lt.id DESC
+                        LIMIT 1
+                    )
                 LEFT JOIN account_scores acs
                     ON acs.proxy_wallet = fa.proxy_wallet
             """
@@ -2397,6 +2488,106 @@ class Database:
                 """, (market_id, f"-{minutes} minutes"))
             rows = cursor.fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_market_price_history(self, market_id: str, token_id: str = "") -> List[Dict[str, Any]]:
+        """获取某个市场已保存的全部价格曲线。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            if token_id:
+                cursor.execute("""
+                    SELECT * FROM price_history
+                    WHERE market_id = ? AND token_id = ?
+                    ORDER BY timestamp ASC, id ASC
+                """, (market_id, token_id))
+            else:
+                cursor.execute("""
+                    SELECT * FROM price_history
+                    WHERE market_id = ?
+                    ORDER BY token_id ASC, timestamp ASC, id ASC
+                """, (market_id,))
+            return [dict(r) for r in cursor.fetchall()]
+        except Exception as e:
+            print(f"Get market price history error: {e}")
+            return []
+        finally:
+            conn.close()
+
+    def list_markets_by_event(self, event_id: str) -> List[Dict[str, Any]]:
+        """查询事件下已保存的 markets。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT * FROM markets
+                WHERE event_id = ?
+                ORDER BY volume DESC, market_id ASC
+            """, (event_id,))
+            items = []
+            for row in cursor.fetchall():
+                item = dict(row)
+                for key in ("clob_token_ids", "outcomes", "outcome_prices", "raw_data"):
+                    value = item.get(key)
+                    if isinstance(value, str):
+                        try:
+                            item[key] = json.loads(value) if value else ([] if key != "raw_data" else {})
+                        except Exception:
+                            item[key] = [] if key != "raw_data" else {}
+                items.append(item)
+            return items
+        except Exception as e:
+            print(f"List markets by event error: {e}")
+            return []
+        finally:
+            conn.close()
+
+    def list_history_price_events(self, limit: int = 50, offset: int = 0) -> Dict[str, Any]:
+        """查询已采集历史价格曲线的事件聚合列表。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT COUNT(*) AS cnt
+                FROM (
+                    SELECT e.event_id
+                    FROM events e
+                    JOIN markets m ON m.event_id = e.event_id
+                    JOIN price_history ph ON ph.market_id = m.market_id
+                    GROUP BY e.event_id
+                ) t
+            """)
+            total = int(cursor.fetchone()["cnt"] or 0)
+            cursor.execute("""
+                SELECT
+                    e.event_id,
+                    e.slug,
+                    e.title,
+                    e.game,
+                    e.league,
+                    e.start_time,
+                    e.end_time,
+                    e.status,
+                    e.volume,
+                    e.pm_url,
+                    COUNT(DISTINCT m.condition_id) AS condition_count,
+                    COUNT(DISTINCT ph.token_id) AS token_count,
+                    COUNT(ph.id) AS price_points,
+                    MIN(ph.timestamp) AS curve_start,
+                    MAX(ph.timestamp) AS curve_end,
+                    MAX(e.updated_at) AS collected_at
+                FROM events e
+                JOIN markets m ON m.event_id = e.event_id
+                JOIN price_history ph ON ph.market_id = m.market_id
+                GROUP BY e.event_id
+                ORDER BY e.volume DESC, datetime(e.start_time) DESC
+                LIMIT ? OFFSET ?
+            """, (limit, offset))
+            return {"items": [dict(r) for r in cursor.fetchall()], "total": total}
+        except Exception as e:
+            print(f"List history price events error: {e}")
+            return {"items": [], "total": 0}
         finally:
             conn.close()
 
