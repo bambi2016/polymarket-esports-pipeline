@@ -5,9 +5,16 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from webapp.services.admin_store import AdminStore
-from webapp.settings import ADMIN_DB_PATH, POLYMARKET_REALTIME_PRICE_EVENT_VOLUME_MIN
+from webapp.settings import (
+    ADMIN_DB_PATH,
+    POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD,
+    POLYMARKET_REALTIME_PRICE_END_THRESHOLD,
+    POLYMARKET_REALTIME_PRICE_EVENT_VOLUME_MIN,
+)
 
 SETTING_KEY_EVENT_VOLUME_MIN = "realtime_price_monitor.event_volume_min"
+SETTING_KEY_CHANGE_THRESHOLD = "realtime_price_monitor.change_threshold"
+SETTING_KEY_END_THRESHOLD = "realtime_price_monitor.end_threshold"
 
 
 def _store() -> AdminStore:
@@ -37,9 +44,43 @@ def set_realtime_price_monitor_event_volume_min(value: Any) -> float:
     return volume_min
 
 
+def get_realtime_price_monitor_change_threshold() -> float:
+    value = _store().get_app_setting(
+        SETTING_KEY_CHANGE_THRESHOLD,
+        str(POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD),
+    )
+    return _to_float(value, POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD)
+
+
+def set_realtime_price_monitor_change_threshold(value: Any) -> float:
+    threshold = _to_float(value, POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD)
+    _store().set_app_setting(SETTING_KEY_CHANGE_THRESHOLD, str(threshold))
+    return threshold
+
+
+def get_realtime_price_monitor_end_threshold() -> float:
+    value = _store().get_app_setting(
+        SETTING_KEY_END_THRESHOLD,
+        str(POLYMARKET_REALTIME_PRICE_END_THRESHOLD),
+    )
+    return _to_float(value, POLYMARKET_REALTIME_PRICE_END_THRESHOLD)
+
+
+def set_realtime_price_monitor_end_threshold(value: Any) -> float:
+    threshold = _to_float(value, POLYMARKET_REALTIME_PRICE_END_THRESHOLD)
+    _store().set_app_setting(SETTING_KEY_END_THRESHOLD, str(threshold))
+    return threshold
+
+
 def get_realtime_price_monitor_settings() -> Dict[str, float]:
     volume_min = get_realtime_price_monitor_event_volume_min()
+    change_threshold = get_realtime_price_monitor_change_threshold()
+    end_threshold = get_realtime_price_monitor_end_threshold()
     return {
         "event_volume_min": volume_min,
+        "change_threshold": change_threshold,
+        "end_threshold": end_threshold,
         "default_event_volume_min": float(POLYMARKET_REALTIME_PRICE_EVENT_VOLUME_MIN),
+        "default_change_threshold": float(POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD),
+        "default_end_threshold": float(POLYMARKET_REALTIME_PRICE_END_THRESHOLD),
     }

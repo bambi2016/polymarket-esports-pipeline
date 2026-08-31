@@ -34,8 +34,12 @@ from webapp.settings import (
 )
 from webapp.services.account_pnl import get_or_fetch_account_pnl
 from webapp.services.realtime_price_monitor_config import (
+    get_realtime_price_monitor_change_threshold,
+    get_realtime_price_monitor_end_threshold,
     get_realtime_price_monitor_event_volume_min,
     get_realtime_price_monitor_settings,
+    set_realtime_price_monitor_change_threshold,
+    set_realtime_price_monitor_end_threshold,
     set_realtime_price_monitor_event_volume_min,
 )
 
@@ -1157,8 +1161,8 @@ async def market_management_realtime_price_monitor_events(
                     "lookback_hours": POLYMARKET_REALTIME_PRICE_LOOKBACK_HOURS,
                     "lookahead_hours": POLYMARKET_REALTIME_PRICE_LOOKAHEAD_HOURS,
                     "event_volume_min": get_realtime_price_monitor_event_volume_min(),
-                    "change_threshold": POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD,
-                    "end_threshold": POLYMARKET_REALTIME_PRICE_END_THRESHOLD,
+                    "change_threshold": get_realtime_price_monitor_change_threshold(),
+                    "end_threshold": get_realtime_price_monitor_end_threshold(),
                 },
             },
         }
@@ -1362,10 +1366,22 @@ async def market_management_realtime_price_monitor_update_settings(payload: Dict
     """保存实时价格监控配置。"""
     try:
         volume_min = payload.get("event_volume_min")
-        if volume_min in (None, ""):
-            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少 event_volume_min"})
-        saved = set_realtime_price_monitor_event_volume_min(volume_min)
-        return {"code": 0, "msg": "配置已保存", "data": {"event_volume_min": saved}}
+        change_threshold = payload.get("change_threshold")
+        end_threshold = payload.get("end_threshold")
+        if volume_min in (None, "") and change_threshold in (None, "") and end_threshold in (None, ""):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少配置项"})
+        saved = {
+            "event_volume_min": get_realtime_price_monitor_event_volume_min(),
+            "change_threshold": get_realtime_price_monitor_change_threshold(),
+            "end_threshold": get_realtime_price_monitor_end_threshold(),
+        }
+        if volume_min not in (None, ""):
+            saved["event_volume_min"] = set_realtime_price_monitor_event_volume_min(volume_min)
+        if change_threshold not in (None, ""):
+            saved["change_threshold"] = set_realtime_price_monitor_change_threshold(change_threshold)
+        if end_threshold not in (None, ""):
+            saved["end_threshold"] = set_realtime_price_monitor_end_threshold(end_threshold)
+        return {"code": 0, "msg": "配置已保存", "data": saved}
     except ValueError as exc:
         return JSONResponse(status_code=400, content={"code": 1, "msg": str(exc)})
     except Exception as exc:
