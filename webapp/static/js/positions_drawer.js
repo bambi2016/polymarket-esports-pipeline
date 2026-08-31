@@ -55,6 +55,24 @@ function fmtPnlDate(timestamp) {
     }).format(date);
 }
 
+function fmtPnlAxisDate(timestamp) {
+    const value = Number(timestamp || 0);
+    if (!Number.isFinite(value) || value <= 0) return '-';
+    const date = new Date(value * 1000);
+    if (Number.isNaN(date.getTime())) return '-';
+    const parts = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(date);
+    const map = {};
+    parts.forEach(part => {
+        if (part.type !== 'literal') map[part.type] = part.value;
+    });
+    return `${map.year}-${map.month}-${map.day}`;
+}
+
 function showPositionStatus(message, type = 'success', options = {}) {
     if (window.showToast) {
         window.showToast(message, type, options);
@@ -362,6 +380,44 @@ function updatePositionsPnlValue(points) {
     subtitleEl.textContent = positionsPnlInterval === 'all' ? '历史累计' : '区间累计';
 }
 
+function drawPositionsPnlAxisOnCanvas(ctx, points, width, height) {
+    if (!ctx || !points || points.length < 2) return;
+    const lastIndex = points.length - 1;
+    const indexes = [0, 0.25, 0.5, 0.75].map(ratio => Math.round(lastIndex * ratio));
+    const y = height - 9;
+    ctx.save();
+    ctx.font = '700 11px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    indexes.forEach(index => {
+        const point = points[Math.max(0, Math.min(lastIndex, index))];
+        const label = fmtPnlAxisDate(point.t);
+        const x = Math.max(24, Math.min(width - 24, point.x || 0));
+        const textWidth = ctx.measureText(label).width;
+        const padX = 6;
+        const padY = 2;
+        const boxW = textWidth + padX * 2;
+        const boxH = 15;
+        const boxX = Math.max(2, Math.min(width - boxW - 2, x - boxW / 2));
+        const boxY = y - boxH / 2;
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
+        ctx.strokeStyle = 'rgba(210, 220, 235, 0.95)';
+        ctx.lineWidth = 1;
+        if (ctx.roundRect) {
+            ctx.beginPath();
+            ctx.roundRect(boxX, boxY, boxW, boxH, 5);
+            ctx.fill();
+            ctx.stroke();
+        } else {
+            ctx.fillRect(boxX, boxY, boxW, boxH);
+            ctx.strokeRect(boxX, boxY, boxW, boxH);
+        }
+        ctx.fillStyle = '#506174';
+        ctx.fillText(label, x, y + 0.5);
+    });
+    ctx.restore();
+}
+
 function drawPositionsPnlChart(points = currentPositionsPnlPoints) {
     const canvas = document.getElementById('positionsPnlChart');
     if (!canvas) return;
@@ -422,6 +478,7 @@ function drawPositionsPnlChart(points = currentPositionsPnlPoints) {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     ctx.stroke();
+    drawPositionsPnlAxisOnCanvas(ctx, drawPoints, width, height);
 }
 
 async function loadPositionsPnl({ silent = false } = {}) {

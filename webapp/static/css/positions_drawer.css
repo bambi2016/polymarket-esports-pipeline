@@ -211,14 +211,14 @@
 }
 .positions-pnl-chart-box {
     position: relative;
-    height: 180px;
+    height: 198px;
     margin-top: 0.25rem;
     overflow: hidden;
 }
 .positions-pnl-chart-box canvas {
     display: block;
     width: 100%;
-    height: 180px;
+    height: 176px;
 }
 .positions-pnl-placeholder {
     position: absolute;
