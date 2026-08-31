@@ -16,10 +16,28 @@ from fastapi.responses import JSONResponse
 from src.utils.config import config
 from src.utils.database import Database
 from webapp.settings import (
+    POLYMARKET_HISTORY_PRICE_CONDITION_VOLUME_MIN,
+    POLYMARKET_HISTORY_PRICE_DAYS,
+    POLYMARKET_HISTORY_PRICE_EVENT_VOLUME_MIN,
+    POLYMARKET_HISTORY_PRICE_FIDELITY,
+    POLYMARKET_HISTORY_PRICE_TAG_SLUGS,
+    POLYMARKET_HISTORY_PRICE_WINDOW_AFTER_MINS,
+    POLYMARKET_HISTORY_PRICE_WINDOW_BEFORE_MINS,
     POLYMARKET_MARKET_EVENT_TAG_SLUGS,
     POLYMARKET_MARKET_EVENTS_REQUEST_TIMEOUT,
+    POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD,
+    POLYMARKET_REALTIME_PRICE_END_THRESHOLD,
+    POLYMARKET_REALTIME_PRICE_LOOKAHEAD_HOURS,
+    POLYMARKET_REALTIME_PRICE_LOOKBACK_HOURS,
+    POLYMARKET_REALTIME_PRICE_MONITOR_INTERVAL_MINS,
+    POLYMARKET_REALTIME_PRICE_TAG_SLUGS,
 )
 from webapp.services.account_pnl import get_or_fetch_account_pnl
+from webapp.services.realtime_price_monitor_config import (
+    get_realtime_price_monitor_event_volume_min,
+    get_realtime_price_monitor_settings,
+    set_realtime_price_monitor_event_volume_min,
+)
 
 router = APIRouter(tags=["market_management"])
 
@@ -813,6 +831,16 @@ async def market_management_page(request: Request):
     )
 
 
+@router.get("/market-management/history-prices", tags=["market_management"])
+async def market_management_history_prices_page(request: Request):
+    """历史高交易量事件价格曲线页面。"""
+    return templates.TemplateResponse(
+        request=request,
+        name="market_history_prices.html",
+        context={"active_page": "market_history_prices"},
+    )
+
+
 @router.get("/api/market-management/events", tags=["market_management"])
 async def market_management_events(
     start_after: str = Query(default=""),
@@ -892,6 +920,469 @@ async def market_management_events(
                 "configured_tag_slugs": POLYMARKET_MARKET_EVENT_TAG_SLUGS,
             },
         }
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+def _normalize_history_price_event(item: Dict[str, Any]) -> Dict[str, Any]:
+    start_dt = _parse_dt(item.get("start_time"), default_tz=timezone.utc)
+    return {
+        "event_id": item.get("event_id") or "",
+        "slug": item.get("slug") or "",
+        "title": item.get("title") or "-",
+        "game": item.get("game") or "",
+        "league": item.get("league") or "",
+        "volume": _to_float(item.get("volume")),
+        "start_time": item.get("start_time") or "",
+        "start_time_text": _to_cn_text(start_dt),
+        "condition_count": int(item.get("condition_count") or 0),
+        "token_count": int(item.get("token_count") or 0),
+        "price_points": int(item.get("price_points") or 0),
+        "curve_start": item.get("curve_start") or "",
+        "curve_end": item.get("curve_end") or "",
+        "collected_at": item.get("collected_at") or "",
+        "pm_url": item.get("pm_url") or (f"https://polymarket.com/zh/event/{item.get('slug')}" if item.get("slug") else ""),
+    }
+
+
+def _normalize_realtime_monitor_event(item: Dict[str, Any]) -> Dict[str, Any]:
+    start_dt = _parse_dt(item.get("start_time"), default_tz=timezone.utc)
+    end_dt = _parse_dt(item.get("end_time"), default_tz=timezone.utc)
+    return {
+        "event_id": item.get("event_id") or "",
+        "slug": item.get("slug") or "",
+        "title": item.get("title") or "-",
+        "tag_slugs": item.get("tag_slugs") or "",
+        "event_type": item.get("event_type") or "",
+        "volume": _to_float(item.get("volume")),
+        "start_time": item.get("start_time") or "",
+        "start_time_text": _to_cn_text(start_dt),
+        "end_time": item.get("end_time") or "",
+        "end_time_text": _to_cn_text(end_dt),
+        "status": item.get("monitor_status") or "upcoming",
+        "hot_condition_count": int(item.get("hot_condition_count") or 0),
+        "hot_token_count": int(item.get("hot_token_count") or 0),
+        "condition_count": int(item.get("condition_count") or 0),
+        "active_token_count": int(item.get("active_token_count") or 0),
+        "token_count": int(item.get("token_count") or 0),
+        "last_checked_at": item.get("last_checked_at") or "",
+        "last_alert_at": item.get("last_alert_at") or "",
+        "last_error": item.get("last_error") or "",
+        "pm_url": item.get("pm_url") or (f"https://polymarket.com/zh/event/{item.get('slug')}" if item.get("slug") else ""),
+        "started_monitoring_at": item.get("started_monitoring_at") or "",
+        "ended_at": item.get("ended_at") or "",
+    }
+
+
+def _normalize_realtime_monitor_alert(item: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "event_id": item.get("event_id") or "",
+        "market_id": item.get("market_id") or "",
+        "condition_id": item.get("condition_id") or "",
+        "token_id": item.get("token_id") or "",
+        "market_title": item.get("market_title") or "-",
+        "outcome": item.get("outcome") or "-",
+        "segment_label": item.get("segment_label") or "全场",
+        "event_title": item.get("event_title") or "-",
+        "event_url": item.get("event_url") or "",
+        "previous_price": item.get("previous_price"),
+        "current_price": item.get("current_price"),
+        "change_pct": item.get("change_pct"),
+        "alert_type": item.get("alert_type") or "",
+        "message": item.get("message") or "",
+        "email_sent": bool(item.get("email_sent")),
+        "email_error": item.get("email_error") or "",
+        "created_at": item.get("created_at") or "",
+    }
+
+
+@router.get("/api/market-management/history-price-collection/events", tags=["market_management"])
+async def market_management_history_price_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    """查询已采集历史价格曲线的事件列表。"""
+    try:
+        db = Database()
+        data = db.list_history_price_events(limit=limit, offset=offset)
+        return {
+            "code": 0,
+            "data": {
+                "items": [_normalize_history_price_event(item) for item in data.get("items", [])],
+                "total": data.get("total", 0),
+                "limit": limit,
+                "offset": offset,
+                "defaults": {
+                    "tags": POLYMARKET_HISTORY_PRICE_TAG_SLUGS,
+                    "days": POLYMARKET_HISTORY_PRICE_DAYS,
+                    "event_volume_min": POLYMARKET_HISTORY_PRICE_EVENT_VOLUME_MIN,
+                    "condition_volume_min": POLYMARKET_HISTORY_PRICE_CONDITION_VOLUME_MIN,
+                    "fidelity": POLYMARKET_HISTORY_PRICE_FIDELITY,
+                    "window_before_mins": POLYMARKET_HISTORY_PRICE_WINDOW_BEFORE_MINS,
+                    "window_after_mins": POLYMARKET_HISTORY_PRICE_WINDOW_AFTER_MINS,
+                },
+            },
+        }
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.get("/api/market-management/history-price-collection/detail", tags=["market_management"])
+async def market_management_history_price_detail(
+    event_id: str = Query(default=""),
+):
+    """查询某个事件下按 conditionId 分组的价格曲线。"""
+    try:
+        event_id = str(event_id or "").strip()
+        if not event_id:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少 event_id"})
+        db = Database()
+        event = db.get_market_event(event_id=event_id)
+        if not event:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "事件不存在"})
+        markets = db.list_markets_by_event(event_id)
+        groups = []
+        for market in markets:
+            points = db.get_market_price_history(str(market.get("market_id") or ""))
+            if not points:
+                continue
+            outcomes = market.get("outcomes") if isinstance(market.get("outcomes"), list) else []
+            token_ids = market.get("clob_token_ids") if isinstance(market.get("clob_token_ids"), list) else []
+            token_map: Dict[str, Dict[str, Any]] = {}
+            for idx, token_id in enumerate(token_ids):
+                token_map[str(token_id)] = {
+                    "token_id": str(token_id),
+                    "outcome": str(outcomes[idx]) if idx < len(outcomes) else f"Token {idx + 1}",
+                    "points": [],
+                }
+            for point in points:
+                token_id = str(point.get("token_id") or "")
+                if token_id not in token_map:
+                    token_map[token_id] = {"token_id": token_id, "outcome": token_id[-8:] if token_id else "-", "points": []}
+                dt = _parse_dt(point.get("timestamp"), default_tz=timezone.utc)
+                token_map[token_id]["points"].append({
+                    "t": int(dt.timestamp()) if dt else None,
+                    "time": _to_cn_text(dt),
+                    "p": _to_float(point.get("price")),
+                    "volume": _to_float(point.get("volume")),
+                })
+            groups.append({
+                "market_id": market.get("market_id") or "",
+                "condition_id": market.get("condition_id") or "",
+                "question": market.get("question") or "",
+                "volume": _to_float(market.get("volume")),
+                "tokens": list(token_map.values()),
+            })
+        return {
+            "code": 0,
+            "data": {
+                "event": _normalize_event_item(event),
+                "markets": groups,
+            },
+        }
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.post("/api/market-management/history-price-collection/start", tags=["market_management"])
+async def market_management_history_price_start(payload: Dict[str, Any] = Body(default={})):
+    """提交历史价格曲线后台采集任务。"""
+    try:
+        from webapp.jobs.history_price_collection import start_history_price_collection
+
+        task = start_history_price_collection(payload or {})
+        return {"code": 0, "msg": "历史价格曲线采集任务已提交", "data": task}
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.get("/api/market-management/history-price-collection/status", tags=["market_management"])
+async def market_management_history_price_status(task_id: str = Query(default="")):
+    """查询历史价格曲线采集任务状态。"""
+    try:
+        from webapp.jobs.history_price_collection import get_history_price_collection_status
+
+        task = get_history_price_collection_status(task_id)
+        if not task:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "任务不存在或已过期"})
+        return {"code": 0, "data": task}
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.get("/market-management/realtime-prices", tags=["market_management"])
+async def market_management_realtime_prices_page(request: Request):
+    """实时价格曲线监控页面。"""
+    return templates.TemplateResponse(
+        request=request,
+        name="market_realtime_prices.html",
+        context={
+            "active_page": "market_realtime_prices",
+            "realtime_defaults": get_realtime_price_monitor_settings(),
+        },
+    )
+
+
+@router.get("/api/market-management/realtime-price-monitor/events", tags=["market_management"])
+async def market_management_realtime_price_monitor_events(
+    status: str = Query(default="all"),
+    keyword: str = Query(default=""),
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+):
+    """查询实时价格监控事件列表。"""
+    try:
+        db = Database()
+        data = db.list_realtime_price_monitor_events(
+            status=status.strip(),
+            keyword=keyword.strip(),
+            limit=limit,
+            offset=offset,
+        )
+        return {
+            "code": 0,
+            "data": {
+                "items": [_normalize_realtime_monitor_event(item) for item in data.get("items", [])],
+                "total": data.get("total", 0),
+                "limit": limit,
+                "offset": offset,
+                "defaults": {
+                    "tags": POLYMARKET_REALTIME_PRICE_TAG_SLUGS,
+                    "interval_mins": POLYMARKET_REALTIME_PRICE_MONITOR_INTERVAL_MINS,
+                    "lookback_hours": POLYMARKET_REALTIME_PRICE_LOOKBACK_HOURS,
+                    "lookahead_hours": POLYMARKET_REALTIME_PRICE_LOOKAHEAD_HOURS,
+                    "event_volume_min": get_realtime_price_monitor_event_volume_min(),
+                    "change_threshold": POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD,
+                    "end_threshold": POLYMARKET_REALTIME_PRICE_END_THRESHOLD,
+                },
+            },
+        }
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.get("/api/market-management/realtime-price-monitor/detail", tags=["market_management"])
+async def market_management_realtime_price_monitor_detail(
+    event_id: str = Query(default=""),
+):
+    """查询某个实时监控事件的价格曲线详情。"""
+    try:
+        event_id = str(event_id or "").strip()
+        if not event_id:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少 event_id"})
+        db = Database()
+        event = db.get_realtime_price_monitor_event(event_id)
+        if not event:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "事件不存在"})
+
+        volume_min = get_realtime_price_monitor_event_volume_min()
+        markets = db.get_markets_by_event(event_id)
+        tokens = db.list_realtime_price_monitor_tokens(event_id)
+        token_map = {str(item.get("token_id") or ""): dict(item) for item in tokens}
+        hot_market_ids = {
+            str(item.get("market_id") or "").strip()
+            for item in tokens
+            if _to_float(item.get("market_volume")) >= volume_min
+        }
+        groups = []
+
+        if not markets and tokens:
+            grouped: Dict[str, Dict[str, Any]] = {}
+            for token in tokens:
+                market_id = str(token.get("market_id") or "").strip()
+                group = grouped.setdefault(market_id, {
+                    "market_id": market_id,
+                    "condition_id": token.get("condition_id") or "",
+                    "question": token.get("market_title") or "",
+                    "volume": float(token.get("market_volume") or 0),
+                    "tokens": [],
+                })
+                group["tokens"].append(token)
+            markets = list(grouped.values())
+        elif markets:
+            filtered_markets = []
+            for market in markets:
+                market_id = str(market.get("market_id") or "").strip()
+                market_volume = max(
+                    _to_float(market.get("volume")),
+                    _to_float(market.get("volume24hr") or market.get("volume_24hr")),
+                )
+                if hot_market_ids and market_id in hot_market_ids:
+                    filtered_markets.append(market)
+                    continue
+                if market_volume >= volume_min:
+                    filtered_markets.append(market)
+            markets = filtered_markets
+
+        alerts = db.list_realtime_price_monitor_alerts(event_id=event_id, limit=100, offset=0).get("items", [])
+
+        for market in markets:
+            market_id = str(market.get("market_id") or "").strip()
+            points = db.get_market_price_history(market_id)
+            outcomes = market.get("outcomes") if isinstance(market.get("outcomes"), list) else []
+            token_ids = market.get("clob_token_ids") if isinstance(market.get("clob_token_ids"), list) else []
+            token_entries: Dict[str, Dict[str, Any]] = {}
+            for idx, token_id in enumerate(token_ids):
+                token_id = str(token_id or "").strip()
+                if not token_id:
+                    continue
+                token_state = token_map.get(token_id, {})
+                token_entries[token_id] = {
+                    "token_id": token_id,
+                    "outcome": token_state.get("outcome") or (str(outcomes[idx]) if idx < len(outcomes) else f"Token {idx + 1}"),
+                    "status": token_state.get("status") or "watching",
+                    "last_price": token_state.get("last_price"),
+                    "prev_price": token_state.get("prev_price"),
+                    "change_pct": token_state.get("change_pct"),
+                    "last_checked_at": token_state.get("last_checked_at") or "",
+                    "last_alert_at": token_state.get("last_alert_at") or "",
+                    "segment_label": token_state.get("segment_label") or "",
+                    "points": [],
+                }
+            for point in points:
+                token_id = str(point.get("token_id") or "").strip()
+                token_state = token_map.get(token_id, {})
+                if token_id not in token_entries:
+                    token_entries[token_id] = {
+                        "token_id": token_id,
+                        "outcome": token_state.get("outcome") or (token_id[-8:] if token_id else "-"),
+                        "status": token_state.get("status") or "watching",
+                        "last_price": token_state.get("last_price"),
+                        "prev_price": token_state.get("prev_price"),
+                        "change_pct": token_state.get("change_pct"),
+                        "last_checked_at": token_state.get("last_checked_at") or "",
+                        "last_alert_at": token_state.get("last_alert_at") or "",
+                        "segment_label": token_state.get("segment_label") or "",
+                        "points": [],
+                    }
+                dt = _parse_dt(point.get("timestamp"), default_tz=timezone.utc)
+                token_entries[token_id]["points"].append({
+                    "t": int(dt.timestamp()) if dt else None,
+                    "time": _to_cn_text(dt),
+                    "p": _to_float(point.get("price")),
+                    "volume": _to_float(point.get("volume")),
+                })
+            groups.append({
+                "market_id": market_id,
+                "condition_id": market.get("condition_id") or "",
+                "question": market.get("question") or market.get("title") or "",
+                "volume": _to_float(market.get("volume")),
+                "segment_label": next((token.get("segment_label") for token in token_entries.values() if token.get("segment_label")), ""),
+                "tokens": list(token_entries.values()),
+                "alerts": [_normalize_realtime_monitor_alert(item) for item in alerts if str(item.get("market_id") or "") == market_id or not market_id],
+            })
+
+        if not groups and tokens:
+            grouped: Dict[str, Dict[str, Any]] = {}
+            for token in tokens:
+                market_id = str(token.get("market_id") or "").strip()
+                group = grouped.setdefault(market_id, {
+                    "market_id": market_id,
+                    "condition_id": token.get("condition_id") or "",
+                    "question": token.get("market_title") or "",
+                    "volume": float(token.get("market_volume") or 0),
+                    "tokens": [],
+                    "alerts": [],
+                })
+                group["tokens"].append({
+                    "token_id": token.get("token_id") or "",
+                    "outcome": token.get("outcome") or "",
+                    "status": token.get("status") or "",
+                    "last_price": token.get("last_price"),
+                    "prev_price": token.get("prev_price"),
+                    "change_pct": token.get("change_pct"),
+                    "last_checked_at": token.get("last_checked_at") or "",
+                    "last_alert_at": token.get("last_alert_at") or "",
+                    "segment_label": token.get("segment_label") or "",
+                    "points": [],
+                })
+            groups = list(grouped.values())
+
+        return {
+            "code": 0,
+            "data": {
+                "event": _normalize_realtime_monitor_event(event),
+                "markets": groups,
+                "alerts": [_normalize_realtime_monitor_alert(item) for item in alerts],
+            },
+        }
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.delete("/api/market-management/realtime-price-monitor/event", tags=["market_management"])
+async def market_management_realtime_price_monitor_delete_event(event_id: str = Query(default="")):
+    """删除单条实时价格监控事件。"""
+    try:
+        event_id = str(event_id or "").strip()
+        if not event_id:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少 event_id"})
+        db = Database()
+        ok = db.delete_realtime_price_monitor_event(event_id)
+        if not ok:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "事件不存在或删除失败"})
+        return {"code": 0, "msg": "已删除", "data": {"event_id": event_id}}
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.post("/api/market-management/realtime-price-monitor/start", tags=["market_management"])
+async def market_management_realtime_price_monitor_start(payload: Dict[str, Any] = Body(default={})):
+    """提交实时价格监控任务。"""
+    try:
+        from webapp.jobs.realtime_price_monitor import start_realtime_price_monitor
+
+        task = start_realtime_price_monitor(payload or {})
+        return {"code": 0, "msg": "实时价格监控任务已提交", "data": task}
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.get("/api/market-management/realtime-price-monitor/settings", tags=["market_management"])
+async def market_management_realtime_price_monitor_settings():
+    """查询实时价格监控配置。"""
+    try:
+        return {"code": 0, "data": get_realtime_price_monitor_settings()}
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.post("/api/market-management/realtime-price-monitor/settings", tags=["market_management"])
+async def market_management_realtime_price_monitor_update_settings(payload: Dict[str, Any] = Body(default={})):
+    """保存实时价格监控配置。"""
+    try:
+        volume_min = payload.get("event_volume_min")
+        if volume_min in (None, ""):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少 event_volume_min"})
+        saved = set_realtime_price_monitor_event_volume_min(volume_min)
+        return {"code": 0, "msg": "配置已保存", "data": {"event_volume_min": saved}}
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": 1, "msg": str(exc)})
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
+
+
+@router.get("/api/market-management/realtime-price-monitor/status", tags=["market_management"])
+async def market_management_realtime_price_monitor_status(task_id: str = Query(default="")):
+    """查询实时价格监控任务状态。"""
+    try:
+        from webapp.jobs.realtime_price_monitor import get_realtime_price_monitor_status
+
+        task = get_realtime_price_monitor_status(task_id)
+        if not task:
+            return JSONResponse(status_code=404, content={"code": 1, "msg": "任务不存在或已过期"})
+        return {"code": 0, "data": task}
     except Exception as exc:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})

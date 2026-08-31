@@ -517,6 +517,90 @@ class Database:
             ON polymarket_user_positions(status, updated_at DESC)
         """)
 
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS realtime_price_monitor_events (
+                event_id TEXT PRIMARY KEY,
+                slug TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                pm_url TEXT DEFAULT '',
+                tag_slugs TEXT DEFAULT '',
+                event_type TEXT DEFAULT '',
+                start_time TEXT DEFAULT '',
+                end_time TEXT DEFAULT '',
+                volume REAL DEFAULT 0,
+                monitor_status TEXT DEFAULT 'upcoming',
+                hot_condition_count INTEGER DEFAULT 0,
+                hot_token_count INTEGER DEFAULT 0,
+                last_checked_at TEXT DEFAULT '',
+                last_alert_at TEXT DEFAULT '',
+                last_error TEXT DEFAULT '',
+                raw_data TEXT DEFAULT '{}',
+                started_monitoring_at TEXT DEFAULT '',
+                ended_at TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_realtime_price_monitor_events_status_time
+            ON realtime_price_monitor_events(monitor_status, start_time ASC, updated_at DESC)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS realtime_price_monitor_tokens (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL,
+                market_id TEXT NOT NULL,
+                condition_id TEXT DEFAULT '',
+                token_id TEXT NOT NULL UNIQUE,
+                market_title TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                segment_label TEXT DEFAULT '',
+                market_volume REAL DEFAULT 0,
+                last_price REAL DEFAULT NULL,
+                prev_price REAL DEFAULT NULL,
+                change_pct REAL DEFAULT NULL,
+                status TEXT DEFAULT 'watching',
+                last_checked_at TEXT DEFAULT '',
+                last_alert_at TEXT DEFAULT '',
+                last_error TEXT DEFAULT '',
+                ended_at TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_realtime_price_monitor_tokens_event_status
+            ON realtime_price_monitor_tokens(event_id, status, updated_at DESC)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS realtime_price_monitor_alerts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id TEXT NOT NULL,
+                market_id TEXT NOT NULL,
+                condition_id TEXT DEFAULT '',
+                token_id TEXT DEFAULT '',
+                market_title TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                segment_label TEXT DEFAULT '',
+                event_title TEXT DEFAULT '',
+                event_url TEXT DEFAULT '',
+                previous_price REAL DEFAULT NULL,
+                current_price REAL DEFAULT NULL,
+                change_pct REAL DEFAULT NULL,
+                alert_type TEXT DEFAULT '',
+                message TEXT DEFAULT '',
+                email_sent INTEGER DEFAULT 0,
+                email_error TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_realtime_price_monitor_alerts_event_time
+            ON realtime_price_monitor_alerts(event_id, created_at DESC)
+        """)
+
         conn.commit()
         conn.close()
 
@@ -815,6 +899,297 @@ class Database:
         except Exception as e:
             print(f"Update user position market values error: {e}")
             return updated
+        finally:
+            conn.close()
+
+    def upsert_realtime_price_monitor_event(self, record: Dict[str, Any]) -> bool:
+        """保存实时价格监控事件状态。"""
+        event_id = str(record.get("event_id") or "").strip()
+        if not event_id:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO realtime_price_monitor_events (
+                    event_id, slug, title, pm_url, tag_slugs, event_type,
+                    start_time, end_time, volume, monitor_status,
+                    hot_condition_count, hot_token_count, last_checked_at,
+                    last_alert_at, last_error, raw_data, started_monitoring_at,
+                    ended_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ON CONFLICT(event_id) DO UPDATE SET
+                    slug = COALESCE(NULLIF(excluded.slug, ''), realtime_price_monitor_events.slug),
+                    title = COALESCE(NULLIF(excluded.title, ''), realtime_price_monitor_events.title),
+                    pm_url = COALESCE(NULLIF(excluded.pm_url, ''), realtime_price_monitor_events.pm_url),
+                    tag_slugs = COALESCE(NULLIF(excluded.tag_slugs, ''), realtime_price_monitor_events.tag_slugs),
+                    event_type = COALESCE(NULLIF(excluded.event_type, ''), realtime_price_monitor_events.event_type),
+                    start_time = COALESCE(NULLIF(excluded.start_time, ''), realtime_price_monitor_events.start_time),
+                    end_time = COALESCE(NULLIF(excluded.end_time, ''), realtime_price_monitor_events.end_time),
+                    volume = CASE WHEN excluded.volume > 0 THEN excluded.volume ELSE realtime_price_monitor_events.volume END,
+                    monitor_status = excluded.monitor_status,
+                    hot_condition_count = CASE WHEN excluded.hot_condition_count >= 0 THEN excluded.hot_condition_count ELSE realtime_price_monitor_events.hot_condition_count END,
+                    hot_token_count = CASE WHEN excluded.hot_token_count >= 0 THEN excluded.hot_token_count ELSE realtime_price_monitor_events.hot_token_count END,
+                    last_checked_at = COALESCE(NULLIF(excluded.last_checked_at, ''), realtime_price_monitor_events.last_checked_at),
+                    last_alert_at = COALESCE(NULLIF(excluded.last_alert_at, ''), realtime_price_monitor_events.last_alert_at),
+                    last_error = COALESCE(NULLIF(excluded.last_error, ''), realtime_price_monitor_events.last_error),
+                    raw_data = excluded.raw_data,
+                    started_monitoring_at = COALESCE(NULLIF(excluded.started_monitoring_at, ''), realtime_price_monitor_events.started_monitoring_at),
+                    ended_at = COALESCE(NULLIF(excluded.ended_at, ''), realtime_price_monitor_events.ended_at),
+                    updated_at = datetime('now')
+            """, (
+                event_id,
+                record.get("slug", "") or "",
+                record.get("title", "") or "",
+                record.get("pm_url", "") or "",
+                record.get("tag_slugs", "") or "",
+                record.get("event_type", "") or "",
+                record.get("start_time", "") or "",
+                record.get("end_time", "") or "",
+                float(record.get("volume", 0) or 0),
+                record.get("monitor_status", "upcoming") or "upcoming",
+                int(record.get("hot_condition_count", 0) or 0),
+                int(record.get("hot_token_count", 0) or 0),
+                record.get("last_checked_at", "") or "",
+                record.get("last_alert_at", "") or "",
+                record.get("last_error", "") or "",
+                json.dumps(record.get("raw_data", {}), ensure_ascii=False),
+                record.get("started_monitoring_at", "") or "",
+                record.get("ended_at", "") or "",
+            ))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Upsert realtime price monitor event error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def upsert_realtime_price_monitor_token(self, record: Dict[str, Any]) -> bool:
+        """保存实时价格监控 token 状态。"""
+        token_id = str(record.get("token_id") or "").strip()
+        event_id = str(record.get("event_id") or "").strip()
+        market_id = str(record.get("market_id") or "").strip()
+        if not token_id or not event_id or not market_id:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO realtime_price_monitor_tokens (
+                    event_id, market_id, condition_id, token_id, market_title,
+                    outcome, segment_label, market_volume, last_price, prev_price,
+                    change_pct, status, last_checked_at, last_alert_at,
+                    last_error, ended_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ON CONFLICT(token_id) DO UPDATE SET
+                    event_id = excluded.event_id,
+                    market_id = excluded.market_id,
+                    condition_id = COALESCE(NULLIF(excluded.condition_id, ''), realtime_price_monitor_tokens.condition_id),
+                    market_title = COALESCE(NULLIF(excluded.market_title, ''), realtime_price_monitor_tokens.market_title),
+                    outcome = COALESCE(NULLIF(excluded.outcome, ''), realtime_price_monitor_tokens.outcome),
+                    segment_label = COALESCE(NULLIF(excluded.segment_label, ''), realtime_price_monitor_tokens.segment_label),
+                    market_volume = CASE WHEN excluded.market_volume > 0 THEN excluded.market_volume ELSE realtime_price_monitor_tokens.market_volume END,
+                    prev_price = COALESCE(excluded.prev_price, realtime_price_monitor_tokens.prev_price),
+                    last_price = COALESCE(excluded.last_price, realtime_price_monitor_tokens.last_price),
+                    change_pct = COALESCE(excluded.change_pct, realtime_price_monitor_tokens.change_pct),
+                    status = excluded.status,
+                    last_checked_at = COALESCE(NULLIF(excluded.last_checked_at, ''), realtime_price_monitor_tokens.last_checked_at),
+                    last_alert_at = COALESCE(NULLIF(excluded.last_alert_at, ''), realtime_price_monitor_tokens.last_alert_at),
+                    last_error = COALESCE(NULLIF(excluded.last_error, ''), realtime_price_monitor_tokens.last_error),
+                    ended_at = COALESCE(NULLIF(excluded.ended_at, ''), realtime_price_monitor_tokens.ended_at),
+                    updated_at = datetime('now')
+            """, (
+                event_id,
+                market_id,
+                record.get("condition_id", "") or "",
+                token_id,
+                record.get("market_title", "") or "",
+                record.get("outcome", "") or "",
+                record.get("segment_label", "") or "",
+                float(record.get("market_volume", 0) or 0),
+                record.get("last_price"),
+                record.get("prev_price"),
+                record.get("change_pct"),
+                record.get("status", "watching") or "watching",
+                record.get("last_checked_at", "") or "",
+                record.get("last_alert_at", "") or "",
+                record.get("last_error", "") or "",
+                record.get("ended_at", "") or "",
+            ))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Upsert realtime price monitor token error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def insert_realtime_price_monitor_alert(self, record: Dict[str, Any]) -> bool:
+        """保存实时价格告警历史。"""
+        event_id = str(record.get("event_id") or "").strip()
+        market_id = str(record.get("market_id") or "").strip()
+        if not event_id or not market_id:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO realtime_price_monitor_alerts (
+                    event_id, market_id, condition_id, token_id, market_title,
+                    outcome, segment_label, event_title, event_url,
+                    previous_price, current_price, change_pct, alert_type,
+                    message, email_sent, email_error, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+            """, (
+                event_id,
+                market_id,
+                record.get("condition_id", "") or "",
+                record.get("token_id", "") or "",
+                record.get("market_title", "") or "",
+                record.get("outcome", "") or "",
+                record.get("segment_label", "") or "",
+                record.get("event_title", "") or "",
+                record.get("event_url", "") or "",
+                record.get("previous_price"),
+                record.get("current_price"),
+                record.get("change_pct"),
+                record.get("alert_type", "") or "",
+                record.get("message", "") or "",
+                1 if record.get("email_sent") else 0,
+                record.get("email_error", "") or "",
+            ))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Insert realtime price monitor alert error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def delete_realtime_price_monitor_event(self, event_id: str) -> bool:
+        event_id = str(event_id or "").strip()
+        if not event_id:
+            return False
+        conn = self._get_conn()
+        try:
+            conn.execute("DELETE FROM realtime_price_monitor_alerts WHERE event_id = ?", (event_id,))
+            conn.execute("DELETE FROM realtime_price_monitor_tokens WHERE event_id = ?", (event_id,))
+            conn.execute("DELETE FROM realtime_price_monitor_events WHERE event_id = ?", (event_id,))
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Delete realtime price monitor event error: {e}")
+            return False
+        finally:
+            conn.close()
+
+    def list_realtime_price_monitor_events(
+        self,
+        status: str = "",
+        keyword: str = "",
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Dict[str, Any]:
+        """查询实时价格监控事件列表。"""
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            status = str(status or "").strip()
+            keyword = str(keyword or "").strip()
+            conditions = []
+            params: List[Any] = []
+            if status and status != "all":
+                conditions.append("e.monitor_status = ?")
+                params.append(status)
+            if keyword:
+                like = f"%{keyword}%"
+                conditions.append("(e.title LIKE ? OR e.slug LIKE ? OR e.tag_slugs LIKE ?)")
+                params.extend([like, like, like])
+            where_sql = "WHERE " + " AND ".join(conditions) if conditions else ""
+
+            cursor.execute(f"""
+                SELECT COUNT(*) AS cnt
+                FROM realtime_price_monitor_events e
+                {where_sql}
+            """, params)
+            total = int(cursor.fetchone()["cnt"] or 0)
+
+            cursor.execute(f"""
+                SELECT
+                    e.*,
+                    COUNT(DISTINCT t.condition_id) AS condition_count,
+                    COUNT(DISTINCT CASE WHEN t.status != 'ended' THEN t.token_id END) AS active_token_count,
+                    COUNT(DISTINCT t.token_id) AS token_count,
+                    MAX(t.last_checked_at) AS token_last_checked_at,
+                    MAX(a.created_at) AS alert_last_at
+                FROM realtime_price_monitor_events e
+                LEFT JOIN realtime_price_monitor_tokens t ON t.event_id = e.event_id
+                LEFT JOIN realtime_price_monitor_alerts a ON a.event_id = e.event_id
+                {where_sql}
+                GROUP BY e.event_id
+                ORDER BY datetime(e.start_time) ASC, datetime(e.updated_at) DESC
+                LIMIT ? OFFSET ?
+            """, [*params, limit, offset])
+            items = [dict(r) for r in cursor.fetchall()]
+            return {"items": items, "total": total}
+        except Exception as e:
+            print(f"List realtime price monitor events error: {e}")
+            return {"items": [], "total": 0}
+        finally:
+            conn.close()
+
+    def get_realtime_price_monitor_event(self, event_id: str) -> Optional[Dict[str, Any]]:
+        event_id = str(event_id or "").strip()
+        if not event_id:
+            return None
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT * FROM realtime_price_monitor_events WHERE event_id = ? LIMIT 1
+            """, (event_id,))
+            row = cursor.fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def list_realtime_price_monitor_tokens(self, event_id: str) -> List[Dict[str, Any]]:
+        event_id = str(event_id or "").strip()
+        if not event_id:
+            return []
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                SELECT * FROM realtime_price_monitor_tokens
+                WHERE event_id = ?
+                ORDER BY status ASC, market_volume DESC, updated_at DESC, id ASC
+            """, (event_id,))
+            return [dict(r) for r in cursor.fetchall()]
+        finally:
+            conn.close()
+
+    def list_realtime_price_monitor_alerts(self, event_id: str = "", limit: int = 50, offset: int = 0) -> Dict[str, Any]:
+        event_id = str(event_id or "").strip()
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            conditions = []
+            params: List[Any] = []
+            if event_id:
+                conditions.append("event_id = ?")
+                params.append(event_id)
+            where_sql = "WHERE " + " AND ".join(conditions) if conditions else ""
+            cursor.execute(f"SELECT COUNT(*) AS cnt FROM realtime_price_monitor_alerts {where_sql}", params)
+            total = int(cursor.fetchone()["cnt"] or 0)
+            cursor.execute(f"""
+                SELECT * FROM realtime_price_monitor_alerts
+                {where_sql}
+                ORDER BY datetime(created_at) DESC, id DESC
+                LIMIT ? OFFSET ?
+            """, [*params, limit, offset])
+            return {"items": [dict(r) for r in cursor.fetchall()], "total": total}
         finally:
             conn.close()
 

@@ -14,6 +14,7 @@ from webapp.settings import (
     POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS,
     POLYMARKET_MARKET_EVENTS_INTERVAL_MINS,
     POLYMARKET_MARKET_VOLUME_INTERVAL_MINS,
+    POLYMARKET_REALTIME_PRICE_MONITOR_INTERVAL_MINS,
     POSITIONS_TRADE_SYNC_INTERVAL_MINS,
 )
 
@@ -102,6 +103,14 @@ class ScheduledTaskManager:
             enabled=True,
             runner=self._run_market_event_volume_refresh,
         ))
+        self.register(ScheduledTask(
+            id="realtime_price_monitor",
+            name="实时价格曲线监控",
+            description="按配置的电竞 tag 定时抓取即将开始/正在进行的赛事，监控热门 conditionId 的分钟级价格变化并发送邮件告警。",
+            default_cron=_interval_minutes_to_cron(POLYMARKET_REALTIME_PRICE_MONITOR_INTERVAL_MINS),
+            enabled=True,
+            runner=self._run_realtime_price_monitor,
+        ))
         if self.followed_position_monitor:
             self.register(ScheduledTask(
                 id="followed_position_monitor",
@@ -167,6 +176,12 @@ class ScheduledTaskManager:
         from webapp.jobs.market_events import refresh_not_started_event_volumes
 
         return refresh_not_started_event_volumes()
+
+    @staticmethod
+    def _run_realtime_price_monitor() -> Dict[str, Any]:
+        from webapp.jobs.realtime_price_monitor import run_realtime_price_monitor_once
+
+        return run_realtime_price_monitor_once()
 
     def register(self, task: ScheduledTask):
         self._tasks[task.id] = task

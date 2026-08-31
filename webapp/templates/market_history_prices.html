@@ -1,0 +1,620 @@
+{% extends "base.html" %}
+{% block title %}历史价格曲线 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}历史价格曲线{% endblock %}
+
+{% block extra_head %}
+<style>
+    .history-page { display: grid; gap: 1rem; }
+    .history-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .history-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.82rem 1rem;
+        border-bottom: 1px solid #e9ecef;
+        flex-wrap: wrap;
+    }
+    .history-title { font-size: 1rem; font-weight: 700; color: #1f2937; }
+    .history-subtle { color: #64748b; font-size: 0.78rem; }
+    .history-form {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(120px, 1fr)) auto;
+        gap: 0.65rem;
+        padding: 0.85rem 1rem;
+        background: #fbfdff;
+        border-bottom: 1px solid #eef2f7;
+    }
+    .history-form label {
+        color: #64748b;
+        font-size: 0.74rem;
+        margin-bottom: 0.22rem;
+    }
+    .history-form .form-control {
+        height: 32px;
+        min-height: 32px;
+        font-size: 0.8rem;
+    }
+    .history-form .btn {
+        align-self: end;
+        height: 32px;
+        white-space: nowrap;
+    }
+    .history-progress {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(110px, 1fr));
+        gap: 0.65rem;
+        padding: 0.85rem 1rem;
+    }
+    .history-stat {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 0.65rem;
+        background: #fff;
+    }
+    .history-stat .value {
+        color: #0f172a;
+        font-size: 1.05rem;
+        font-weight: 700;
+        line-height: 1.2;
+    }
+    .history-stat .label {
+        color: #64748b;
+        font-size: 0.74rem;
+        margin-top: 0.18rem;
+    }
+    .history-current {
+        padding: 0 1rem 0.85rem;
+        color: #64748b;
+        font-size: 0.8rem;
+    }
+    .history-table-wrap { overflow-x: auto; }
+    .history-table {
+        min-width: 1120px;
+        margin: 0;
+        font-size: 0.82rem;
+    }
+    .history-table th {
+        background: #f8fafc;
+        color: #475569;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .history-table td { vertical-align: middle; }
+    .history-link {
+        color: #1f2937;
+        font-weight: 600;
+        text-decoration: none;
+    }
+    .history-link:hover { color: #0d6efd; text-decoration: underline; }
+    .history-event-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        min-width: 0;
+    }
+    .history-event-btn {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #1f2937;
+        font-weight: 600;
+        text-align: left;
+        line-height: 1.3;
+        cursor: pointer;
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+    .history-event-btn:hover {
+        color: #0d6efd;
+        text-decoration: underline;
+    }
+    .history-event-external {
+        flex: 0 0 auto;
+        color: #94a3b8;
+        text-decoration: none;
+        font-size: 0.9rem;
+        line-height: 1;
+    }
+    .history-event-external:hover {
+        color: #0d6efd;
+    }
+    .history-slug {
+        color: #475569;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        font-size: 0.78rem;
+    }
+    .history-empty,
+    .history-loading {
+        color: #64748b;
+        text-align: center;
+        padding: 2rem 0.5rem;
+    }
+    .history-detail {
+        display: grid;
+        gap: 0.85rem;
+        padding: 1rem;
+    }
+    .condition-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #fff;
+    }
+    .condition-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.75rem 0.85rem;
+        border-bottom: 1px solid #eef2f7;
+        flex-wrap: wrap;
+    }
+    .condition-title {
+        color: #0f172a;
+        font-weight: 700;
+        line-height: 1.35;
+    }
+    .condition-meta {
+        color: #64748b;
+        font-size: 0.76rem;
+    }
+    .chart-wrap {
+        position: relative;
+        height: 300px;
+        padding: 0.75rem;
+    }
+    .history-chart {
+        width: 100%;
+        height: 100%;
+        display: block;
+    }
+    .chart-tooltip {
+        position: absolute;
+        z-index: 2;
+        display: none;
+        min-width: 180px;
+        max-width: 260px;
+        padding: 0.45rem 0.55rem;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.92);
+        color: #fff;
+        font-size: 0.74rem;
+        pointer-events: none;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
+    }
+    .chart-legend {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        padding: 0 0.85rem 0.85rem;
+        color: #475569;
+        font-size: 0.78rem;
+    }
+    .legend-dot {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        margin-right: 0.28rem;
+    }
+    .history-pager {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.65rem;
+        padding: 0.75rem 1rem;
+        border-top: 1px solid #eef2f7;
+        color: #64748b;
+        font-size: 0.82rem;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="history-page">
+    <div class="history-panel">
+        <div class="history-head">
+            <div>
+                <span class="history-title">历史高交易量电竞事件价格曲线</span>
+                <span class="history-subtle ms-2" id="historyCount">加载中...</span>
+            </div>
+            <a class="btn btn-sm btn-outline-secondary" href="/market-management">
+                <i class="bi bi-arrow-left me-1"></i>市场管理
+            </a>
+        </div>
+        <div class="history-form">
+            <div>
+                <label for="historyTags">类型 tag</label>
+                <input class="form-control form-control-sm" id="historyTags" value="league-of-legends,dota-2">
+            </div>
+            <div>
+                <label for="historyDays">回溯天数</label>
+                <input type="number" class="form-control form-control-sm" id="historyDays" min="1" value="90">
+            </div>
+            <div>
+                <label for="historyEventVolumeMin">事件交易量</label>
+                <input type="number" class="form-control form-control-sm" id="historyEventVolumeMin" min="0" step="1000" value="50000">
+            </div>
+            <div>
+                <label for="historyConditionVolumeMin">conditionId交易量</label>
+                <input type="number" class="form-control form-control-sm" id="historyConditionVolumeMin" min="0" step="1000" value="10000">
+            </div>
+            <div>
+                <label for="historyFidelity">精度分钟</label>
+                <input type="number" class="form-control form-control-sm" id="historyFidelity" min="1" value="1">
+            </div>
+            <div>
+                <label for="historyWindowBefore">前后窗口</label>
+                <input class="form-control form-control-sm" id="historyWindowBefore" value="60,60" title="开始前分钟,结束后分钟">
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" id="historyStartBtn" onclick="startHistoryCollection()">
+                <i class="bi bi-play-fill me-1"></i>开始采集
+            </button>
+        </div>
+        <div class="alert alert-danger d-none m-3 py-2" id="historyError"></div>
+        <div class="history-progress" id="historyProgress"></div>
+        <div class="history-current" id="historyCurrent"></div>
+        <div class="history-table-wrap">
+            <table class="table table-sm table-hover align-middle history-table">
+                <thead>
+                    <tr>
+                        <th>事件名称</th>
+                        <th>Slug</th>
+                        <th class="text-end">事件交易量</th>
+                        <th>开始时间</th>
+                        <th class="text-end">conditionId</th>
+                        <th class="text-end">Token</th>
+                        <th class="text-end">曲线点</th>
+                        <th>采集时间</th>
+                    </tr>
+                </thead>
+                <tbody id="historyTableBody"></tbody>
+            </table>
+        </div>
+        <div class="history-pager d-none" id="historyPager">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="historyPrevBtn" onclick="changeHistoryPage(-1)">上一页</button>
+            <span id="historyPageInfo">-</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="historyNextBtn" onclick="changeHistoryPage(1)">下一页</button>
+        </div>
+    </div>
+
+    <div class="history-panel">
+        <div class="history-head">
+            <div>
+                <span class="history-title" id="detailTitle">价格曲线详情</span>
+                <span class="history-subtle ms-2" id="detailMeta">请选择一个已采集事件</span>
+            </div>
+        </div>
+        <div class="history-detail" id="historyDetail">
+            <div class="history-empty">点击上方事件名称查看 conditionId 价格曲线</div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let historyLimit = 50;
+let historyOffset = 0;
+let historyTotal = 0;
+let historyTaskId = '';
+let historyPollTimer = null;
+let currentDetail = null;
+const chartColors = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#f59e0b', '#0891b2'];
+
+function safeText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+function fmtVolume(value) {
+    const n = Number(value || 0);
+    if (!Number.isFinite(n)) return '-';
+    if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(2).replace(/\.00$/, '') + 'M';
+    if (Math.abs(n) >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+    return n.toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+}
+
+function fmtInt(value) {
+    const n = Number(value || 0);
+    return Number.isFinite(n) ? Math.round(n).toLocaleString('zh-CN') : '-';
+}
+
+function statCard(label, value) {
+    return `<div class="history-stat"><div class="value">${safeText(value)}</div><div class="label">${safeText(label)}</div></div>`;
+}
+
+function renderProgress(task) {
+    const stats = task?.stats || {};
+    document.getElementById('historyProgress').innerHTML = [
+        statCard('已扫描事件', fmtInt(stats.scanned_events)),
+        statCard('符合事件', fmtInt(stats.matched_events)),
+        statCard('符合conditionId', fmtInt(stats.matched_conditions)),
+        statCard('已采集Token', fmtInt(stats.collected_tokens)),
+        statCard('保存曲线点', fmtInt(stats.saved_price_points)),
+        statCard('失败数', fmtInt(stats.failed)),
+    ].join('');
+    const status = task?.status || 'idle';
+    const current = [
+        `状态：${status}`,
+        task?.current_tag ? `当前类型：${task.current_tag}` : '',
+        task?.current_event ? `当前事件：${task.current_event}` : '',
+        task?.finished_at ? `完成时间：${task.finished_at}` : '',
+    ].filter(Boolean).join(' · ');
+    const errors = Array.isArray(task?.errors) && task.errors.length
+        ? `<div class="text-danger mt-1">最近错误：${safeText(task.errors[task.errors.length - 1])}</div>`
+        : '';
+    document.getElementById('historyCurrent').innerHTML = safeText(current) + errors;
+}
+
+function collectionPayload() {
+    const windowParts = String(document.getElementById('historyWindowBefore').value || '60,60').split(',');
+    return {
+        tags: document.getElementById('historyTags').value,
+        days: Number(document.getElementById('historyDays').value || 90),
+        event_volume_min: Number(document.getElementById('historyEventVolumeMin').value || 50000),
+        condition_volume_min: Number(document.getElementById('historyConditionVolumeMin').value || 10000),
+        fidelity: Number(document.getElementById('historyFidelity').value || 1),
+        window_before_mins: Number(windowParts[0] || 60),
+        window_after_mins: Number(windowParts[1] || 60),
+    };
+}
+
+function setStartLoading(loading) {
+    const btn = document.getElementById('historyStartBtn');
+    btn.disabled = loading;
+    btn.innerHTML = loading
+        ? '<span class="spinner-border spinner-border-sm"></span> 采集中'
+        : '<i class="bi bi-play-fill me-1"></i>开始采集';
+}
+
+async function startHistoryCollection() {
+    const errorBox = document.getElementById('historyError');
+    errorBox.classList.add('d-none');
+    setStartLoading(true);
+    try {
+        const resp = await fetch('/api/market-management/history-price-collection/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(collectionPayload()),
+        });
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '启动采集失败');
+        historyTaskId = result.data.task_id;
+        renderProgress(result.data);
+        pollHistoryTask();
+    } catch (e) {
+        errorBox.textContent = '启动采集失败：' + e.message;
+        errorBox.classList.remove('d-none');
+        setStartLoading(false);
+    }
+}
+
+async function pollHistoryTask() {
+    if (!historyTaskId) return;
+    try {
+        const resp = await fetch('/api/market-management/history-price-collection/status?task_id=' + encodeURIComponent(historyTaskId));
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '查询任务失败');
+        const task = result.data || {};
+        renderProgress(task);
+        if (task.status === 'running') {
+            historyPollTimer = setTimeout(pollHistoryTask, 1500);
+            return;
+        }
+        setStartLoading(false);
+        loadHistoryEvents(true);
+    } catch (e) {
+        document.getElementById('historyError').textContent = '查询任务失败：' + e.message;
+        document.getElementById('historyError').classList.remove('d-none');
+        setStartLoading(false);
+    }
+}
+
+function updatePager(itemsCount) {
+    const pager = document.getElementById('historyPager');
+    if (historyTotal <= historyLimit) {
+        pager.classList.add('d-none');
+        return;
+    }
+    pager.classList.remove('d-none');
+    const start = historyOffset + 1;
+    const end = Math.min(historyOffset + itemsCount, historyTotal);
+    document.getElementById('historyPageInfo').textContent = `${start}-${end} / ${historyTotal}`;
+    document.getElementById('historyPrevBtn').disabled = historyOffset <= 0;
+    document.getElementById('historyNextBtn').disabled = historyOffset + historyLimit >= historyTotal;
+}
+
+async function loadHistoryEvents(resetPage = false) {
+    if (resetPage) historyOffset = 0;
+    const resp = await fetch(`/api/market-management/history-price-collection/events?limit=${historyLimit}&offset=${historyOffset}`);
+    const result = await resp.json();
+    if (!resp.ok || result.code !== 0) throw new Error(result.msg || '加载历史曲线事件失败');
+    const data = result.data || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    const defaults = data.defaults || {};
+    historyTotal = Number(data.total || 0);
+    if (defaults.tags) document.getElementById('historyTags').value = defaults.tags.join(',');
+    document.getElementById('historyDays').value = defaults.days || 90;
+    document.getElementById('historyEventVolumeMin').value = defaults.event_volume_min || 50000;
+    document.getElementById('historyConditionVolumeMin').value = defaults.condition_volume_min || 10000;
+    document.getElementById('historyFidelity').value = defaults.fidelity || 1;
+    document.getElementById('historyWindowBefore').value = `${defaults.window_before_mins || 60},${defaults.window_after_mins || 60}`;
+    document.getElementById('historyCount').textContent = `共 ${historyTotal} 个已采集事件`;
+    const tbody = document.getElementById('historyTableBody');
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="8" class="history-empty">暂无已采集历史价格曲线</td></tr>';
+        updatePager(0);
+        return;
+    }
+    tbody.innerHTML = items.map(item => {
+        const title = safeText(item.title || '-');
+        const externalLink = item.pm_url
+            ? `<a class="history-event-external" href="${safeText(item.pm_url)}" target="_blank" rel="noopener noreferrer" title="在 Polymarket 打开"><i class="bi bi-box-arrow-up-right"></i></a>`
+            : '';
+        return `<tr>
+            <td>
+                <div class="history-event-cell">
+                    <button type="button" class="history-event-btn" onclick="loadHistoryDetail('${safeText(item.event_id)}')">${title}</button>
+                    ${externalLink}
+                </div>
+            </td>
+            <td class="history-slug">${safeText(item.slug || '-')}</td>
+            <td class="text-end fw-semibold">${safeText(fmtVolume(item.volume))}</td>
+            <td>${safeText(item.start_time_text || '-')}</td>
+            <td class="text-end">${safeText(fmtInt(item.condition_count))}</td>
+            <td class="text-end">${safeText(fmtInt(item.token_count))}</td>
+            <td class="text-end">${safeText(fmtInt(item.price_points))}</td>
+            <td>${safeText(item.collected_at || '-')}</td>
+        </tr>`;
+    }).join('');
+    updatePager(items.length);
+}
+
+function changeHistoryPage(dir) {
+    const next = Math.max(0, historyOffset + dir * historyLimit);
+    if (next === historyOffset) return;
+    historyOffset = next;
+    loadHistoryEvents();
+}
+
+async function loadHistoryDetail(eventId) {
+    document.getElementById('historyDetail').innerHTML = '<div class="history-loading">加载价格曲线...</div>';
+    const resp = await fetch('/api/market-management/history-price-collection/detail?event_id=' + encodeURIComponent(eventId));
+    const result = await resp.json();
+    if (!resp.ok || result.code !== 0) throw new Error(result.msg || '加载价格曲线失败');
+    currentDetail = result.data || {};
+    renderHistoryDetail();
+}
+
+function renderHistoryDetail() {
+    const event = currentDetail?.event || {};
+    const markets = Array.isArray(currentDetail?.markets) ? currentDetail.markets : [];
+    document.getElementById('detailTitle').textContent = event.title || '价格曲线详情';
+    document.getElementById('detailMeta').textContent = `${event.slug || ''} · ${event.start_time_text || '-'}`;
+    if (!markets.length) {
+        document.getElementById('historyDetail').innerHTML = '<div class="history-empty">这个事件暂无已保存价格曲线</div>';
+        return;
+    }
+    document.getElementById('historyDetail').innerHTML = markets.map((market, idx) => {
+        const legend = (market.tokens || []).map((token, tokenIdx) => `
+            <span><i class="legend-dot" style="background:${chartColors[tokenIdx % chartColors.length]}"></i>${safeText(token.outcome || token.token_id)}</span>
+        `).join('');
+        return `<section class="condition-card">
+            <div class="condition-head">
+                <div>
+                    <div class="condition-title">${safeText(market.question || '-')}</div>
+                    <div class="condition-meta">conditionId：${safeText(market.condition_id || '-')}</div>
+                </div>
+                <div class="condition-meta">交易量：${safeText(fmtVolume(market.volume))}</div>
+            </div>
+            <div class="chart-wrap">
+                <canvas class="history-chart" id="historyChart${idx}"></canvas>
+                <div class="chart-tooltip" id="historyTooltip${idx}"></div>
+            </div>
+            <div class="chart-legend">${legend}</div>
+        </section>`;
+    }).join('');
+    requestAnimationFrame(() => markets.forEach((market, idx) => drawConditionChart(idx, market)));
+}
+
+function drawConditionChart(index, market) {
+    const canvas = document.getElementById('historyChart' + index);
+    const tooltip = document.getElementById('historyTooltip' + index);
+    const rect = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const w = rect.width;
+    const h = rect.height;
+    const pad = { left: 42, right: 16, top: 16, bottom: 28 };
+    const tokens = (market.tokens || []).filter(token => Array.isArray(token.points) && token.points.length);
+    const allPoints = tokens.flatMap(token => token.points).filter(point => point.t && Number.isFinite(Number(point.p)));
+    ctx.clearRect(0, 0, w, h);
+    if (!allPoints.length) {
+        ctx.fillStyle = '#64748b';
+        ctx.fillText('暂无曲线点', w / 2 - 30, h / 2);
+        return;
+    }
+    const minT = Math.min(...allPoints.map(point => Number(point.t)));
+    const maxT = Math.max(...allPoints.map(point => Number(point.t)));
+    const minP = Math.max(0, Math.min(...allPoints.map(point => Number(point.p))) - 0.03);
+    const maxP = Math.min(1, Math.max(...allPoints.map(point => Number(point.p))) + 0.03);
+    const x = t => pad.left + ((Number(t) - minT) / Math.max(1, maxT - minT)) * (w - pad.left - pad.right);
+    const y = p => pad.top + (1 - ((Number(p) - minP) / Math.max(0.0001, maxP - minP))) * (h - pad.top - pad.bottom);
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i <= 4; i += 1) {
+        const gy = pad.top + i * (h - pad.top - pad.bottom) / 4;
+        ctx.moveTo(pad.left, gy);
+        ctx.lineTo(w - pad.right, gy);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#64748b';
+    ctx.font = '11px system-ui, -apple-system, BlinkMacSystemFont, sans-serif';
+    for (let i = 0; i <= 4; i += 1) {
+        const p = maxP - i * (maxP - minP) / 4;
+        ctx.fillText(p.toFixed(3), 4, pad.top + i * (h - pad.top - pad.bottom) / 4 + 4);
+    }
+
+    tokens.forEach((token, tokenIdx) => {
+        const points = token.points.filter(point => point.t && Number.isFinite(Number(point.p))).sort((a, b) => Number(a.t) - Number(b.t));
+        ctx.strokeStyle = chartColors[tokenIdx % chartColors.length];
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        points.forEach((point, idx) => {
+            const px = x(point.t);
+            const py = y(point.p);
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+    });
+
+    canvas.onmousemove = event => {
+        const box = canvas.getBoundingClientRect();
+        const mouseX = event.clientX - box.left;
+        const targetT = minT + ((mouseX - pad.left) / Math.max(1, w - pad.left - pad.right)) * (maxT - minT);
+        let nearest = null;
+        for (const point of allPoints) {
+            const dist = Math.abs(Number(point.t) - targetT);
+            if (!nearest || dist < nearest.dist) nearest = { point, dist };
+        }
+        if (!nearest) return;
+        const rows = tokens.map(token => {
+            const point = token.points.reduce((best, item) => {
+                if (!item.t) return best;
+                const dist = Math.abs(Number(item.t) - Number(nearest.point.t));
+                return !best || dist < best.dist ? { item, dist } : best;
+            }, null);
+            return point ? `${safeText(token.outcome || token.token_id)}：${Number(point.item.p).toFixed(3)}` : '';
+        }).filter(Boolean).join('<br>');
+        tooltip.innerHTML = `${safeText(nearest.point.time || '-') }<br>${rows}`;
+        tooltip.style.display = 'block';
+        tooltip.style.left = Math.min(w - 270, Math.max(8, mouseX + 12)) + 'px';
+        tooltip.style.top = '16px';
+    };
+    canvas.onmouseleave = () => { tooltip.style.display = 'none'; };
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    renderProgress({ status: 'idle', stats: {} });
+    loadHistoryEvents().catch(e => {
+        document.getElementById('historyTableBody').innerHTML = `<tr><td colspan="8" class="history-empty text-danger">${safeText(e.message)}</td></tr>`;
+    });
+});
+
+window.addEventListener('resize', () => {
+    if (currentDetail) renderHistoryDetail();
+});
+</script>
+{% endblock %}
