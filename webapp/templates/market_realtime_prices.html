@@ -369,6 +369,10 @@
                 <input type="number" class="form-control form-control-sm" id="realtimeChangeThreshold" min="0.01" step="0.01" value="{{ realtime_defaults.change_threshold }}">
             </div>
             <div>
+                <label for="realtimeMinAlertProbability">最低告警概率</label>
+                <input type="number" class="form-control form-control-sm" id="realtimeMinAlertProbability" min="0" max="1" step="0.01" value="{{ realtime_defaults.min_alert_probability }}">
+            </div>
+            <div>
                 <label for="realtimeEndThreshold">结束阈值</label>
                 <input type="number" class="form-control form-control-sm" id="realtimeEndThreshold" min="0.5" max="1" step="0.01" value="{{ realtime_defaults.end_threshold }}">
             </div>
@@ -379,7 +383,7 @@
                 <i class="bi bi-save me-1"></i>保存配置
             </button>
         </div>
-        <div class="realtime-form-note">保存后，后续定时扫描和手动扫描都会使用这里的三个阈值配置。</div>
+        <div class="realtime-form-note">最新概率低于最低告警概率时，即使变化超过阈值也不会发送邮件。</div>
         <div class="realtime-progress" id="realtimeProgress"></div>
         <div class="realtime-current" id="realtimeCurrent"></div>
         <div class="realtime-table-wrap">
@@ -435,6 +439,7 @@ let selectedRealtimeEventId = '';
 const realtimeChartColors = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#f59e0b', '#0891b2'];
 let realtimeEventVolumeMinFallback = Number({{ realtime_defaults.event_volume_min }});
 let realtimeChangeThresholdFallback = Number({{ realtime_defaults.change_threshold }});
+let realtimeMinAlertProbabilityFallback = Number({{ realtime_defaults.min_alert_probability }});
 let realtimeEndThresholdFallback = Number({{ realtime_defaults.end_threshold }});
 
 function safeText(value) {
@@ -465,6 +470,7 @@ function realtimeCollectionPayload() {
         lookahead_hours: Number(document.getElementById('realtimeLookahead').value || 24),
         event_volume_min: Number(document.getElementById('realtimeEventVolumeMin').value || realtimeEventVolumeMinFallback),
         change_threshold: Number(document.getElementById('realtimeChangeThreshold').value || realtimeChangeThresholdFallback),
+        min_alert_probability: Number(document.getElementById('realtimeMinAlertProbability').value || realtimeMinAlertProbabilityFallback),
         end_threshold: Number(document.getElementById('realtimeEndThreshold').value || realtimeEndThresholdFallback),
     };
 }
@@ -485,6 +491,14 @@ function updateRealtimeChangeThresholdFallback(value) {
     }
 }
 
+function updateRealtimeMinAlertProbabilityFallback(value) {
+    const num = Number(value);
+    if (Number.isFinite(num)) {
+        realtimeMinAlertProbabilityFallback = num;
+        document.getElementById('realtimeMinAlertProbability').value = String(num);
+    }
+}
+
 function updateRealtimeEndThresholdFallback(value) {
     const num = Number(value);
     if (Number.isFinite(num)) {
@@ -497,6 +511,7 @@ async function saveRealtimeMonitorSettings(silent = false) {
     const payload = {
         event_volume_min: Number(document.getElementById('realtimeEventVolumeMin').value || realtimeEventVolumeMinFallback),
         change_threshold: Number(document.getElementById('realtimeChangeThreshold').value || realtimeChangeThresholdFallback),
+        min_alert_probability: Number(document.getElementById('realtimeMinAlertProbability').value || realtimeMinAlertProbabilityFallback),
         end_threshold: Number(document.getElementById('realtimeEndThreshold').value || realtimeEndThresholdFallback),
     };
     const resp = await fetch('/api/market-management/realtime-price-monitor/settings', {
@@ -509,6 +524,7 @@ async function saveRealtimeMonitorSettings(silent = false) {
     const saved = Number(result.data?.event_volume_min ?? payload.event_volume_min);
     updateRealtimeEventVolumeMinFallback(saved);
     updateRealtimeChangeThresholdFallback(result.data?.change_threshold ?? payload.change_threshold);
+    updateRealtimeMinAlertProbabilityFallback(result.data?.min_alert_probability ?? payload.min_alert_probability);
     updateRealtimeEndThresholdFallback(result.data?.end_threshold ?? payload.end_threshold);
     if (!silent) showToast('实时监控配置已保存', 'success');
     return saved;
@@ -639,6 +655,11 @@ async function loadRealtimeEvents(resetPage = false) {
         defaults.change_threshold !== undefined && defaults.change_threshold !== null
             ? defaults.change_threshold
             : realtimeChangeThresholdFallback
+    );
+    updateRealtimeMinAlertProbabilityFallback(
+        defaults.min_alert_probability !== undefined && defaults.min_alert_probability !== null
+            ? defaults.min_alert_probability
+            : realtimeMinAlertProbabilityFallback
     );
     updateRealtimeEndThresholdFallback(
         defaults.end_threshold !== undefined && defaults.end_threshold !== null

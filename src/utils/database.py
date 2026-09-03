@@ -1084,6 +1084,40 @@ class Database:
         finally:
             conn.close()
 
+    def update_realtime_price_monitor_event_status(
+        self,
+        event_id: str,
+        monitor_status: str,
+        last_checked_at: str = "",
+        last_error: str = "",
+        ended_at: str = "",
+    ) -> bool:
+        event_id = str(event_id or "").strip()
+        monitor_status = str(monitor_status or "").strip() or "upcoming"
+        if not event_id:
+            return False
+        conn = self._get_conn()
+        try:
+            conn.execute(
+                """
+                UPDATE realtime_price_monitor_events
+                SET monitor_status = ?,
+                    last_checked_at = COALESCE(NULLIF(?, ''), last_checked_at),
+                    last_error = COALESCE(NULLIF(?, ''), last_error),
+                    ended_at = COALESCE(NULLIF(?, ''), ended_at),
+                    updated_at = datetime('now')
+                WHERE event_id = ?
+                """,
+                (monitor_status, last_checked_at, last_error, ended_at, event_id),
+            )
+            conn.commit()
+            return True
+        except Exception as e:
+            print(f"Update realtime price monitor event status error: {e}")
+            return False
+        finally:
+            conn.close()
+
     def list_realtime_price_monitor_events(
         self,
         status: str = "",

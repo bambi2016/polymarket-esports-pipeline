@@ -1712,6 +1712,21 @@ function fmtOwnHoldingAvgPrice(value) {
     return (price * 100).toFixed(1) + '%';
 }
 
+function getPositionAvgPriceValue(pos) {
+    const value = parseFloat(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price);
+    return Number.isFinite(value) ? value : null;
+}
+
+function renderOwnHoldingSlippageHtml(pos, match, reverse) {
+    if (reverse) return '';
+    const targetAvgPrice = getPositionAvgPriceValue(pos);
+    const ownAvgPrice = getPositionAvgPriceValue(match);
+    if (targetAvgPrice == null || ownAvgPrice == null || targetAvgPrice === 0) return '';
+    const diffRatio = (targetAvgPrice - ownAvgPrice) / targetAvgPrice;
+    const cls = diffRatio >= 0 ? 'position-own-holding-slippage-positive' : 'position-own-holding-slippage-negative';
+    return `<span class="${cls}">划点 ${positionSafeText(fmtPctValue(diffRatio))}</span>`;
+}
+
 function getOwnHoldingMatchesForPosition(pos) {
     const conditionId = getPositionConditionId(pos);
     if (!conditionId || !currentSelfPositionsByCondition.size) return [];
@@ -1729,11 +1744,14 @@ function renderOwnHoldingDetails(pos) {
         const curText = fmtOwnHoldingAvgPrice(match?.curPrice ?? match?.cur_price ?? match?.currentPrice ?? match?.current_price);
         const matchAsset = getPositionAssetId(match);
         const reverse = rowAsset && matchAsset && rowAsset !== matchAsset;
+        const slippageHtml = renderOwnHoldingSlippageHtml(pos, match, reverse);
         return `<div class="position-own-holding-detail">
             <span class="position-own-holding-detail-label">持仓</span>
             <span>金额 ${positionSafeText(amountText)}</span>
-            <span>均价 ${positionSafeText(avgText)}</span>
+            <span>均价： ${positionSafeText(avgText)} 划点 ${slippageHtml}</span>
             <span>当前价格 ${positionSafeText(curText)}</span>
+            <span>划点 ${slippageHtml}</span>
+            
             ${reverse ? '<span class="position-own-holding-reverse">反向</span>' : ''}
         </div>`;
     }).join('');

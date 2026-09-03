@@ -848,11 +848,20 @@ if __name__ == "__main__":
     parser.add_argument("--top-n-day", type=int, default=40, help="日排名查询前多少个用户")
     parser.add_argument("--top-n-week", type=int, default=100, help="星期排名查询前多少个用户")
     parser.add_argument("--top-n-month", type=int, default=150, help="月排名查询前多少个用户")
+    parser.add_argument(
+        "--replace-today",
+        action="store_true",
+        help="写入前删除北京时间当天的 leaderboard_trackers 数据",
+    )
     args = parser.parse_args()
 
     from src.utils.database import Database
 
     db = Database()
+    if args.replace_today:
+        today = beijing_today()
+        if not db.delete_leaderboard_trackers_by_date(today):
+            raise SystemExit(f"删除北京时间当天数据失败: {today}")
     run_collect(
         db=db,
         top_n_day=args.top_n_day,

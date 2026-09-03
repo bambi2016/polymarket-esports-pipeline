@@ -37,10 +37,12 @@ from webapp.services.realtime_price_monitor_config import (
     get_realtime_price_monitor_change_threshold,
     get_realtime_price_monitor_end_threshold,
     get_realtime_price_monitor_event_volume_min,
+    get_realtime_price_monitor_min_alert_probability,
     get_realtime_price_monitor_settings,
     set_realtime_price_monitor_change_threshold,
     set_realtime_price_monitor_end_threshold,
     set_realtime_price_monitor_event_volume_min,
+    set_realtime_price_monitor_min_alert_probability,
 )
 
 router = APIRouter(tags=["market_management"])
@@ -1162,6 +1164,7 @@ async def market_management_realtime_price_monitor_events(
                     "lookahead_hours": POLYMARKET_REALTIME_PRICE_LOOKAHEAD_HOURS,
                     "event_volume_min": get_realtime_price_monitor_event_volume_min(),
                     "change_threshold": get_realtime_price_monitor_change_threshold(),
+                    "min_alert_probability": get_realtime_price_monitor_min_alert_probability(),
                     "end_threshold": get_realtime_price_monitor_end_threshold(),
                 },
             },
@@ -1367,18 +1370,27 @@ async def market_management_realtime_price_monitor_update_settings(payload: Dict
     try:
         volume_min = payload.get("event_volume_min")
         change_threshold = payload.get("change_threshold")
+        min_alert_probability = payload.get("min_alert_probability")
         end_threshold = payload.get("end_threshold")
-        if volume_min in (None, "") and change_threshold in (None, "") and end_threshold in (None, ""):
+        if (
+            volume_min in (None, "")
+            and change_threshold in (None, "")
+            and min_alert_probability in (None, "")
+            and end_threshold in (None, "")
+        ):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少配置项"})
         saved = {
             "event_volume_min": get_realtime_price_monitor_event_volume_min(),
             "change_threshold": get_realtime_price_monitor_change_threshold(),
+            "min_alert_probability": get_realtime_price_monitor_min_alert_probability(),
             "end_threshold": get_realtime_price_monitor_end_threshold(),
         }
         if volume_min not in (None, ""):
             saved["event_volume_min"] = set_realtime_price_monitor_event_volume_min(volume_min)
         if change_threshold not in (None, ""):
             saved["change_threshold"] = set_realtime_price_monitor_change_threshold(change_threshold)
+        if min_alert_probability not in (None, ""):
+            saved["min_alert_probability"] = set_realtime_price_monitor_min_alert_probability(min_alert_probability)
         if end_threshold not in (None, ""):
             saved["end_threshold"] = set_realtime_price_monitor_end_threshold(end_threshold)
         return {"code": 0, "msg": "配置已保存", "data": saved}

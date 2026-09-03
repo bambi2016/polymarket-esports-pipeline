@@ -30,7 +30,16 @@ from webapp.jobs.history_price_collection import (
     _to_float,
 )
 from webapp.jobs.market_events import _event_identity, _event_slug, _normalize_event
-from webapp.services.realtime_price_monitor_config import get_realtime_price_monitor_event_volume_min, set_realtime_price_monitor_event_volume_min
+from webapp.services.realtime_price_monitor_config import (
+    get_realtime_price_monitor_change_threshold,
+    get_realtime_price_monitor_end_threshold,
+    get_realtime_price_monitor_event_volume_min,
+    get_realtime_price_monitor_min_alert_probability,
+    set_realtime_price_monitor_change_threshold,
+    set_realtime_price_monitor_end_threshold,
+    set_realtime_price_monitor_event_volume_min,
+    set_realtime_price_monitor_min_alert_probability,
+)
 from webapp.settings import (
     DB_PATH,
     EMAIL_AUTH_CODE,
@@ -39,8 +48,6 @@ from webapp.settings import (
     EMAIL_SMTP_HOST,
     EMAIL_SMTP_PORT,
     EMAIL_USE_SSL,
-    POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD,
-    POLYMARKET_REALTIME_PRICE_END_THRESHOLD,
     POLYMARKET_REALTIME_PRICE_LOOKAHEAD_HOURS,
     POLYMARKET_REALTIME_PRICE_LOOKBACK_HOURS,
     POLYMARKET_REALTIME_PRICE_MAX_PAGES,
@@ -483,11 +490,15 @@ def _should_alert(
     previous_price: Optional[float],
     current_price: float,
     threshold: float,
+    min_alert_probability: float,
 ) -> Tuple[bool, float]:
     if previous_price in (None, 0) or current_price in (None, 0):
         return False, 0.0
     change_pct = abs(current_price - previous_price) / previous_price
-    return change_pct >= float(threshold), change_pct
+    return (
+        current_price >= float(min_alert_probability) and change_pct >= float(threshold),
+        change_pct,
+    )
 
 
 def _is_token_ended(price: float, end_threshold: float) -> bool:
@@ -629,6 +640,53 @@ def _upsert_event_state(
     return record
 
 
+def _event_all_tokens_ended(db: Database, event_id: str, end_threshold: float) -> bool:
+    token_rows = db.list_realtime_price_monitor_tokens(event_id)
+    if not token_rows:
+        return False
+    for row in token_rows:
+        status = str(row.get("status") or "").strip().lower()
+        if status == "ended":
+            continue
+        current_price = row.get("last_price")
+        if current_price in (None, ""):
+            return False
+        try:
+            if not _is_token_ended(float(current_price), end_threshold):
+                return False
+        except Exception:
+            return False
+    return True
+
+
+def _reconcile_expired_monitor_events(db: Database, end_threshold: float) -> int:
+    now = datetime.now(timezone.utc)
+    now_text = now.astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S")
+    reconciled = 0
+    try:
+        data = db.list_realtime_price_monitor_events(status="monitoring", limit=1000, offset=0)
+        for event in data.get("items", []) or []:
+            event_id = str(event.get("event_id") or "").strip()
+            if not event_id:
+                continue
+            end_dt = _parse_dt(event.get("end_time"), default_tz=timezone.utc)
+            should_end = bool(end_dt and now >= end_dt)
+            if not should_end:
+                should_end = _event_all_tokens_ended(db, event_id, end_threshold)
+            if not should_end:
+                continue
+            if db.update_realtime_price_monitor_event_status(
+                event_id,
+                "ended",
+                last_checked_at=event.get("last_checked_at") or now_text,
+                ended_at=event.get("ended_at") or now_text,
+            ):
+                reconciled += 1
+    except Exception as exc:
+        _log_exception("实时监控事件收口失败", exc, end_threshold=end_threshold)
+    return reconciled
+
+
 def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
     if not _run_lock.acquire(blocking=False):
         return {"status": "busy"}
@@ -655,8 +713,24 @@ def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
         if raw_event_volume_min not in (None, "")
         else get_realtime_price_monitor_event_volume_min()
     )
-    change_threshold = float(params.get("change_threshold") or POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD)
-    end_threshold = float(params.get("end_threshold") or POLYMARKET_REALTIME_PRICE_END_THRESHOLD)
+    raw_change_threshold = params.get("change_threshold")
+    change_threshold = (
+        float(raw_change_threshold)
+        if raw_change_threshold not in (None, "")
+        else get_realtime_price_monitor_change_threshold()
+    )
+    raw_min_alert_probability = params.get("min_alert_probability")
+    min_alert_probability = (
+        float(raw_min_alert_probability)
+        if raw_min_alert_probability not in (None, "")
+        else get_realtime_price_monitor_min_alert_probability()
+    )
+    raw_end_threshold = params.get("end_threshold")
+    end_threshold = (
+        float(raw_end_threshold)
+        if raw_end_threshold not in (None, "")
+        else get_realtime_price_monitor_end_threshold()
+    )
     tags = [str(item).strip() for item in (params.get("tags") or POLYMARKET_REALTIME_PRICE_TAG_SLUGS) if str(item).strip()]
     run_timeout = max(10.0, float(params.get("run_timeout") or POLYMARKET_REALTIME_PRICE_RUN_TIMEOUT))
     deadline = time.monotonic() + run_timeout
@@ -674,6 +748,7 @@ def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
         lookahead_hours=lookahead_hours,
         event_volume_min=event_volume_min,
         change_threshold=change_threshold,
+        min_alert_probability=min_alert_probability,
         end_threshold=end_threshold,
         run_timeout=run_timeout,
     )
@@ -736,6 +811,7 @@ def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
                 event_token_count = 0
                 event_last_alert_at = ""
                 event_last_error = ""
+                token_last_checked_at = started_text
                 event_started_monitoring_at = started_text if monitor_status == "monitoring" else ""
                 for market in hot_markets:
                     condition_id = _market_condition_id(market)
@@ -826,7 +902,12 @@ def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
                                         prev_price = float(prior[-2].get("p") or prior[-2].get("price"))
                                     except Exception:
                                         prev_price = None
-                            alert_needed, change_pct = _should_alert(prev_price, current_price, change_threshold)
+                            alert_needed, change_pct = _should_alert(
+                                prev_price,
+                                current_price,
+                                change_threshold,
+                                min_alert_probability,
+                            )
                             ended = _is_token_ended(current_price, end_threshold)
                             token_status = "ended" if ended else "watching"
                             if ended:
@@ -920,8 +1001,12 @@ def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
                                 "last_error": str(exc),
                             })
 
-                if monitor_status == "ended" or (end_dt and datetime.now(timezone.utc) >= end_dt):
+                event_should_end = monitor_status == "ended" or bool(end_dt and datetime.now(timezone.utc) >= end_dt)
+                if not event_should_end:
+                    event_should_end = _event_all_tokens_ended(db, event_id, end_threshold)
+                if event_should_end:
                     monitor_status = "ended"
+                ended_at_text = token_last_checked_at if event_token_count else started_text
                 db.upsert_realtime_price_monitor_event({
                     "event_id": event_id,
                     "slug": slug,
@@ -940,7 +1025,7 @@ def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
                     "last_error": event_last_error,
                     "raw_data": detail or raw_event,
                     "started_monitoring_at": started_text if monitor_status == "monitoring" else "",
-                    "ended_at": token_last_checked_at if monitor_status == "ended" else "",
+                    "ended_at": ended_at_text if monitor_status == "ended" else "",
                 })
                 _update_task(task_id, stats=dict(stats))
 
@@ -954,12 +1039,14 @@ def _run_monitor_cycle(task_id: str, params: Dict[str, Any]) -> Dict[str, Any]:
                     "email_sent": bool(email_result.get("email_sent")),
                     "email_error": email_result.get("email_error", ""),
                 })
+        reconciled_ended = _reconcile_expired_monitor_events(db, end_threshold)
         result = {
             "status": "ok" if not stats["failed"] else "warning",
             "stats": stats,
             "alert_count": len(alert_rows),
             "email_sent": bool(email_result.get("email_sent")),
             "email_error": email_result.get("email_error", ""),
+            "reconciled_ended_events": reconciled_ended,
             "tag_slugs": tags,
             "started_at": started_text,
             "finished_at": datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H:%M:%S"),
@@ -995,13 +1082,32 @@ def start_realtime_price_monitor(payload: Optional[Dict[str, Any]] = None) -> Di
     else:
         event_volume_min = get_realtime_price_monitor_event_volume_min()
 
+    raw_change_threshold = raw.get("change_threshold")
+    if raw_change_threshold not in (None, ""):
+        change_threshold = set_realtime_price_monitor_change_threshold(raw_change_threshold)
+    else:
+        change_threshold = get_realtime_price_monitor_change_threshold()
+
+    raw_min_alert_probability = raw.get("min_alert_probability")
+    if raw_min_alert_probability not in (None, ""):
+        min_alert_probability = set_realtime_price_monitor_min_alert_probability(raw_min_alert_probability)
+    else:
+        min_alert_probability = get_realtime_price_monitor_min_alert_probability()
+
+    raw_end_threshold = raw.get("end_threshold")
+    if raw_end_threshold not in (None, ""):
+        end_threshold = set_realtime_price_monitor_end_threshold(raw_end_threshold)
+    else:
+        end_threshold = get_realtime_price_monitor_end_threshold()
+
     params = {
         "tags": tags,
         "lookback_hours": _to_int(raw.get("lookback_hours"), POLYMARKET_REALTIME_PRICE_LOOKBACK_HOURS),
         "lookahead_hours": _to_int(raw.get("lookahead_hours"), POLYMARKET_REALTIME_PRICE_LOOKAHEAD_HOURS),
         "event_volume_min": event_volume_min,
-        "change_threshold": float(raw.get("change_threshold") or POLYMARKET_REALTIME_PRICE_CHANGE_THRESHOLD),
-        "end_threshold": float(raw.get("end_threshold") or POLYMARKET_REALTIME_PRICE_END_THRESHOLD),
+        "change_threshold": change_threshold,
+        "min_alert_probability": min_alert_probability,
+        "end_threshold": end_threshold,
         "run_timeout": float(raw.get("run_timeout") or POLYMARKET_REALTIME_PRICE_RUN_TIMEOUT),
     }
     task_id = uuid.uuid4().hex[:12]
