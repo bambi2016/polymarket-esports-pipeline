@@ -1748,9 +1748,8 @@ function renderOwnHoldingDetails(pos) {
         return `<div class="position-own-holding-detail">
             <span class="position-own-holding-detail-label">持仓</span>
             <span>金额 ${positionSafeText(amountText)}</span>
-            <span>均价： ${positionSafeText(avgText)} 划点 ${slippageHtml}</span>
+            <span>均价： ${positionSafeText(avgText)} ${slippageHtml}</span>
             <span>当前价格 ${positionSafeText(curText)}</span>
-            <span>划点 ${slippageHtml}</span>
             
             ${reverse ? '<span class="position-own-holding-reverse">反向</span>' : ''}
         </div>`;
