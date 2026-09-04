@@ -16,6 +16,11 @@ import requests
 from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
 
+from src.utils.external_apis import (
+    DATA_ACTIVITY_API,
+    DATA_CLOSED_POSITIONS_API,
+    GAMMA_MARKETS_BY_SLUG_API,
+)
 from webapp.settings import POLYMARKET_WALLET_ADDRESS
 from webapp.services.account_pnl import get_or_fetch_account_pnl, normalize_interval
 
@@ -39,9 +44,6 @@ _followed_account_refresh_lock = threading.Lock()
 _followed_account_refresh_wallets = set()
 _followed_account_refresh_tasks: Dict[str, Dict[str, Any]] = {}
 _FOLLOWED_ACCOUNT_REFRESH_TASK_LIMIT = 200
-_GAMMA_MARKET_BY_SLUG_API = "https://gamma-api.polymarket.com/markets/slug/"
-_POLYMARKET_CLOSED_POSITIONS_API = "https://data-api.polymarket.com/closed-positions"
-_POLYMARKET_ACTIVITY_API = "https://data-api.polymarket.com/activity"
 """后台任务状态:
 {
     "status": "running" | "done" | "error",
@@ -146,7 +148,7 @@ def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
         return None
     try:
         resp = requests.get(
-            _GAMMA_MARKET_BY_SLUG_API + quote(slug, safe=""),
+            f"{GAMMA_MARKETS_BY_SLUG_API}/{quote(slug, safe='')}",
             timeout=10,
         )
         if resp.status_code == 404:
@@ -1212,7 +1214,7 @@ async def followed_accounts_closed_positions(
         )
         sort_direction = "ASC" if str(sort_dir or "").strip().lower() == "asc" else "DESC"
         data = _fetch_followed_account_data_api(
-            _POLYMARKET_CLOSED_POSITIONS_API,
+            DATA_CLOSED_POSITIONS_API,
             wallet,
             {"sortBy": sort_field, "sortDirection": sort_direction, "limit": limit, "offset": offset},
         )
@@ -1234,7 +1236,7 @@ async def followed_accounts_activity(
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
         data = _fetch_followed_account_data_api(
-            _POLYMARKET_ACTIVITY_API,
+            DATA_ACTIVITY_API,
             wallet,
             {"limit": limit, "offset": offset},
         )

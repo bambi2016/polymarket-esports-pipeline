@@ -2,7 +2,7 @@
 import requests
 from typing import Any, Dict, List, Optional
 from .base import BaseCollector
-from ..utils.config import config
+from ..utils.external_apis import CLOB_BASE_URL
 
 
 class PolymarketCLOBCollector(BaseCollector):
@@ -14,7 +14,7 @@ class PolymarketCLOBCollector(BaseCollector):
             rate_limit=15000,
             rate_period=10.0
         )
-        self.base_url = config["apis"]["py"]["clob_base_url"]
+        self.base_url = CLOB_BASE_URL
 
     def _get(self, endpoint: str, params: Dict = None) -> Dict:
         url = f"{self.base_url}{endpoint}"

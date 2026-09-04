@@ -6,8 +6,8 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from src.utils.database import Database
+from src.utils.external_apis import USER_PNL_API
 
-POLYMARKET_USER_PNL_API = "https://user-pnl-api.polymarket.com/user-pnl"
 ALLOWED_INTERVALS = {"1d", "1w", "1m", "1y", "ytd", "all"}
 ALLOWED_FIDELITY = {"1h", "6h", "1d", "1w"}
 
@@ -97,7 +97,7 @@ def fetch_account_pnl(wallet: str,
     interval, fidelity = normalize_interval(interval, fidelity)
     upstream_interval = "all" if interval in {"1y", "ytd"} else interval
     resp = requests.get(
-        POLYMARKET_USER_PNL_API,
+        USER_PNL_API,
         params={
             "user_address": wallet,
             "interval": upstream_interval,

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Body
 from fastapi import Query
 from fastapi.responses import JSONResponse
 
+from src.utils.external_apis import CLOB_PRICES_HISTORY_API
 from webapp.services.trading import PolymarketTradingService, TradingError
 
 router = APIRouter(tags=["trading"])
@@ -42,7 +43,7 @@ async def price_history(
             params["startTs"] = start_ts
         if end_ts is not None:
             params["endTs"] = end_ts
-        resp = requests.get("https://clob.polymarket.com/prices-history", params=params, timeout=15)
+        resp = requests.get(CLOB_PRICES_HISTORY_API, params=params, timeout=15)
         resp.raise_for_status()
         data = resp.json()
         return {"code": 0, "data": data}

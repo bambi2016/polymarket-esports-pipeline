@@ -19,11 +19,11 @@ from scripts.collect_leaderboard import (
     _fetch_user_stats,
 )
 from src.utils.database import Database
+from src.utils.external_apis import DATA_CLOSED_POSITIONS_API
 from webapp.services.account_pnl import get_cached_account_pnl
 
 router = APIRouter(tags=["account_score"])
 
-_CLOSED_POSITIONS_API = "https://data-api.polymarket.com/closed-positions"
 _HTTP_TIMEOUT = 8
 
 
@@ -143,7 +143,7 @@ def _sum_current_position_value(positions: List[Dict[str, Any]]) -> float:
 def _fetch_closed_positions_count(wallet: str) -> Optional[int]:
     try:
         resp = requests.get(
-            _CLOSED_POSITIONS_API,
+            DATA_CLOSED_POSITIONS_API,
             params={
                 "user": wallet,
                 "limit": 100,

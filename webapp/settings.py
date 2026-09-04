@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 
+from src.utils.external_apis import POLYMARKET_CONNECTIVITY_TEST_URL
+
 # 项目根目录（webapp/ 的父目录）
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -26,10 +28,6 @@ FOLLOWED_POSITION_ALERT_RATIO = 0.1
 
 # Polymarket 联通性检查
 POLYMARKET_CONNECTIVITY_CHECK_INTERVAL_MINS = 5
-POLYMARKET_CONNECTIVITY_TEST_URL = (
-    "https://data-api.polymarket.com/v1/user-stats?proxyAddress="
-    "0x204f72f35326db932158cba6adff0b9a1da95e14"
-)
 
 # 持仓管理交易历史同步
 POSITIONS_TRADE_SYNC_INTERVAL_MINS = int(os.getenv("POLY_POSITIONS_TRADE_SYNC_INTERVAL_MINS", "60"))

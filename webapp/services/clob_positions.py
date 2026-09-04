@@ -7,7 +7,7 @@ from typing import Any, Dict, List
 
 import requests
 
-from src.utils.config import config
+from src.utils.external_apis import DATA_POSITIONS_API
 
 POSITIONS_API_TIMEOUT_SECONDS = 10
 POSITIONS_LIMIT = 50
@@ -35,7 +35,7 @@ def _normalize_wallet(value: Any) -> str:
 
 
 def positions_api_url() -> str:
-    return str(config["apis"]["py"]["data_base_url"]).rstrip("/") + "/positions"
+    return DATA_POSITIONS_API
 
 
 def _positions_value(rows: List[Dict[str, Any]]) -> float:

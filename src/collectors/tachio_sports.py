@@ -3,6 +3,7 @@ import requests
 from typing import Any, Dict, List, Optional
 from .base import BaseCollector
 from ..utils.config import config
+from ..utils.external_apis import TACHIO_BASE_URL
 
 
 class TachioSportsCollector(BaseCollector):
@@ -14,7 +15,7 @@ class TachioSportsCollector(BaseCollector):
             rate_limit=300,
             rate_period=60.0
         )
-        self.base_url = config["apis"]["tachio_sports"]["base_url"]
+        self.base_url = TACHIO_BASE_URL
         self.api_key = config["apis"]["tachio_sports"]["api_key"]
 
     def _get(self, endpoint: str, params: Dict = None) -> Dict:

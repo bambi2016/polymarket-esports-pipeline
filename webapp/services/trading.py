@@ -8,8 +8,8 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
-from src.utils.config import config
 from src.utils.database import Database
+from src.utils.external_apis import CLOB_BASE_URL, CLOB_BOOK_API
 from webapp.services.user_positions import record_submitted_order, schedule_order_reconcile
 from webapp.settings import (
     POLYMARKET_PRIVATE_KEY,
@@ -106,11 +106,11 @@ class PolymarketTradingService:
 
     def __init__(self, db: Optional[Database] = None):
         self.db = db or Database()
-        self.clob_base_url = config["apis"]["py"]["clob_base_url"].rstrip("/")
+        self.clob_base_url = CLOB_BASE_URL.rstrip("/")
 
     def fetch_book(self, token_id: str) -> Dict[str, Any]:
         resp = requests.get(
-            f"{self.clob_base_url}/book",
+            CLOB_BOOK_API,
             params={"token_id": token_id},
             timeout=10,
         )

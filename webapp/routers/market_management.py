@@ -13,8 +13,12 @@ import requests
 from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import JSONResponse
 
-from src.utils.config import config
 from src.utils.database import Database
+from src.utils.external_apis import (
+    DATA_HOLDERS_API,
+    GAMMA_EVENTS_BY_SLUG_API,
+    POLYMARKET_ZH_EVENT_URL,
+)
 from webapp.settings import (
     POLYMARKET_HISTORY_PRICE_CONDITION_VOLUME_MIN,
     POLYMARKET_HISTORY_PRICE_DAYS,
@@ -49,7 +53,6 @@ router = APIRouter(tags=["market_management"])
 
 templates = None
 CN_TZ = ZoneInfo("Asia/Shanghai")
-DATA_API_BASE = "https://data-api.polymarket.com"
 MAX_ANALYSIS_TASKS = 20
 MIN_HOLDER_AMOUNT = 1000.0
 _analysis_tasks: Dict[str, Dict[str, Any]] = {}
@@ -167,9 +170,8 @@ def _event_type_text(item: Dict[str, Any]) -> str:
 
 
 def _gamma_get_event_by_slug(slug: str) -> Dict[str, Any]:
-    base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
     resp = requests.get(
-        f"{base_url}/events/slug/{slug}",
+        f"{GAMMA_EVENTS_BY_SLUG_API}/{slug}",
         timeout=max(1.0, POLYMARKET_MARKET_EVENTS_REQUEST_TIMEOUT),
     )
     resp.raise_for_status()
@@ -289,7 +291,7 @@ def _market_outcomes(market: Dict[str, Any]) -> List[str]:
 
 def _fetch_holders(condition_id: str, limit: int) -> Any:
     resp = requests.get(
-        f"{DATA_API_BASE}/holders",
+        DATA_HOLDERS_API,
         params={"market": condition_id, "limit": limit},
         timeout=20,
     )
@@ -805,7 +807,7 @@ def _normalize_event_item(item: Dict[str, Any]) -> Dict[str, Any]:
     slug = str(item.get("slug") or "").strip()
     pm_url = str(raw.get("url") or raw.get("eventUrl") or raw.get("link") or "").strip()
     if not pm_url and slug:
-        pm_url = f"https://polymarket.com/event/{slug}"
+        pm_url = POLYMARKET_ZH_EVENT_URL.format(slug=slug)
 
     return {
         "event_id": item.get("event_id") or "",
@@ -948,7 +950,7 @@ def _normalize_history_price_event(item: Dict[str, Any]) -> Dict[str, Any]:
         "curve_start": item.get("curve_start") or "",
         "curve_end": item.get("curve_end") or "",
         "collected_at": item.get("collected_at") or "",
-        "pm_url": item.get("pm_url") or (f"https://polymarket.com/zh/event/{item.get('slug')}" if item.get("slug") else ""),
+        "pm_url": item.get("pm_url") or (POLYMARKET_ZH_EVENT_URL.format(slug=item.get("slug")) if item.get("slug") else ""),
     }
 
 
@@ -975,7 +977,7 @@ def _normalize_realtime_monitor_event(item: Dict[str, Any]) -> Dict[str, Any]:
         "last_checked_at": item.get("last_checked_at") or "",
         "last_alert_at": item.get("last_alert_at") or "",
         "last_error": item.get("last_error") or "",
-        "pm_url": item.get("pm_url") or (f"https://polymarket.com/zh/event/{item.get('slug')}" if item.get("slug") else ""),
+        "pm_url": item.get("pm_url") or (POLYMARKET_ZH_EVENT_URL.format(slug=item.get("slug")) if item.get("slug") else ""),
         "started_monitoring_at": item.get("started_monitoring_at") or "",
         "ended_at": item.get("ended_at") or "",
     }

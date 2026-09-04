@@ -13,9 +13,14 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from src.processors.cleaner import DataCleaner
-from src.utils.config import config
 from src.utils.logger import logger
 from src.utils.database import Database
+from src.utils.external_apis import (
+    CLOB_PRICES_HISTORY_API,
+    GAMMA_EVENTS_API,
+    GAMMA_EVENTS_BY_SLUG_API,
+    GAMMA_MARKETS_API,
+)
 from webapp.jobs.market_events import _as_list, _event_identity, _event_slug, _normalize_event
 from webapp.settings import (
     DB_PATH,
@@ -213,9 +218,8 @@ def _event_time_window(
 
 
 def _gamma_get_events(tag_slug: str, page_limit: int, offset: int) -> Any:
-    base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
     resp = requests.get(
-        f"{base_url}/events",
+        GAMMA_EVENTS_API,
         params={
             "limit": page_limit,
             "offset": offset,
@@ -280,9 +284,8 @@ def _gamma_get_events_with_fallback(
 
 
 def _gamma_get_event_by_slug(slug: str) -> Dict[str, Any]:
-    base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
     resp = requests.get(
-        f"{base_url}/events/slug/{slug}",
+        f"{GAMMA_EVENTS_BY_SLUG_API}/{slug}",
         timeout=max(1.0, POLYMARKET_HISTORY_PRICE_REQUEST_TIMEOUT),
     )
     resp.raise_for_status()
@@ -299,10 +302,9 @@ def _gamma_get_markets_by_slug(slug: str, limit: int = 50) -> List[Dict[str, Any
         return [item for item in _as_list(payload) if isinstance(item, dict)]
     except Exception as exc:
         _log_exception("Gamma markets 补拉失败，改用备用接口", exc, slug=slug, limit=limit)
-        base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
         try:
             resp = requests.get(
-                f"{base_url}/markets",
+                GAMMA_MARKETS_API,
                 params={"slug": slug, "limit": limit},
                 timeout=max(1.0, POLYMARKET_HISTORY_PRICE_REQUEST_TIMEOUT),
             )
@@ -314,9 +316,8 @@ def _gamma_get_markets_by_slug(slug: str, limit: int = 50) -> List[Dict[str, Any
 
 
 def _fetch_price_history(token_id: str, start_ts: int, end_ts: int, fidelity: int) -> Any:
-    clob_url = str(config["apis"]["py"]["clob_base_url"]).rstrip("/")
     resp = requests.get(
-        f"{clob_url}/prices-history",
+        CLOB_PRICES_HISTORY_API,
         params={
             "market": token_id,
             "fidelity": max(1, int(fidelity or 1)),

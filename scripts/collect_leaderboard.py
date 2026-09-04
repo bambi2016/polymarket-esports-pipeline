@@ -26,28 +26,25 @@ from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 import requests
-# Polymarket 数据接口 - 排行榜接口
-# 用途：获取排行榜跟单账户、交易员榜单、盈亏排名数据
-API_BASE = "https://data-api.polymarket.com/v1/leaderboard"
-GAMMA_API = "https://gamma-api.polymarket.com"
+from src.utils.external_apis import (
+    DATA_ACTIVITY_API,
+    DATA_POSITIONS_API,
+    LEADERBOARD_API,
+    PROFILE_PAGE_BASE,
+    POLYMARKET_ZH_PROFILE_URL,
+    USER_STATS_API,
+)
 
-# 持仓接口
-# 用途：查询指定账户当前未平仓头寸、持仓份额、标的、盈亏、仓位价值
-POSITIONS_API = "https://data-api.polymarket.com/positions"
-# 账号统计接口：直接使用聚合 user-stats 接口
-USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"
 REQUESTS_TIMEOUT = 30
 PAGE_SIZE = 20
 MIN_ROI = 0.03  # 最小 ROI 3%
 ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
-ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交易记录）
 PERIOD_TAG_LABELS = {
     "day": "日排行",
     "week": "周排行",
     "month": "月排行",
     "all": "全部排行",
 }
-PROFILE_PAGE_BASE = "https://polymarket.com/zh/@{}"
 LATEST_INSERT_ALERT_SUBJECT = "polymarket热门追踪账号，请跟进"
 BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 
@@ -82,7 +79,7 @@ def _fetch_page(
         params["user"] = user
     for attempt in range(1, max(1, retries) + 1):
         try:
-            resp = requests.get(API_BASE, params=params, timeout=REQUESTS_TIMEOUT)
+            resp = requests.get(LEADERBOARD_API, params=params, timeout=REQUESTS_TIMEOUT)
             resp.raise_for_status()
             data = resp.json()
             if isinstance(data, list):
@@ -263,7 +260,7 @@ def _build_latest_insert_alert_html(entries: List[Dict]) -> str:
     for entry in entries:
         user_name = html.escape(str(entry.get("user_name") or ""))
         wallet = str(entry.get("proxy_wallet") or "").lower()
-        profile_url = html.escape(f"https://polymarket.com/zh/profile/{wallet}")
+        profile_url = html.escape(POLYMARKET_ZH_PROFILE_URL.format(wallet=wallet))
         rows.append(
             "<tr>"
             f"<td>{user_name}</td>"
@@ -344,7 +341,7 @@ def _fetch_positions(proxy_wallet: str, retries: int = 3, **extra_params) -> Lis
             if extra_params:
                 params.update(extra_params)
             resp = requests.get(
-                POSITIONS_API,
+                DATA_POSITIONS_API,
                 params=params,
                 timeout=REQUESTS_TIMEOUT,
             )
@@ -499,7 +496,7 @@ def _fetch_activity_data(proxy_wallet: str, retries: int = 2) -> List[Dict]:
     for attempt in range(1, retries + 1):
         try:
             resp = requests.get(
-                ACTIVITY_API,
+                DATA_ACTIVITY_API,
                 params={
                     "user": proxy_wallet,
                     "type": "TRADE",

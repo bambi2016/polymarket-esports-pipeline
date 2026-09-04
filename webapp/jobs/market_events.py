@@ -6,8 +6,8 @@ from typing import Any, Dict, Iterable, List, Set, Tuple
 import requests
 
 from src.processors.cleaner import DataCleaner
-from src.utils.config import config
 from src.utils.database import Database
+from src.utils.external_apis import GAMMA_EVENTS_API, GAMMA_EVENTS_BY_SLUG_API, POLYMARKET_ZH_EVENT_URL
 from webapp.settings import (
     DB_PATH,
     POLYMARKET_MARKET_EVENT_TAG_SLUGS,
@@ -88,7 +88,7 @@ def _normalize_event(raw_event: Dict[str, Any], source_tags: Iterable[str]) -> D
     cleaned["slug"] = cleaned.get("slug") or slug
     cleaned["league"] = ",".join(source_tag_list)
     if not cleaned.get("pm_url") and cleaned.get("slug"):
-        cleaned["pm_url"] = f"https://polymarket.com/zh/event/{cleaned['slug']}"
+        cleaned["pm_url"] = POLYMARKET_ZH_EVENT_URL.format(slug=cleaned["slug"])
     return cleaned
 
 
@@ -97,7 +97,6 @@ def _deadline_exceeded(deadline: float) -> bool:
 
 
 def _gamma_get_events(tag_slug: str, closed: bool, limit: int, offset: int) -> Any:
-    base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
     params = {
         "limit": limit,
         "closed": "true" if closed else "false",
@@ -106,19 +105,14 @@ def _gamma_get_events(tag_slug: str, closed: bool, limit: int, offset: int) -> A
     }
     if offset > 0:
         params["offset"] = offset
-    resp = requests.get(
-        f"{base_url}/events",
-        params=params,
-        timeout=max(1.0, POLYMARKET_MARKET_EVENTS_REQUEST_TIMEOUT),
-    )
+    resp = requests.get(GAMMA_EVENTS_API, params=params, timeout=max(1.0, POLYMARKET_MARKET_EVENTS_REQUEST_TIMEOUT))
     resp.raise_for_status()
     return resp.json()
 
 
 def _gamma_get_event_by_slug(slug: str) -> Dict[str, Any]:
-    base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
     resp = requests.get(
-        f"{base_url}/events/slug/{slug}",
+        f"{GAMMA_EVENTS_BY_SLUG_API}/{slug}",
         timeout=max(1.0, POLYMARKET_MARKET_EVENTS_REQUEST_TIMEOUT),
     )
     resp.raise_for_status()

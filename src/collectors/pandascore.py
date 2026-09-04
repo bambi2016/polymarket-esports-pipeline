@@ -2,7 +2,7 @@
 import requests
 from typing import Any, Dict, List, Optional
 from .base import BaseCollector
-from ..utils.config import config
+from ..utils.external_apis import PANDASCORE_BASE_URL
 
 
 # PandaScore 游戏 slug 映射（官方 videogame.slug 值）
@@ -24,7 +24,7 @@ class PandaScoreCollector(BaseCollector):
             rate_limit=1000,
             rate_period=3600.0
         )
-        self.base_url = config["apis"]["pandascore"]["base_url"]
+        self.base_url = PANDASCORE_BASE_URL
         self.api_key = config["apis"]["pandascore"]["api_key"]
 
     def _get(self, endpoint: str, params: Dict = None) -> List[Dict]:

@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Any, List
 
-from src.utils.config import config
+from src.utils.external_apis import CLOB_BASE_URL
 from webapp.settings import (
     POLYMARKET_CHAIN_ID,
     POLYMARKET_PRIVATE_KEY,
@@ -71,7 +71,7 @@ def _validate_base_config() -> None:
 
 
 def clob_host() -> str:
-    return str(config["apis"]["py"]["clob_base_url"]).rstrip("/")
+    return CLOB_BASE_URL.rstrip("/")
 
 
 @lru_cache(maxsize=1)

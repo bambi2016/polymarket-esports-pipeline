@@ -3,7 +3,7 @@ import requests
 from typing import Any, Dict, List, Optional
 from .base import BaseCollector
 from ..utils.logger import logger
-from ..utils.config import config
+from ..utils.external_apis import GAMMA_BASE_URL
 
 
 class PolymarketGammaCollector(BaseCollector):
@@ -15,7 +15,7 @@ class PolymarketGammaCollector(BaseCollector):
             rate_limit=4000,
             rate_period=10.0
         )
-        self.base_url = config["apis"]["py"]["base_url"]
+        self.base_url = GAMMA_BASE_URL
 
     def _get(self, endpoint: str, params: Dict = None) -> Dict:
         """GET 请求封装"""

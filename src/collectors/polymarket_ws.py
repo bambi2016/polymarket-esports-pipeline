@@ -4,7 +4,7 @@ import json
 import time
 from typing import Any, Callable, Dict, List, Optional
 from .base import BaseCollector
-from ..utils.config import config
+from ..utils.external_apis import POLYMARKET_WS_URL
 
 
 class PolymarketWSCollector(BaseCollector):
@@ -16,7 +16,7 @@ class PolymarketWSCollector(BaseCollector):
             rate_limit=1000,
             rate_period=60.0
         )
-        self.ws_url = config["apis"]["py"]["ws_url"]
+        self.ws_url = POLYMARKET_WS_URL
         self.subscriptions = []
         self._callbacks = []
 

@@ -19,8 +19,14 @@ from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
 from src.collectors.polymarket_gamma import PolymarketGammaCollector
-from src.utils.config import config
 from src.utils.database import Database
+from src.utils.external_apis import (
+    CLOB_PRICES_HISTORY_API,
+    GAMMA_EVENTS_API,
+    GAMMA_EVENTS_BY_SLUG_API,
+    GAMMA_MARKETS_API,
+    POLYMARKET_ZH_EVENT_URL,
+)
 from src.utils.logger import logger
 from webapp.jobs.history_price_collection import (
     _extract_markets,
@@ -59,7 +65,6 @@ from webapp.settings import (
 )
 
 
-DATA_API_BASE = "https://data-api.polymarket.com"
 MAX_TASKS = 20
 _tasks: Dict[str, Dict[str, Any]] = {}
 _task_lock = threading.Lock()
@@ -190,7 +195,7 @@ def _event_url(raw_event: Dict[str, Any], slug: str) -> str:
         value = _normalize_text(raw_event.get(key))
         if value:
             return value
-    return f"https://polymarket.com/zh/event/{slug}" if slug else ""
+    return POLYMARKET_ZH_EVENT_URL.format(slug=slug) if slug else ""
 
 
 def _task_snapshot(task: Dict[str, Any]) -> Dict[str, Any]:
@@ -249,9 +254,8 @@ def _log_exception(message: str, exc: Exception, **context: Any) -> None:
 
 
 def _gamma_get_events(tag_slug: str, offset: int = 0, limit: int = 100) -> List[Dict[str, Any]]:
-    base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
     resp = requests.get(
-        f"{base_url}/events",
+        GAMMA_EVENTS_API,
         params={
             "active": "true",
             "closed": "false",
@@ -277,9 +281,8 @@ def _gamma_get_events(tag_slug: str, offset: int = 0, limit: int = 100) -> List[
 
 
 def _gamma_get_event_by_slug(slug: str) -> Dict[str, Any]:
-    base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
     resp = requests.get(
-        f"{base_url}/events/slug/{slug}",
+        f"{GAMMA_EVENTS_BY_SLUG_API}/{slug}",
         timeout=max(1.0, POLYMARKET_REALTIME_PRICE_REQUEST_TIMEOUT),
     )
     resp.raise_for_status()
@@ -295,10 +298,9 @@ def _gamma_get_markets_by_slug(slug: str) -> List[Dict[str, Any]]:
         return [item for item in markets or [] if isinstance(item, dict)]
     except Exception as exc:
         _log_exception("实时监控 markets 补拉失败，改用备用接口", exc, slug=slug)
-        base_url = str(config["apis"]["py"]["base_url"]).rstrip("/")
         try:
             resp = requests.get(
-                f"{base_url}/markets",
+                GAMMA_MARKETS_API,
                 params={"slug": slug, "limit": 50},
                 timeout=max(1.0, POLYMARKET_REALTIME_PRICE_REQUEST_TIMEOUT),
             )
@@ -409,7 +411,7 @@ def _normalize_event_item(item: Dict[str, Any]) -> Dict[str, Any]:
     slug = _normalize_text(item.get("slug"))
     pm_url = _normalize_text(raw.get("url") or raw.get("eventUrl") or raw.get("link"))
     if not pm_url and slug:
-        pm_url = f"https://polymarket.com/zh/event/{slug}"
+        pm_url = POLYMARKET_ZH_EVENT_URL.format(slug=slug)
     return {
         "event_id": _normalize_text(item.get("event_id")),
         "slug": slug,
@@ -427,9 +429,8 @@ def _normalize_event_item(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _fetch_price_history(token_id: str, start_ts: int, end_ts: int, fidelity: int = 1) -> List[Dict[str, Any]]:
-    clob_url = str(config["apis"]["py"]["clob_base_url"]).rstrip("/")
     resp = requests.get(
-        f"{clob_url}/prices-history",
+        CLOB_PRICES_HISTORY_API,
         params={
             "market": token_id,
             "fidelity": max(1, int(fidelity or 1)),

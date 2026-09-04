@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 
 from scripts.collect_leaderboard import _fetch_position_value
 from src.utils.database import Database
+from src.utils.external_apis import POLYMARKET_ZH_PROFILE_URL
 from webapp.settings import (
     DB_PATH,
     EMAIL_AUTH_CODE,
@@ -156,7 +157,7 @@ class FollowedPositionMonitor:
             "history_id": history_id,
             "user_name": user_name or wallet[:10],
             "wallet": wallet,
-            "profile_url": f"https://polymarket.com/zh/profile/{wallet}",
+            "profile_url": POLYMARKET_ZH_PROFILE_URL.format(wallet=wallet),
             "note": str(account.get("note") or "").strip(),
             "delta_value": delta_value,
             "previous_position_value": previous_value,
