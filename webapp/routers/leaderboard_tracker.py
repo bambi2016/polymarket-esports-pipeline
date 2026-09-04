@@ -37,6 +37,8 @@ _position_refresh_lock = threading.Lock()
 _position_refresh_task: Optional[Dict[str, Any]] = None
 _followed_account_refresh_lock = threading.Lock()
 _followed_account_refresh_wallets = set()
+_followed_account_refresh_tasks: Dict[str, Dict[str, Any]] = {}
+_FOLLOWED_ACCOUNT_REFRESH_TASK_LIMIT = 200
 _GAMMA_MARKET_BY_SLUG_API = "https://gamma-api.polymarket.com/markets/slug/"
 _POLYMARKET_CLOSED_POSITIONS_API = "https://data-api.polymarket.com/closed-positions"
 _POLYMARKET_ACTIVITY_API = "https://data-api.polymarket.com/activity"
@@ -394,7 +396,7 @@ async def leaderboard_tracker_dates():
 
 @router.post("/api/leaderboard-tracker/refresh-position-values", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = Body(...)):
-    """提交批量刷新当前列表账号持仓价值的后台任务。"""
+    """提交批量刷新当前列表账号持仓价值和生效持仓数的后台任务。"""
     global _position_refresh_task
     try:
         todo = _normalize_position_refresh_accounts(payload)
@@ -405,7 +407,7 @@ async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = 
             if _position_refresh_task is not None and _position_refresh_task.get("status") == "running":
                 return JSONResponse(status_code=409, content={
                     "code": 1,
-                    "msg": "持仓价值刷新任务正在进行中，请稍后再试",
+                    "msg": "持仓价值和生效持仓刷新任务正在进行中，请稍后再试",
                     "data": _position_refresh_task,
                 })
 
@@ -432,7 +434,7 @@ async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = 
 
         return {
             "code": 0,
-            "msg": "持仓价值刷新任务已提交，正在后台执行",
+            "msg": "持仓价值和生效持仓刷新任务已提交，正在后台执行",
             "data": {"started_at": now_str, "total": len(todo)},
         }
     except Exception as e:
@@ -503,13 +505,13 @@ def _normalize_position_refresh_accounts(payload: Dict[str, Any]) -> list:
 
 
 def _run_position_refresh_task(accounts: list):
-    """后台刷新当前列表账号的持仓价值。"""
+    """后台刷新当前列表账号的持仓价值和生效持仓数。"""
     global _position_refresh_task
     results = []
     updated = 0
     failed = 0
     try:
-        from scripts.collect_leaderboard import _fetch_position_value
+        from scripts.collect_leaderboard import _fetch_position_stats
         from src.utils.database import Database
 
         db = Database()
@@ -531,13 +533,14 @@ def _run_position_refresh_task(accounts: list):
                     "current_user": user_name or wallet[:10],
                 })
 
-            if not user_name:
-                failed += 1
-                results.append({"proxy_wallet": wallet, "ok": False, "msg": "缺少用户名"})
-                continue
-
-            value = _fetch_position_value(user_name)
-            ok = db.update_leaderboard_tracker_position_value(wallet, value)
+            position_stats = _fetch_position_stats(wallet)
+            value = position_stats.get("position_value", 0.0)
+            active_positions = position_stats.get("active_positions", 0)
+            ok = db.update_leaderboard_tracker_position_stats(
+                wallet,
+                value,
+                active_positions,
+            )
             if ok:
                 updated += 1
             else:
@@ -546,6 +549,7 @@ def _run_position_refresh_task(accounts: list):
                 "proxy_wallet": wallet,
                 "user_name": user_name,
                 "position_value": value,
+                "active_positions": active_positions,
                 "ok": ok,
             })
 
@@ -583,6 +587,7 @@ async def leaderboard_tracker_refresh(
     top_n_day: int = Query(default=40, ge=1, le=600, description="日排名查询前多少个用户"),
     top_n_week: int = Query(default=100, ge=1, le=600, description="星期排名查询前多少个用户"),
     top_n_month: int = Query(default=150, ge=1, le=600, description="月排名查询前多少个用户"),
+    top_n_all: int = Query(default=0, ge=0, le=5000, description="全部排名查询前多少个用户，0 表示不查询"),
 ):
     """提交后台刷新任务（异步，立即返回）"""
     global _refresh_task
@@ -607,7 +612,7 @@ async def leaderboard_tracker_refresh(
     # 启动后台线程
     t = threading.Thread(
         target=_run_refresh_task,
-        args=(top_n_day, top_n_week, top_n_month),
+        args=(top_n_day, top_n_week, top_n_month, top_n_all),
         daemon=True,
     )
     t.start()
@@ -636,7 +641,7 @@ async def leaderboard_tracker_refresh_status():
     return {"code": 0, "data": _refresh_task}
 
 
-def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int):
+def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int, top_n_all: int = 0):
     """后台执行刷新任务"""
     global _refresh_task
     try:
@@ -644,6 +649,7 @@ def _run_refresh_task(top_n_day: int, top_n_week: int, top_n_month: int):
             top_n_day=top_n_day,
             top_n_week=top_n_week,
             top_n_month=top_n_month,
+            top_n_all=top_n_all,
         )
         _refresh_task["status"] = "done"
         _refresh_task["result"] = result
@@ -659,6 +665,7 @@ def run_leaderboard_tracker_refresh_once(
     top_n_day: int = 150,
     top_n_week: int = 20,
     top_n_month: int = 20,
+    top_n_all: int = 0,
 ) -> Dict[str, Any]:
     """同步执行一次跟单追踪刷新，供接口后台线程和定时任务共用。"""
     from scripts.collect_leaderboard import run_collect
@@ -677,6 +684,7 @@ def run_leaderboard_tracker_refresh_once(
             top_n_day=top_n_day,
             top_n_week=top_n_week,
             top_n_month=top_n_month,
+            top_n_all=top_n_all,
         )
     finally:
         _refresh_lock.release()
@@ -799,7 +807,7 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
                                  sort_by: str = Query(default="position_value", description="排序字段"),
                                  sort_dir: str = Query(default="desc", description="排序方向 asc/desc"),
                                  user_name: str = Query(default="", description="用户名关键词"),
-                                 status: str = Query(default="", description="状态 enabled/disabled"),
+                                 status: str = Query(default="", description="状态 enabled/disabled/copying"),
                                  source: str = Query(default="", description="关注来源"),
                                  note: str = Query(default="", description="备注关键词"),
                                  followed_after: str = Query(default="", description="关注时间下限"),
@@ -987,7 +995,7 @@ async def followed_accounts_delete(wallet: str = Query(..., description="钱包�
 @router.post("/api/followed-accounts/status", tags=["followed_accounts"])
 async def followed_accounts_status(
     wallet: str = Query(..., description="钱包地址 0x..."),
-    status: str = Query(..., description="enabled/disabled"),
+    status: str = Query(..., description="enabled/disabled/copying"),
 ):
     try:
         from src.utils.database import Database
@@ -995,7 +1003,7 @@ async def followed_accounts_status(
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
-        if status not in ("enabled", "disabled"):
+        if status not in ("enabled", "disabled", "copying"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "状态无效"})
         ok = db.update_followed_account_status(wallet, status)
         if not ok:
@@ -1057,16 +1065,107 @@ async def followed_accounts_alert_threshold(payload: Dict[str, Any] = Body(...))
 
 @router.post("/api/followed-accounts/refresh", tags=["followed_accounts"])
 async def followed_accounts_refresh(wallet: str = Query(..., description="钱包地址 0x...")):
-    """刷新单个关注账号的完整跟单追踪指标。"""
+    """提交单个关注账号刷新任务，立即返回，避免阻塞页面其它操作。"""
     try:
-        result = refresh_followed_account_once(wallet)
-        if result.get("code") != 0:
-            status_code = int(result.get("http_status") or 500)
-            return JSONResponse(status_code=status_code, content=result)
-        return result
+        normalized_wallet = (wallet or "").strip().lower()
+        if not normalized_wallet.startswith("0x"):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+
+        with _followed_account_refresh_lock:
+            existing = _followed_account_refresh_tasks.get(normalized_wallet)
+            if existing and existing.get("status") == "running":
+                return {
+                    "code": 0,
+                    "msg": "该账号正在后台刷新，已复用当前任务",
+                    "data": _public_followed_account_refresh_task(existing),
+                }
+
+            now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            task = {
+                "wallet": normalized_wallet,
+                "status": "running",
+                "result": None,
+                "error_msg": None,
+                "started_at": now_str,
+                "finished_at": None,
+            }
+            _followed_account_refresh_tasks[normalized_wallet] = task
+            _trim_followed_account_refresh_tasks()
+
+        threading.Thread(
+            target=_run_followed_account_refresh_task,
+            args=(normalized_wallet,),
+            daemon=True,
+        ).start()
+
+        return {
+            "code": 0,
+            "msg": "账号刷新任务已提交，正在后台执行",
+            "data": _public_followed_account_refresh_task(task),
+        }
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.get("/api/followed-accounts/refresh-status", tags=["followed_accounts"])
+async def followed_accounts_refresh_status(wallet: str = Query(..., description="钱包地址 0x...")):
+    """查询单个关注账号后台刷新任务状态。"""
+    normalized_wallet = (wallet or "").strip().lower()
+    if not normalized_wallet.startswith("0x"):
+        return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+    with _followed_account_refresh_lock:
+        task = _followed_account_refresh_tasks.get(normalized_wallet)
+        if not task:
+            return {"code": 0, "data": {"wallet": normalized_wallet, "status": "idle", "result": None}}
+        return {"code": 0, "data": _public_followed_account_refresh_task(task)}
+
+
+def _public_followed_account_refresh_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "wallet": task.get("wallet"),
+        "status": task.get("status"),
+        "result": task.get("result"),
+        "error_msg": task.get("error_msg"),
+        "started_at": task.get("started_at"),
+        "finished_at": task.get("finished_at"),
+    }
+
+
+def _trim_followed_account_refresh_tasks():
+    """只保留最近的刷新任务，避免长期运行时进程内状态无限增长。"""
+    if len(_followed_account_refresh_tasks) <= _FOLLOWED_ACCOUNT_REFRESH_TASK_LIMIT:
+        return
+    finished = [
+        task for task in _followed_account_refresh_tasks.values()
+        if task.get("status") != "running"
+    ]
+    finished.sort(key=lambda task: str(task.get("finished_at") or task.get("started_at") or ""))
+    remove_count = len(_followed_account_refresh_tasks) - _FOLLOWED_ACCOUNT_REFRESH_TASK_LIMIT
+    for task in finished[:remove_count]:
+        task_wallet = str(task.get("wallet") or "")
+        if task_wallet:
+            _followed_account_refresh_tasks.pop(task_wallet, None)
+
+
+def _run_followed_account_refresh_task(wallet: str):
+    try:
+        result = refresh_followed_account_once(wallet)
+        with _followed_account_refresh_lock:
+            task = _followed_account_refresh_tasks.get(wallet)
+            if task is not None:
+                task["status"] = "done" if result.get("code") == 0 else "error"
+                task["result"] = result
+                task["error_msg"] = None if result.get("code") == 0 else result.get("msg")
+                task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    except Exception as exc:
+        traceback.print_exc()
+        with _followed_account_refresh_lock:
+            task = _followed_account_refresh_tasks.get(wallet)
+            if task is not None:
+                task["status"] = "error"
+                task["error_msg"] = str(exc)
+                task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 @router.get("/api/followed-accounts/positions", tags=["followed_accounts"])
@@ -1099,16 +1198,23 @@ async def followed_accounts_closed_positions(
     wallet: str = Query(..., description="钱包地址 0x..."),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    sort_by: str = Query(default="end_time", description="排序字段 end_time/profit"),
+    sort_dir: str = Query(default="desc", description="排序方向 asc/desc"),
 ):
     """查询指定关注账号的结束持仓。"""
     try:
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+        sort_field = {"end_time": "TIMESTAMP", "profit": "REALIZEDPNL"}.get(
+            str(sort_by or "").strip().lower(),
+            "TIMESTAMP",
+        )
+        sort_direction = "ASC" if str(sort_dir or "").strip().lower() == "asc" else "DESC"
         data = _fetch_followed_account_data_api(
             _POLYMARKET_CLOSED_POSITIONS_API,
             wallet,
-            {"sortBy": "realizedpnl", "sortDirection": "DESC", "limit": limit, "offset": offset},
+            {"sortBy": sort_field, "sortDirection": sort_direction, "limit": limit, "offset": offset},
         )
         return {"code": 0, "data": data}
     except Exception as e:

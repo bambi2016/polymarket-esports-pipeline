@@ -2,7 +2,7 @@
 Polymarket 热门跟单账号追踪 数据采集脚本
 
 核心逻辑（2026-08 重构版）：
-1. 分别查询日排名（day）、周排名（week）、月排名（month）排行榜
+1. 分别查询日排名（day）、周排名（week）、月排名（month）和可选的全部（all）排行榜
    - 每个周期取前 N 名（分页，每页 20 条，orderBy=VOL）
    - 过滤掉 pnl < 0 的用户
    - 过滤掉 ROI（pnl/vol）< 3% 的用户
@@ -42,7 +42,12 @@ PAGE_SIZE = 20
 MIN_ROI = 0.03  # 最小 ROI 3%
 ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
 ACTIVITY_API = "https://data-api.polymarket.com/activity"  # 活动数据（交易记录）
-PERIOD_TAG_LABELS = {"day": "日排行", "week": "周排行", "month": "月排行"}
+PERIOD_TAG_LABELS = {
+    "day": "日排行",
+    "week": "周排行",
+    "month": "月排行",
+    "all": "全部排行",
+}
 PROFILE_PAGE_BASE = "https://polymarket.com/zh/@{}"
 LATEST_INSERT_ALERT_SUBJECT = "polymarket热门追踪账号，请跟进"
 BEIJING_TZ = ZoneInfo("Asia/Shanghai")
@@ -161,7 +166,7 @@ def _format_tracker_tags(
     period_ranks = period_ranks or {}
     period_set = set(periods)
     tags = []
-    for period in ("day", "week", "month"):
+    for period in ("day", "week", "month", "all"):
         if period not in period_set:
             continue
         rank = str(period_ranks.get(period) or "").strip()
@@ -676,6 +681,7 @@ def run_collect(
     top_n_day: int = 40,
     top_n_week: int = 100,
     top_n_month: int = 150,
+    top_n_all: int = 0,
 ) -> Dict:
     """执行采集流程
 
@@ -684,19 +690,27 @@ def run_collect(
         top_n_day: 日排名查询前多少个用户
         top_n_week: 周排名查询前多少个用户
         top_n_month: 月排名查询前多少个用户
+        top_n_all: 全部排名查询前多少个用户，0 表示不查询
     """
     today = beijing_today()
     print(f"=== 热门跟单账号追踪 数据采集 [{today}] ===")
-    print(f"    日排名前 {top_n_day}  → 周排名前 {top_n_week}  → 月排名前 {top_n_month}")
+    print(
+        f"    日排名前 {top_n_day}  → 周排名前 {top_n_week}  → "
+        f"月排名前 {top_n_month}  → 全部排名前 {top_n_all}"
+    )
 
     # ── 1. 分别查日/周/月排行榜 ──
     all_candidates: Dict[str, Dict] = {}  # proxy_wallet -> entry
 
-    for period, label, top_n in [
+    periods = [
         ("day", "日排名", top_n_day),
         ("week", "星期排名", top_n_week),
         ("month", "月排名", top_n_month),
-    ]:
+    ]
+    if top_n_all > 0:
+        periods.append(("all", "全部排名", top_n_all))
+
+    for period, label, top_n in periods:
         print(f"\n[1/3] 查询 {label}（前 {top_n} 人）...")
         raw = _fetch_top_n(period, top_n)
         print(f"  → API 返回 {len(raw)} 条原始数据")
@@ -849,6 +863,12 @@ if __name__ == "__main__":
     parser.add_argument("--top-n-week", type=int, default=100, help="星期排名查询前多少个用户")
     parser.add_argument("--top-n-month", type=int, default=150, help="月排名查询前多少个用户")
     parser.add_argument(
+        "--top-n-all",
+        type=int,
+        default=0,
+        help="全部排名查询前多少个用户，0 表示不查询，最大 5000",
+    )
+    parser.add_argument(
         "--replace-today",
         action="store_true",
         help="写入前删除北京时间当天的 leaderboard_trackers 数据",
@@ -867,4 +887,5 @@ if __name__ == "__main__":
         top_n_day=args.top_n_day,
         top_n_week=args.top_n_week,
         top_n_month=args.top_n_month,
+        top_n_all=args.top_n_all,
     )

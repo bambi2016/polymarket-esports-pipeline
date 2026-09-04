@@ -393,6 +393,7 @@
     .ratio-low { background: #f8d7da; color: #721c24; }
     .status-enabled { background: #d4edda; color: #155724; }
     .status-disabled { background: #e9ecef; color: #495057; }
+    .status-copying { background: #e7f1ff; color: #0d47a1; }
     .source-tracker { background: #e7f1ff; color: #0d47a1; }
     .source-manual { background: #f3e8ff; color: #6f42c1; }
     .profit-pos { color: #155724; font-weight: 600; }
@@ -488,6 +489,7 @@
                                 <option value="">全部状态</option>
                                 <option value="enabled">启用</option>
                                 <option value="disabled">停用</option>
+                                <option value="copying">跟单</option>
                             </select>
                         </div>
                     </th>
@@ -961,7 +963,7 @@ async function copyProfileUrl(wallet, event) {
         event.preventDefault();
         event.stopPropagation();
     }
-    const url = 'https://polymarket.com/zh/profile/' + encodeURIComponent(wallet || '');
+    const url = encodeURIComponent(wallet || '');
     try {
         await copyTextToClipboard(url);
         showStatus('已复制账号地址', 'success', { id: 'copyProfileUrl' });
@@ -1069,9 +1071,32 @@ function roiClass(r) {
 }
 
 function fmtStatus(status) {
-    return status === 'disabled'
-        ? '<span class="status-badge status-disabled">停用</span>'
-        : '<span class="status-badge status-enabled">启用</span>';
+    if (status === 'disabled') return '<span class="status-badge status-disabled">停用</span>';
+    if (status === 'copying') return '<span class="status-badge status-copying">跟单</span>';
+    return '<span class="status-badge status-enabled">启用</span>';
+}
+
+function statusToastText(status) {
+    if (status === 'disabled') return '已停用';
+    if (status === 'copying') return '已设为跟单';
+    return '已启用';
+}
+
+function renderStatusActionButtons(wallet, status) {
+    const safeWallet = safeText(wallet || '');
+    const current = String(status || 'enabled');
+    const buttons = [];
+    if (current === 'disabled') {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', 'enabled', event)">启用</button>`);
+    } else {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', 'disabled', event)">停用</button>`);
+    }
+    if (current === 'copying') {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); confirmCancelCopying('${safeWallet}', event)">取消跟单</button>`);
+    } else {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', 'copying', event)">跟单</button>`);
+    }
+    return buttons.join('');
 }
 
 function fmtSource(source) {
@@ -1241,8 +1266,6 @@ function renderFollowedRows(items) {
         const avatar = item.profile_image
             ? `<img class="follow-avatar" src="${safeText(item.profile_image)}" alt="">`
             : '<span class="follow-avatar"></span>';
-        const nextStatus = item.status === 'disabled' ? 'enabled' : 'disabled';
-        const nextLabel = item.status === 'disabled' ? '启用' : '停用';
         const selectedClass = wallet && String(wallet).toLowerCase() === selectedFollowedWallet ? 'follow-row-selected' : '';
         return `<tr data-wallet="${safeWallet}" class="${selectedClass}" onclick="selectFollowedRow('${safeWallet}')">
             <td>
@@ -1250,16 +1273,14 @@ function renderFollowedRows(items) {
                     <span>${idx + 1}</span>
                     <i class="bi bi-chevron-down"></i>
                     <span class="action-menu">
-                        <button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', '${nextStatus}', event)">${nextLabel}</button>
+                        ${renderStatusActionButtons(wallet, item.status)}
+                        <button type="button" onclick="selectFollowedRow('${safeWallet}'); refreshFollowedAccount('${safeWallet}', event)">刷新</button>
                         <button type="button" class="danger" onclick="selectFollowedRow('${safeWallet}'); deleteAccount('${safeWallet}', event)">取消关注</button>
                     </span>
                 </span>
             </td>
             <td>
                 <span class="follow-op-cell">
-                    <button type="button" class="follow-op-btn follow-op-refresh-btn" title="获取实时数据" aria-label="获取实时数据" onclick="selectFollowedRow('${safeWallet}'); refreshFollowedAccount('${safeWallet}', event)">
-                        <i class="bi bi-arrow-clockwise"></i>
-                    </button>
                     <button type="button" class="follow-op-btn follow-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); viewPositions('${safeWallet}', this.dataset.accountName, event)">
                         持
                     </button>
@@ -1320,7 +1341,7 @@ async function refreshPositionValues(event) {
     const oldHtml = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-    showStatus('正在提交持仓价值后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
+    showStatus('正在提交持仓价值和生效持仓后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
     try {
         const resp = await fetch('/api/leaderboard-tracker/refresh-position-values', {
             method: 'POST',
@@ -1329,12 +1350,12 @@ async function refreshPositionValues(event) {
         });
         const result = await resp.json();
         if (result.code !== 0) {
-            showStatus(result.msg || '持仓价值刷新任务正在进行中', 'warning');
+            showStatus(result.msg || '持仓价值和生效持仓刷新任务正在进行中', 'warning');
             btn.disabled = false;
             btn.innerHTML = oldHtml;
             return;
         }
-        showStatus(result.msg || '持仓价值刷新任务已提交', 'info');
+        showStatus(result.msg || '持仓价值和生效持仓刷新任务已提交', 'info');
         await pollPositionRefreshStatus({
             button: btn,
             oldHtml,
@@ -1342,7 +1363,7 @@ async function refreshPositionValues(event) {
             show: showStatus,
         });
     } catch (e) {
-        showStatus('持仓价值刷新失败: ' + e.message, 'danger');
+        showStatus('持仓价值和生效持仓刷新失败: ' + e.message, 'danger');
         btn.disabled = false;
         btn.innerHTML = oldHtml;
     }
@@ -1359,18 +1380,18 @@ async function pollPositionRefreshStatus({ button, oldHtml, reload, show }) {
         const task = result.data || {};
         if (task.status === 'done') {
             const summary = task.result || {};
-            show('持仓价值刷新完成：成功 ' + (summary.updated || 0)
+            show('持仓价值和生效持仓刷新完成：成功 ' + (summary.updated || 0)
                 + ' 个，失败 ' + (summary.failed || 0) + ' 个', summary.failed ? 'warning' : 'success');
             await reload();
             finished = true;
         } else if (task.status === 'error') {
-            show('持仓价值刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
+            show('持仓价值和生效持仓刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
             finished = true;
         } else if (task.status === 'idle') {
-            show('当前没有正在运行的持仓价值刷新任务', 'warning');
+            show('当前没有正在运行的持仓价值和生效持仓刷新任务', 'warning');
             finished = true;
         } else {
-            show('持仓价值刷新中：' + (task.current || 0) + '/' + (task.total || 0)
+            show('持仓价值和生效持仓刷新中：' + (task.current || 0) + '/' + (task.total || 0)
                 + '，成功 ' + (task.updated || 0) + '，失败 ' + (task.failed || 0), 'info', { delay: 0 });
         }
     }
@@ -1439,18 +1460,60 @@ async function toggleAccountStatus(wallet, status, event) {
         const resp = await fetch('/api/followed-accounts/status?' + params.toString(), { method: 'POST' });
         const result = await resp.json();
         if (result.code !== 0) throw new Error(result.msg || '状态更新失败');
-        showStatus(status === 'enabled' ? '已启用' : '已停用');
+        showStatus(statusToastText(status));
         await loadFollowedAccounts();
     } catch (e) {
         alert('状态更新失败: ' + e.message);
     }
 }
 
-function refreshFollowedAccount(wallet, event) {
+function confirmCancelCopying(wallet, event) {
     if (event) event.stopPropagation();
-    fetch('/api/followed-accounts/refresh?wallet=' + encodeURIComponent(wallet), {
-        method: 'POST',
-    }).catch(() => {});
+    if (!window.confirm('确认取消跟单吗？')) return;
+    toggleAccountStatus(wallet, 'enabled', event);
+}
+
+async function refreshFollowedAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    try {
+        const resp = await fetch('/api/followed-accounts/refresh?wallet=' + encodeURIComponent(wallet), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '刷新任务提交失败');
+        showStatus(result.msg || '账号刷新任务已提交', 'info');
+        pollFollowedAccountRefresh(wallet);
+    } catch (e) {
+        showStatus('刷新失败: ' + e.message, 'danger');
+    }
+}
+
+async function pollFollowedAccountRefresh(wallet) {
+    const normalizedWallet = String(wallet || '').toLowerCase();
+    let finished = false;
+    while (!finished) {
+        await new Promise(r => setTimeout(r, 1500));
+        try {
+            const resp = await fetch('/api/followed-accounts/refresh-status?wallet=' + encodeURIComponent(normalizedWallet));
+            const result = await resp.json();
+            if (result.code !== 0) throw new Error(result.msg || '查询刷新状态失败');
+            const task = result.data || {};
+            if (task.status === 'done') {
+                const message = task.result?.msg || '账号刷新完成';
+                showStatus(message, 'success');
+                await loadFollowedAccounts();
+                finished = true;
+            } else if (task.status === 'error') {
+                showStatus('账号刷新失败: ' + (task.error_msg || task.result?.msg || '未知错误'), 'danger');
+                finished = true;
+            } else if (task.status === 'idle') {
+                finished = true;
+            } else {
+                showStatus('账号后台刷新中...', 'info', { delay: 0 });
+            }
+        } catch (e) {
+            showStatus('查询刷新状态失败: ' + e.message, 'danger');
+            finished = true;
+        }
+    }
 }
 
 function updateSortIcons() {

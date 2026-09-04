@@ -100,6 +100,7 @@ async function copyPositionTextToClipboard(text) {
 let currentPositionsWallet = '';
 let currentPositionsName = '';
 let currentPositionsTab = 'active';
+let currentClosedPositionsSort = { by: 'end_time', dir: 'desc' };
 let positionsSubpageRequestInFlight = false;
 let currentPositionsItems = [];
 let currentSelfWallet = '';
@@ -1343,7 +1344,12 @@ function renderPositionsActivityRows(items) {
                 ${icon ? `<img class="positions-activity-icon" src="${positionSafeText(icon)}" alt="" loading="lazy">` : `<div class="positions-activity-icon-placeholder">P</div>`}
             </div>
             <div class="positions-activity-main">
-                ${marketLink ? `<a class="positions-activity-market" href="${positionSafeText(marketLink)}" target="_blank" rel="noopener">${positionSafeText(marketRaw)}</a>` : `<div class="positions-activity-market">${positionSafeText(marketRaw)}</div>`}
+                <div class="positions-activity-market-line">
+                    ${marketLink ? `<a class="positions-activity-market" href="${positionSafeText(marketLink)}" target="_blank" rel="noopener">${positionSafeText(marketRaw)}</a>` : `<div class="positions-activity-market">${positionSafeText(marketRaw)}</div>`}
+                    <button type="button" class="position-market-copy-btn" title="复制盘口名称" aria-label="复制盘口名称" onclick="copyPositionMarketName(this.dataset.marketName, event)" data-market-name="${positionSafeText(marketRaw)}">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                </div>
                 <div class="positions-activity-detail">
                     <span class="positions-activity-outcome ${side.className}">${positionSafeText(outcome)}${price ? ' ' + positionSafeText(price) : ''}</span>
                     <span class="positions-activity-shares">${positionSafeText(shares)}</span>
@@ -1378,16 +1384,93 @@ function getClosedPnlPercent(item, pnl, cost) {
     return null;
 }
 
+function getClosedEndTimeValue(item) {
+    return item?.timestamp
+        ?? item?.closedAt
+        ?? item?.closed_at
+        ?? item?.settledAt
+        ?? item?.settled_at
+        ?? item?.endDate
+        ?? item?.end_date
+        ?? item?.endTime
+        ?? item?.end_time
+        ?? '';
+}
+
+function formatClosedEndTime(item) {
+    const raw = getClosedEndTimeValue(item);
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric) && numeric > 0) {
+        const milliseconds = numeric < 1000000000000 ? numeric * 1000 : numeric;
+        return fmtDateTimeMinute(new Date(milliseconds).toISOString());
+    }
+    return fmtDateTimeMinute(raw);
+}
+
+function getClosedSortTimestamp(item) {
+    const raw = getClosedEndTimeValue(item);
+    if (raw == null || raw === '') return null;
+    const numeric = Number(raw);
+    if (Number.isFinite(numeric)) {
+        return numeric < 1000000000000 ? numeric * 1000 : numeric;
+    }
+    const date = parsePositionDate(raw);
+    return date ? date.getTime() : null;
+}
+
+function getClosedPnlValue(item) {
+    const value = parseUsdLikeValue(item?.realizedPnl ?? item?.realized_pnl ?? item?.realizedPnlUsd ?? item?.pnl);
+    return value == null ? null : value;
+}
+
+function sortClosedPositions(items) {
+    const direction = currentClosedPositionsSort.dir === 'asc' ? 1 : -1;
+    return (items || []).map((item, index) => ({ item, index })).sort((a, b) => {
+        const aValue = currentClosedPositionsSort.by === 'profit'
+            ? getClosedPnlValue(a.item)
+            : getClosedSortTimestamp(a.item);
+        const bValue = currentClosedPositionsSort.by === 'profit'
+            ? getClosedPnlValue(b.item)
+            : getClosedSortTimestamp(b.item);
+        const aMissing = aValue == null;
+        const bMissing = bValue == null;
+        if (aMissing && !bMissing) return 1;
+        if (!aMissing && bMissing) return -1;
+        if (!aMissing && !bMissing && aValue !== bValue) return (aValue - bValue) * direction;
+        return a.index - b.index;
+    }).map(entry => entry.item);
+}
+
+function closedPositionsSortIcon(field) {
+    if (currentClosedPositionsSort.by !== field) return 'bi bi-arrow-down-up';
+    return currentClosedPositionsSort.dir === 'desc' ? 'bi bi-arrow-down' : 'bi bi-arrow-up';
+}
+
+function switchClosedPositionsSort(field, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    if (!['end_time', 'profit'].includes(field)) return;
+    if (currentClosedPositionsSort.by === field) {
+        currentClosedPositionsSort.dir = currentClosedPositionsSort.dir === 'desc' ? 'asc' : 'desc';
+    } else {
+        currentClosedPositionsSort = { by: field, dir: 'desc' };
+    }
+    loadPositionsSubpage('closed');
+}
+
 function renderPositionsClosedRows(items) {
     const list = document.getElementById('positionsActivityList');
     const header = `<div class="positions-closed-header">
         <div>结果</div>
         <div>盘口</div>
+        <button type="button" class="positions-closed-sort-btn" onclick="switchClosedPositionsSort('end_time', event)">结束时间 <i class="bi ${closedPositionsSortIcon('end_time')}"></i></button>
         <div>总交易金额</div>
-        <div>赢利金额</div>
+        <button type="button" class="positions-closed-sort-btn" onclick="switchClosedPositionsSort('profit', event)">盈利金额 <i class="bi ${closedPositionsSortIcon('profit')}"></i></button>
         <div></div>
     </div>`;
-    const rows = (items || []).map(item => {
+    const rows = sortClosedPositions(items).map(item => {
         const marketRaw = pickPositionText(item, ['title', 'question', 'market', 'slug'], '-');
         const outcome = pickPositionText(item, ['outcome', 'outcomeName', 'assetName', 'asset_name', 'side'], '-');
         const price = formatActivityPrice(pickPositionText(item, ['avgPrice', 'avg_price', 'price'], ''));
@@ -1402,6 +1485,7 @@ function renderPositionsClosedRows(items) {
         const resultWin = (pnl || 0) >= 0;
         const pnlClass = resultWin ? 'win' : 'loss';
         const pnlPercentText = pnlPct == null ? '' : ` (${pnlPct.toFixed(2)}%)`;
+        const endTime = formatClosedEndTime(item);
         return `<div class="positions-closed-card">
             <div class="positions-closed-result ${pnlClass}">
                 <i class="bi ${resultWin ? 'bi-check-circle-fill' : 'bi-x-circle-fill'}"></i>
@@ -1414,6 +1498,7 @@ function renderPositionsClosedRows(items) {
                 ${marketLink ? `<a class="positions-activity-market" href="${positionSafeText(marketLink)}" target="_blank" rel="noopener">${positionSafeText(marketRaw)}</a>` : `<div class="positions-activity-market">${positionSafeText(marketRaw)}</div>`}
                 <div class="positions-closed-line">${positionSafeText(shares)} ${positionSafeText(outcome)}${price ? ' at ' + positionSafeText(price) : ''}</div>
             </div>
+            <div class="positions-closed-end-time">${positionSafeText(endTime)}</div>
             <div class="positions-closed-money">${positionSafeText(cost == null ? '-' : formatActivityMoney(cost))}</div>
             <div class="positions-closed-pnl ${pnlClass}">
                 <div class="positions-closed-close-value">${positionSafeText(closeValue == null ? '-' : formatActivityMoney(closeValue))}</div>
@@ -1463,7 +1548,16 @@ async function loadPositionsSubpage(tab) {
     activityList.classList.add('d-none');
     try {
         const endpoint = tab === 'closed' ? '/api/followed-accounts/closed-positions' : '/api/followed-accounts/activity';
-        const resp = await fetch(endpoint + '?wallet=' + encodeURIComponent(currentPositionsWallet) + '&limit=30&offset=0');
+        const params = new URLSearchParams({
+            wallet: currentPositionsWallet,
+            limit: '30',
+            offset: '0',
+        });
+        if (tab === 'closed') {
+            params.set('sort_by', currentClosedPositionsSort.by);
+            params.set('sort_dir', currentClosedPositionsSort.dir);
+        }
+        const resp = await fetch(endpoint + '?' + params.toString());
         const result = await resp.json();
         if (result.code !== 0) throw new Error(result.msg || '加载记录失败');
         const items = Array.isArray(result.data) ? result.data : [];
@@ -1502,6 +1596,7 @@ async function viewPositions(wallet, userName, event) {
     }
     currentPositionsWallet = String(wallet || '').trim();
     currentPositionsName = String(userName || '').trim();
+    currentClosedPositionsSort = { by: 'end_time', dir: 'desc' };
     positionsPnlInterval = 'all';
     positionsPnlFidelity = '1d';
     setPositionsTabUi('active');
@@ -1717,6 +1812,20 @@ function getPositionAvgPriceValue(pos) {
     return Number.isFinite(value) ? value : null;
 }
 
+function getPositionSizeValue(pos) {
+    const value = parseUsdLikeValue(pos?.size ?? pos?.quantity ?? pos?.shares);
+    return value != null && Number.isFinite(value) ? value : null;
+}
+
+function renderOwnHoldingShareRatioHtml(pos, match) {
+    const targetSize = getPositionSizeValue(pos);
+    const ownSize = getPositionSizeValue(match);
+    if (targetSize == null || ownSize == null || targetSize <= 0) return '';
+    const ratio = ownSize / targetSize;
+    if (!Number.isFinite(ratio)) return '';
+    return `<span>份额比：${(ratio * 100).toFixed(3)}%</span>`;
+}
+
 function renderOwnHoldingSlippageHtml(pos, match, reverse) {
     if (reverse) return '';
     const targetAvgPrice = getPositionAvgPriceValue(pos);
@@ -1745,11 +1854,13 @@ function renderOwnHoldingDetails(pos) {
         const matchAsset = getPositionAssetId(match);
         const reverse = rowAsset && matchAsset && rowAsset !== matchAsset;
         const slippageHtml = renderOwnHoldingSlippageHtml(pos, match, reverse);
+        const shareRatioHtml = renderOwnHoldingShareRatioHtml(pos, match);
         return `<div class="position-own-holding-detail">
             <span class="position-own-holding-detail-label">持仓</span>
             <span>金额 ${positionSafeText(amountText)}</span>
             <span>均价： ${positionSafeText(avgText)} ${slippageHtml}</span>
             <span>当前价格 ${positionSafeText(curText)}</span>
+            ${shareRatioHtml}
             
             ${reverse ? '<span class="position-own-holding-reverse">反向</span>' : ''}
         </div>`;
@@ -1817,6 +1928,7 @@ window.viewPositions = viewPositions;
 window.refreshPositions = refreshPositions;
 window.switchPositionsTab = switchPositionsTab;
 window.switchPositionsPnlRange = switchPositionsPnlRange;
+window.switchClosedPositionsSort = switchClosedPositionsSort;
 window.openPositionOrderPanel = openPositionOrderPanel;
 window.refreshPositionOrderChart = refreshPositionOrderChart;
 window.submitSelectedOrder = submitSelectedOrder;

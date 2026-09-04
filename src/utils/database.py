@@ -2316,6 +2316,29 @@ class Database:
         finally:
             conn.close()
 
+    def update_leaderboard_tracker_position_stats(self, proxy_wallet: str,
+                                                   position_value: float,
+                                                   active_positions: int) -> bool:
+        """同时更新跟单追踪账号的持仓价值和生效持仓数。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return False
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                UPDATE leaderboard_trackers
+                SET position_value = ?, active_positions = ?, created_at = datetime('now')
+                WHERE proxy_wallet = ?
+            """, (float(position_value or 0), int(active_positions or 0), wallet))
+            conn.commit()
+            return cursor.rowcount > 0
+        except Exception as e:
+            print(f"Update leaderboard tracker position stats error: {e}")
+            return False
+        finally:
+            conn.close()
+
     def add_followed_account(self, account: Dict[str, Any]) -> bool:
         """新增或更新关注账号。"""
         wallet = str(account.get("proxy_wallet", "")).strip().lower()
@@ -2387,7 +2410,7 @@ class Database:
 
     def update_followed_account_status(self, proxy_wallet: str, status: str) -> bool:
         """更新关注账号状态。"""
-        if status not in ("enabled", "disabled"):
+        if status not in ("enabled", "disabled", "copying"):
             return False
         conn = self._get_conn()
         cursor = conn.cursor()
@@ -2511,7 +2534,7 @@ class Database:
                         ORDER BY latest_lt.data_date DESC, datetime(latest_lt.created_at) DESC, latest_lt.id DESC
                         LIMIT 1
                     )
-                WHERE fa.status = 'enabled'
+                WHERE fa.status IN ('enabled', 'copying')
                 ORDER BY COALESCE(lt.day_roi, 0) DESC, fa.created_at DESC, fa.id DESC
             """)
             return [dict(r) for r in cursor.fetchall()]
@@ -2633,7 +2656,7 @@ class Database:
             if user_name:
                 conditions.append("COALESCE(NULLIF(lt.user_name, ''), fa.user_name, '') LIKE ?")
                 params.append(f"%{user_name}%")
-            if status in ("enabled", "disabled"):
+            if status in ("enabled", "disabled", "copying"):
                 conditions.append("fa.status = ?")
                 params.append(status)
             if source:

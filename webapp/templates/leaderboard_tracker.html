@@ -827,6 +827,13 @@
                             <span class="input-group-text">个</span>
                         </div>
                     </div>
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">全部排名</span>
+                            <input type="number" class="form-control" id="topNAll" min="0" max="5000" value="0">
+                            <span class="input-group-text">个（0=不查询）</span>
+                        </div>
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -1441,7 +1448,7 @@ async function refreshPositionValues(event) {
     const oldHtml = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
-    showTrackerStatus('正在提交持仓价值后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
+    showTrackerStatus('正在提交持仓价值和生效持仓后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
     try {
         const resp = await fetch('/api/leaderboard-tracker/refresh-position-values', {
             method: 'POST',
@@ -1450,12 +1457,12 @@ async function refreshPositionValues(event) {
         });
         const result = await resp.json();
         if (result.code !== 0) {
-            showTrackerStatus(result.msg || '持仓价值刷新任务正在进行中', 'warning');
+            showTrackerStatus(result.msg || '持仓价值和生效持仓刷新任务正在进行中', 'warning');
             btn.disabled = false;
             btn.innerHTML = oldHtml;
             return;
         }
-        showTrackerStatus(result.msg || '持仓价值刷新任务已提交', 'info');
+        showTrackerStatus(result.msg || '持仓价值和生效持仓刷新任务已提交', 'info');
         await pollPositionRefreshStatus({
             button: btn,
             oldHtml,
@@ -1463,7 +1470,7 @@ async function refreshPositionValues(event) {
             show: showTrackerStatus,
         });
     } catch (e) {
-        showTrackerStatus('持仓价值刷新失败: ' + e.message, 'danger');
+        showTrackerStatus('持仓价值和生效持仓刷新失败: ' + e.message, 'danger');
         btn.disabled = false;
         btn.innerHTML = oldHtml;
     }
@@ -1480,18 +1487,18 @@ async function pollPositionRefreshStatus({ button, oldHtml, reload, show }) {
         const task = result.data || {};
         if (task.status === 'done') {
             const summary = task.result || {};
-            show('持仓价值刷新完成：成功 ' + (summary.updated || 0)
+            show('持仓价值和生效持仓刷新完成：成功 ' + (summary.updated || 0)
                 + ' 个，失败 ' + (summary.failed || 0) + ' 个', summary.failed ? 'warning' : 'success');
             await reload();
             finished = true;
         } else if (task.status === 'error') {
-            show('持仓价值刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
+            show('持仓价值和生效持仓刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
             finished = true;
         } else if (task.status === 'idle') {
-            show('当前没有正在运行的持仓价值刷新任务', 'warning');
+            show('当前没有正在运行的持仓价值和生效持仓刷新任务', 'warning');
             finished = true;
         } else {
-            show('持仓价值刷新中：' + (task.current || 0) + '/' + (task.total || 0)
+            show('持仓价值和生效持仓刷新中：' + (task.current || 0) + '/' + (task.total || 0)
                 + '，成功 ' + (task.updated || 0) + '，失败 ' + (task.failed || 0), 'info', { delay: 0 });
         }
     }
@@ -1534,11 +1541,13 @@ function confirmRefresh() {
     const topNDay = parseInt(document.getElementById('topNDay').value, 10) || 40;
     const topNWeek = parseInt(document.getElementById('topNWeek').value, 10) || 100;
     const topNMonth = parseInt(document.getElementById('topNMonth').value, 10) || 150;
-    refreshData(topNDay, topNWeek, topNMonth);
+    const rawTopNAll = parseInt(document.getElementById('topNAll').value, 10);
+    const topNAll = Number.isFinite(rawTopNAll) ? Math.max(0, Math.min(5000, rawTopNAll)) : 0;
+    refreshData(topNDay, topNWeek, topNMonth, topNAll);
 }
 
 // ── 刷新数据（异步提交 + 轮询，不清空列表） ──
-async function refreshData(topNDay, topNWeek, topNMonth) {
+async function refreshData(topNDay, topNWeek, topNMonth, topNAll = 0) {
     const btn = document.getElementById('refreshBtn');
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>采集中...';
@@ -1551,6 +1560,7 @@ async function refreshData(topNDay, topNWeek, topNMonth) {
             top_n_day: topNDay || 40,
             top_n_week: topNWeek || 100,
             top_n_month: topNMonth || 150,
+            top_n_all: Math.max(0, Math.min(5000, Number(topNAll) || 0)),
         });
         const resp = await fetch('/api/leaderboard-tracker/refresh?' + params.toString(), { method: 'POST' });
         const result = await resp.json();
