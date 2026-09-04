@@ -104,6 +104,25 @@ async def positions_management_page(request: Request):
     )
 
 
+@router.get("/positions-management/detail", tags=["positions_management"])
+async def positions_management_detail_page(
+    request: Request,
+    wallet: str = Query(default=""),
+    user_name: str = Query(default=""),
+):
+    """任意账号持仓详情页面。"""
+    return templates.TemplateResponse(
+        request=request,
+        name="positions_detail.html",
+        context={
+            "active_page": "positions_management",
+            "hide_sidebar": True,
+            "detail_wallet": wallet,
+            "detail_user_name": user_name,
+        },
+    )
+
+
 @router.get("/api/positions-management/list", tags=["positions_management"])
 async def positions_management_list():
     """获取当前账号余额和本地聚合持仓。"""

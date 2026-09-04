@@ -303,6 +303,10 @@ function setPositionsTabUi(tab) {
     resetPositionsSummary(tab);
 }
 
+function isPositionsDetailPage() {
+    return Boolean(window.POSITIONS_DETAIL_PAGE);
+}
+
 function positionsTabLabel(tab = currentPositionsTab) {
     if (tab === 'closed') return '结束持仓';
     if (tab === 'activity') return '交易记录';
@@ -316,6 +320,21 @@ function updatePositionsPanelChrome(tab = currentPositionsTab, countText = '') {
     document.getElementById('positionsPanelCount').textContent = countText || '加载中...';
     document.getElementById('positionsPanelWallet').textContent = currentPositionsWallet ? '钱包：' + currentPositionsWallet : '';
     document.getElementById('positionsPanelSource').textContent = '来源：POLYMARKET';
+}
+
+function openPositionsDetailPage(wallet, userName, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const normalizedWallet = String(wallet || '').trim();
+    if (!normalizedWallet) return;
+    const params = new URLSearchParams({
+        wallet: normalizedWallet,
+        user_name: String(userName || '').trim(),
+    });
+    const url = '/positions-management/detail?' + params.toString();
+    window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 function resetPositionsSummary(tab = currentPositionsTab) {
@@ -1594,6 +1613,10 @@ async function viewPositions(wallet, userName, event) {
         event.preventDefault();
         event.stopPropagation();
     }
+    if (isPositionsDetailPage()) {
+        initPositionsDetailPage(wallet, userName);
+        return;
+    }
     currentPositionsWallet = String(wallet || '').trim();
     currentPositionsName = String(userName || '').trim();
     currentClosedPositionsSort = { by: 'end_time', dir: 'desc' };
@@ -1604,6 +1627,21 @@ async function viewPositions(wallet, userName, event) {
     const modal = bootstrap.Offcanvas.getOrCreateInstance(modalEl);
     document.getElementById('positionsModalTitle').textContent = '';
     modal.show();
+    clearPositionsPnlChart();
+    loadPositionsPnl().catch(() => {});
+    await loadPositions();
+}
+
+async function initPositionsDetailPage(wallet, userName) {
+    currentPositionsWallet = String(wallet || '').trim();
+    currentPositionsName = String(userName || '').trim();
+    currentClosedPositionsSort = { by: 'end_time', dir: 'desc' };
+    positionsPnlInterval = 'all';
+    positionsPnlFidelity = '1d';
+    if (currentPositionsName || currentPositionsWallet) {
+        document.title = `${currentPositionsName || currentPositionsWallet} - 持仓详情`;
+    }
+    setPositionsTabUi('active');
     clearPositionsPnlChart();
     loadPositionsPnl().catch(() => {});
     await loadPositions();
@@ -1925,6 +1963,8 @@ async function loadSelfPositionsForComparison() {
 }
 
 window.viewPositions = viewPositions;
+window.openPositionsDetailPage = openPositionsDetailPage;
+window.initPositionsDetailPage = initPositionsDetailPage;
 window.refreshPositions = refreshPositions;
 window.switchPositionsTab = switchPositionsTab;
 window.switchPositionsPnlRange = switchPositionsPnlRange;

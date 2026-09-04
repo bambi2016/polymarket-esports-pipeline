@@ -1,0 +1,229 @@
+{% extends "base.html" %}
+{% block title %}持仓详情 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}持仓详情{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="/static/css/positions_drawer.css">
+<style>
+    .positions-detail-page {
+        width: 100%;
+        min-width: 0;
+        display: block;
+        box-sizing: border-box;
+        padding-inline: 1rem;
+        overflow-x: hidden;
+    }
+    .positions-detail-shell {
+        width: 100%;
+        max-width: calc(100vw - 2rem);
+        margin: 0 auto;
+        display: grid;
+        gap: 1rem;
+        min-width: 0;
+    }
+    .positions-detail-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.9rem 1rem;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        background: #fff;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        flex-wrap: wrap;
+    }
+    .positions-detail-identity {
+        display: flex;
+        flex-direction: column;
+        gap: 0.2rem;
+        min-width: 0;
+    }
+    .positions-detail-title {
+        color: #1f2937;
+        font-size: 1.06rem;
+        font-weight: 800;
+        white-space: nowrap;
+    }
+    .positions-detail-wallet {
+        color: #64748b;
+        font-size: 0.8rem;
+        font-weight: 700;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 70vw;
+    }
+    .positions-detail-actions {
+        display: flex;
+        gap: 0.5rem;
+        flex-wrap: wrap;
+        align-items: center;
+    }
+    .positions-detail-page .positions-offcanvas {
+        position: static;
+        visibility: visible;
+        transform: none;
+        width: 100%;
+        max-width: none;
+        height: auto;
+        background: transparent;
+        border: 0;
+        box-shadow: none;
+        display: block;
+    }
+    .positions-detail-page .offcanvas.positions-offcanvas.offcanvas-end {
+        --bs-offcanvas-width: 100%;
+        width: 100% !important;
+        max-width: none !important;
+    }
+    .positions-detail-page .positions-offcanvas-header {
+        display: none;
+    }
+    .positions-detail-page .positions-offcanvas .offcanvas-body {
+        display: flex;
+        flex-direction: column;
+        gap: 1.1rem;
+        align-items: stretch;
+        min-width: 0;
+        overflow: visible;
+        padding: 0;
+    }
+    .positions-detail-page .positions-offcanvas .offcanvas-body > * {
+        width: 100%;
+        min-width: 0;
+    }
+    .positions-detail-page .positions-table-wrap {
+        width: 100%;
+        max-width: 100%;
+        overflow-x: auto;
+        justify-self: stretch;
+    }
+    .positions-detail-page .positions-active-table {
+        width: 100%;
+        min-width: 0;
+        table-layout: fixed;
+    }
+    .positions-detail-page .positions-subpage-table {
+        width: 100%;
+        min-width: 0;
+        table-layout: fixed;
+    }
+    .positions-detail-page .positions-active-table th:nth-child(2),
+    .positions-detail-page .positions-active-table td:nth-child(2) {
+        width: 320px;
+        min-width: 320px;
+        max-width: 320px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .positions-detail-page .positions-active-table th:nth-child(3),
+    .positions-detail-page .positions-active-table td:nth-child(3) {
+        width: 11ch;
+        min-width: 11ch;
+        max-width: 11ch;
+    }
+    .positions-detail-page .positions-active-table th:nth-child(4),
+    .positions-detail-page .positions-active-table td:nth-child(4),
+    .positions-detail-page .positions-active-table th:nth-child(5),
+    .positions-detail-page .positions-active-table td:nth-child(5),
+    .positions-detail-page .positions-active-table th:nth-child(6),
+    .positions-detail-page .positions-active-table td:nth-child(6) {
+        width: 8.5ch;
+        min-width: 8.5ch;
+        max-width: 8.5ch;
+    }
+    .positions-detail-page .positions-active-table th:nth-child(7),
+    .positions-detail-page .positions-active-table td:nth-child(7),
+    .positions-detail-page .positions-active-table th:nth-child(8),
+    .positions-detail-page .positions-active-table td:nth-child(8) {
+        width: 9.5ch;
+        min-width: 9.5ch;
+        max-width: 9.5ch;
+    }
+    .positions-detail-page .positions-active-table th:nth-child(9),
+    .positions-detail-page .positions-active-table td:nth-child(9) {
+        width: 10ch;
+        min-width: 10ch;
+        max-width: 10ch;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .positions-detail-page .positions-active-table th:nth-child(10),
+    .positions-detail-page .positions-active-table td:nth-child(10) {
+        width: 12ch;
+        min-width: 12ch;
+        max-width: 12ch;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .positions-detail-page .positions-active-table th:nth-child(11),
+    .positions-detail-page .positions-active-table td:nth-child(11) {
+        width: 12ch;
+        min-width: 12ch;
+        max-width: 12ch;
+    }
+    @media (max-width: 1100px) {
+        .positions-detail-page .positions-offcanvas .offcanvas-body {
+            flex-direction: column;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="positions-detail-page">
+    <div class="positions-detail-shell">
+        <div class="positions-detail-banner">
+            <div class="positions-detail-identity">
+                <div class="positions-detail-title" id="positionsDetailPageTitle">
+                    {{ detail_user_name or '持仓详情' }}
+                </div>
+                <div class="positions-detail-wallet" id="positionsDetailPageWallet">
+                    {{ detail_wallet or '-' }}
+                </div>
+            </div>
+            <div class="positions-detail-actions">
+                <a class="btn btn-sm btn-outline-primary" id="positionsDetailProfileLink" target="_blank" rel="noopener">
+                    <i class="bi bi-box-arrow-up-right me-1"></i>打开主页
+                </a>
+                <button type="button" class="btn btn-sm btn-outline-secondary" onclick="window.close()">
+                    <i class="bi bi-x-lg me-1"></i>关闭窗口
+                </button>
+            </div>
+        </div>
+        {% include "partials/positions_drawer.html" %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/js/positions_drawer.js"></script>
+<script>
+    window.POSITIONS_DETAIL_PAGE = true;
+    window.POSITIONS_DETAIL_INITIAL_WALLET = {{ detail_wallet|tojson }};
+    window.POSITIONS_DETAIL_INITIAL_NAME = {{ detail_user_name|tojson }};
+
+    const detailWallet = window.POSITIONS_DETAIL_INITIAL_WALLET || '';
+    const detailName = window.POSITIONS_DETAIL_INITIAL_NAME || '';
+    const profileLink = document.getElementById('positionsDetailProfileLink');
+    if (profileLink) {
+        profileLink.href = detailWallet ? `https://polymarket.com/profile/${encodeURIComponent(detailWallet)}` : 'https://polymarket.com/';
+    }
+    const titleEl = document.getElementById('positionsDetailPageTitle');
+    const walletEl = document.getElementById('positionsDetailPageWallet');
+    if (titleEl) {
+        titleEl.textContent = detailName || '持仓详情';
+    }
+    if (walletEl) {
+        walletEl.textContent = detailWallet || '-';
+    }
+
+    window.addEventListener('DOMContentLoaded', () => {
+        window.initPositionsDetailPage(detailWallet, detailName).catch(e => {
+            console.warn('初始化持仓详情页失败', e);
+        });
+    });
+</script>
+{% endblock %}

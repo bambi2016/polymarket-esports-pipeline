@@ -1281,7 +1281,7 @@ function renderFollowedRows(items) {
             </td>
             <td>
                 <span class="follow-op-cell">
-                    <button type="button" class="follow-op-btn follow-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); viewPositions('${safeWallet}', this.dataset.accountName, event)">
+                    <button type="button" class="follow-op-btn follow-op-hold-btn" title="新窗口查看持仓详情" aria-label="新窗口查看持仓详情" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); openPositionsDetailPage('${safeWallet}', this.dataset.accountName, event)">
                         持
                     </button>
                     <button type="button" class="follow-op-btn account-score-btn" title="实时评分" aria-label="实时评分" onclick="selectFollowedRow('${safeWallet}'); scoreFollowedAccount('${safeWallet}', event)">

@@ -1391,7 +1391,7 @@ function renderTrackerRows(items) {
             <td class="text-center">${idx + 1}</td>
             <td>
                 <span class="tracker-op-cell">
-                    <button type="button" class="tracker-op-btn tracker-op-hold-btn" title="查看持仓明细" aria-label="查看持仓明细" data-account-name="${safeAccountName}" onclick="selectTrackerRow('${safeWallet}'); viewPositions('${safeWallet}', this.dataset.accountName, event)">持</button>
+                    <button type="button" class="tracker-op-btn tracker-op-hold-btn" title="新窗口查看持仓详情" aria-label="新窗口查看持仓详情" data-account-name="${safeAccountName}" onclick="selectTrackerRow('${safeWallet}'); openPositionsDetailPage('${safeWallet}', this.dataset.accountName, event)">持</button>
                     ${followStarButton}
                     <button type="button" class="tracker-op-btn account-score-btn" title="实时评分" aria-label="实时评分" onclick="selectTrackerRow('${safeWallet}'); scoreTrackerAccount('${safeWallet}', event)">评</button>
                 </span>
