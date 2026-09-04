@@ -809,21 +809,21 @@
                     <div class="col-12">
                         <div class="input-group input-group-sm">
                             <span class="input-group-text">日排名</span>
-                            <input type="number" class="form-control" id="topNDay" min="1" max="500" value="150">
+                            <input type="number" class="form-control" id="topNDay" min="0" max="500" value="150">
                             <span class="input-group-text">个</span>
                         </div>
                     </div>
                     <div class="col-12">
                         <div class="input-group input-group-sm">
                             <span class="input-group-text">星期排名</span>
-                            <input type="number" class="form-control" id="topNWeek" min="1" max="500" value="20">
+                            <input type="number" class="form-control" id="topNWeek" min="0" max="500" value="20">
                             <span class="input-group-text">个</span>
                         </div>
                     </div>
                     <div class="col-12">
                         <div class="input-group input-group-sm">
                             <span class="input-group-text">月排名</span>
-                            <input type="number" class="form-control" id="topNMonth" min="1" max="500" value="20">
+                            <input type="number" class="form-control" id="topNMonth" min="0" max="500" value="20">
                             <span class="input-group-text">个</span>
                         </div>
                     </div>
@@ -1538,12 +1538,17 @@ function confirmRefresh() {
     const modalEl = document.getElementById('refreshModal');
     bootstrap.Modal.getInstance(modalEl)?.hide();
     // 读取用户输入
-    const topNDay = parseInt(document.getElementById('topNDay').value, 10) || 40;
-    const topNWeek = parseInt(document.getElementById('topNWeek').value, 10) || 100;
-    const topNMonth = parseInt(document.getElementById('topNMonth').value, 10) || 150;
-    const rawTopNAll = parseInt(document.getElementById('topNAll').value, 10);
-    const topNAll = Number.isFinite(rawTopNAll) ? Math.max(0, Math.min(5000, rawTopNAll)) : 0;
+    const topNDay = readRefreshTopN('topNDay', 150, 500);
+    const topNWeek = readRefreshTopN('topNWeek', 20, 500);
+    const topNMonth = readRefreshTopN('topNMonth', 20, 500);
+    const topNAll = readRefreshTopN('topNAll', 0, 5000);
     refreshData(topNDay, topNWeek, topNMonth, topNAll);
+}
+
+function readRefreshTopN(id, fallback, maxValue) {
+    const raw = parseInt(document.getElementById(id).value, 10);
+    if (!Number.isFinite(raw)) return fallback;
+    return Math.max(0, Math.min(maxValue, raw));
 }
 
 // ── 刷新数据（异步提交 + 轮询，不清空列表） ──
@@ -1557,9 +1562,9 @@ async function refreshData(topNDay, topNWeek, topNMonth, topNAll = 0) {
     try {
         // 1. 提交任务
         const params = new URLSearchParams({
-            top_n_day: topNDay || 40,
-            top_n_week: topNWeek || 100,
-            top_n_month: topNMonth || 150,
+            top_n_day: Math.max(0, Math.min(500, Number(topNDay) || 0)),
+            top_n_week: Math.max(0, Math.min(500, Number(topNWeek) || 0)),
+            top_n_month: Math.max(0, Math.min(500, Number(topNMonth) || 0)),
             top_n_all: Math.max(0, Math.min(5000, Number(topNAll) || 0)),
         });
         const resp = await fetch('/api/leaderboard-tracker/refresh?' + params.toString(), { method: 'POST' });

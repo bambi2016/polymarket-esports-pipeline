@@ -66,7 +66,9 @@ def _fetch_page(
     offset: int = 0,
     user_name: str = "",
     user: str = "",
-) -> List[Dict]:
+    retries: int = 3,
+    none_on_error: bool = False,
+) -> Optional[List[Dict]]:
     """获取一页排行榜数据"""
     params: Dict = {
         "timePeriod": time_period,
@@ -79,28 +81,56 @@ def _fetch_page(
         params["userName"] = user_name
     if user:
         params["user"] = user
-    try:
-        resp = requests.get(API_BASE, params=params, timeout=REQUESTS_TIMEOUT)
-        resp.raise_for_status()
-        data = resp.json()
-        if isinstance(data, list):
-            return data
-        return []
-    except Exception as e:
-        print(f"  [ERROR] _fetch_page({time_period}, offset={offset}): {e}")
-        return []
+    for attempt in range(1, max(1, retries) + 1):
+        try:
+            resp = requests.get(API_BASE, params=params, timeout=REQUESTS_TIMEOUT)
+            resp.raise_for_status()
+            data = resp.json()
+            if isinstance(data, list):
+                return data
+            return []
+        except Exception as e:
+            if attempt < max(1, retries):
+                print(
+                    f"  [WARN] _fetch_page({time_period}, offset={offset}) "
+                    f"第 {attempt}/{retries} 次失败，准备重试: {e}"
+                )
+                time.sleep(min(2 * attempt, 8))
+                continue
+            print(f"  [ERROR] _fetch_page({time_period}, offset={offset}) 重试失败: {e}")
+            return None if none_on_error else []
+    return None if none_on_error else []
 
 
 def _fetch_top_n(time_period: str, top_n: int, order_by: str = "VOL") -> List[Dict]:
     """分页取前 N 名"""
+    if top_n <= 0:
+        return []
     results: List[Dict] = []
+    failed_offsets: List[int] = []
     for offset in range(0, top_n, PAGE_SIZE):
-        page = _fetch_page(time_period=time_period, order_by=order_by, offset=offset)
+        page = _fetch_page(
+            time_period=time_period,
+            order_by=order_by,
+            offset=offset,
+            none_on_error=True,
+        )
+        if page is None:
+            failed_offsets.append(offset)
+            print(f"  [WARN] {time_period} offset={offset} 重试后仍失败，已跳过并继续后续分页")
+            continue
         if not page:
             break
         results.extend(page)
         if len(results) >= top_n:
             break
+    if failed_offsets:
+        preview = ", ".join(str(offset) for offset in failed_offsets[:10])
+        suffix = "..." if len(failed_offsets) > 10 else ""
+        print(
+            f"  [WARN] {time_period} 分页采集存在 {len(failed_offsets)} 个失败页，"
+            f"已跳过 offset: {preview}{suffix}"
+        )
     return results[:top_n]
 
 
@@ -699,16 +729,19 @@ def run_collect(
         f"月排名前 {top_n_month}  → 全部排名前 {top_n_all}"
     )
 
-    # ── 1. 分别查日/周/月排行榜 ──
+    # ── 1. 分别查已启用周期排行榜 ──
     all_candidates: Dict[str, Dict] = {}  # proxy_wallet -> entry
 
     periods = [
-        ("day", "日排名", top_n_day),
-        ("week", "星期排名", top_n_week),
-        ("month", "月排名", top_n_month),
+        item for item in [
+            ("day", "日排名", top_n_day),
+            ("week", "星期排名", top_n_week),
+            ("month", "月排名", top_n_month),
+            ("all", "全部排名", top_n_all),
+        ]
+        if int(item[2] or 0) > 0
     ]
-    if top_n_all > 0:
-        periods.append(("all", "全部排名", top_n_all))
+    enabled_period_names = [period for period, _, _ in periods]
 
     for period, label, top_n in periods:
         print(f"\n[1/3] 查询 {label}（前 {top_n} 人）...")
@@ -745,7 +778,7 @@ def run_collect(
     for i, (wallet, entry) in enumerate(all_candidates.items()):
         uname = entry.get("user_name", wallet[:10])
         # 检查哪些周期缺失（vol=0 表示缺失）
-        missing_periods = [p for p in ["day", "week", "month", "all"]
+        missing_periods = [p for p in enabled_period_names
                            if entry.get(f"{p}_vol", 0) == 0]
         if missing_periods:
             print(f"  [{i+1}/{len(all_candidates)}] {uname}: 补全 {missing_periods}...", end=" ")

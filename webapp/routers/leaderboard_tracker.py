@@ -584,9 +584,9 @@ def _run_position_refresh_task(accounts: list):
 
 @router.post("/api/leaderboard-tracker/refresh", tags=["leaderboard_tracker"])
 async def leaderboard_tracker_refresh(
-    top_n_day: int = Query(default=40, ge=1, le=600, description="日排名查询前多少个用户"),
-    top_n_week: int = Query(default=100, ge=1, le=600, description="星期排名查询前多少个用户"),
-    top_n_month: int = Query(default=150, ge=1, le=600, description="月排名查询前多少个用户"),
+    top_n_day: int = Query(default=40, ge=0, le=600, description="日排名查询前多少个用户，0 表示不查询"),
+    top_n_week: int = Query(default=100, ge=0, le=600, description="星期排名查询前多少个用户，0 表示不查询"),
+    top_n_month: int = Query(default=150, ge=0, le=600, description="月排名查询前多少个用户，0 表示不查询"),
     top_n_all: int = Query(default=0, ge=0, le=5000, description="全部排名查询前多少个用户，0 表示不查询"),
 ):
     """提交后台刷新任务（异步，立即返回）"""
