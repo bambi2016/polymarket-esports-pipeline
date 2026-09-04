@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% block title %}持仓详情 - Polymarket 数据后台{% endblock %}
-{% block topbar_title %}持仓详情{% endblock %}
+{% block title %}用户详情 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}用户详情{% endblock %}
 
 {% block extra_head %}
 <link rel="stylesheet" href="/static/css/positions_drawer.css">
@@ -178,7 +178,7 @@
         <div class="positions-detail-banner">
             <div class="positions-detail-identity">
                 <div class="positions-detail-title" id="positionsDetailPageTitle">
-                    {{ detail_user_name or '持仓详情' }}
+                    {{ detail_user_name or '用户详情' }}
                 </div>
                 <div class="positions-detail-wallet" id="positionsDetailPageWallet">
                     {{ detail_wallet or '-' }}
@@ -214,7 +214,7 @@
     const titleEl = document.getElementById('positionsDetailPageTitle');
     const walletEl = document.getElementById('positionsDetailPageWallet');
     if (titleEl) {
-        titleEl.textContent = detailName || '持仓详情';
+        titleEl.textContent = detailName || '用户详情';
     }
     if (walletEl) {
         walletEl.textContent = detailWallet || '-';
@@ -222,7 +222,7 @@
 
     window.addEventListener('DOMContentLoaded', () => {
         window.initPositionsDetailPage(detailWallet, detailName).catch(e => {
-            console.warn('初始化持仓详情页失败', e);
+            console.warn('初始化用户详情页失败', e);
         });
     });
 </script>
