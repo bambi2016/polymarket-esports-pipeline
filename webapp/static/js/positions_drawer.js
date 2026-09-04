@@ -1871,7 +1871,7 @@ function renderOwnHoldingSlippageHtml(pos, match, reverse) {
     if (targetAvgPrice == null || ownAvgPrice == null || targetAvgPrice === 0) return '';
     const diffRatio = (targetAvgPrice - ownAvgPrice) / targetAvgPrice;
     const cls = diffRatio >= 0 ? 'position-own-holding-slippage-positive' : 'position-own-holding-slippage-negative';
-    return `<span class="${cls}">划点 ${positionSafeText(fmtPctValue(diffRatio))}</span>`;
+    return `<span class="${cls}">滑点 ${positionSafeText(fmtPctValue(diffRatio))}</span>`;
 }
 
 function getOwnHoldingMatchesForPosition(pos) {

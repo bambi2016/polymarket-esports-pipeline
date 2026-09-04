@@ -9,7 +9,7 @@ Polymarket 热门跟单账号追踪 数据采集脚本
 2. 将三个周期的筛选结果以 proxyWallet 去重聚合
 3. 对每个候选用户，通过带 user 参数的 leaderboard 接口补全其他周期的数据
    - 即：日排名筛选出的用户，补全周/月/全部ROI；周筛选出的补全日/月/全部ROI，等
-4. 拉取 traded（total_predictions）、positions（持仓统计）、public-profile（createdAt/profile views）接口数据
+4. 拉取 user-stats、positions（持仓统计）接口数据
 5. 写入数据库时对已有账号更新、对新增账号插入，并标记入选来源/最新插入标签
 """
 
@@ -34,9 +34,8 @@ GAMMA_API = "https://gamma-api.polymarket.com"
 # 持仓接口
 # 用途：查询指定账户当前未平仓头寸、持仓份额、标的、盈亏、仓位价值
 POSITIONS_API = "https://data-api.polymarket.com/positions"
-# 账号统计接口：按需求分别使用 traded 与 public-profile，不混用旧 user-stats 聚合接口
-TRADED_API = "https://data-api.polymarket.com/traded"
-PUBLIC_PROFILE_API = "https://gamma-api.polymarket.com/public-profile"
+# 账号统计接口：直接使用聚合 user-stats 接口
+USER_STATS_API = "https://data-api.polymarket.com/v1/user-stats"
 REQUESTS_TIMEOUT = 30
 PAGE_SIZE = 20
 MIN_ROI = 0.03  # 最小 ROI 3%
@@ -470,47 +469,28 @@ def _fetch_position_value(user_name: str, retries: int = 2) -> float:
 
 
 def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
-    """分别调用 traded 与 public-profile，返回总预测数、加入时间和浏览量。"""
+    """调用 user-stats，返回总预测数、最高盈利、浏览量和加入时间。"""
     result = {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
     for attempt in range(1, retries + 1):
         try:
-            traded = requests.get(
-                TRADED_API, params={"user": proxy_wallet}, timeout=REQUESTS_TIMEOUT
+            resp = requests.get(
+                USER_STATS_API,
+                params={"proxyAddress": proxy_wallet},
+                timeout=REQUESTS_TIMEOUT,
             )
-            traded.raise_for_status()
-            payload = traded.json()
-            if isinstance(payload, (int, float)):
-                result["trades"] = int(payload)
-            elif isinstance(payload, dict):
-                value = payload.get("traded") or payload.get("count") or payload.get("total") or payload.get("trades")
-                if value is not None:
-                    result["trades"] = int(value or 0)
-            elif isinstance(payload, list):
-                result["trades"] = len(payload)
-            break
-        except Exception as e:
-            if attempt < retries:
-                time.sleep(1.0 * attempt)
-            else:
-                print(f"  [ERROR] 拉取 traded 失败 {proxy_wallet}: {e}")
-
-    for attempt in range(1, retries + 1):
-        try:
-            profile = requests.get(
-                PUBLIC_PROFILE_API, params={"address": proxy_wallet}, timeout=REQUESTS_TIMEOUT
-            )
-            profile.raise_for_status()
-            data = profile.json()
+            resp.raise_for_status()
+            data = resp.json()
             if isinstance(data, dict):
-                result["profile_views"] = int(data.get("views", data.get("profileViews", 0)) or 0)
-                result["join_time"] = data.get("createdAt", data.get("created_at", "")) or ""
+                result["trades"] = int(data.get("trades", 0) or 0)
                 result["largest_win"] = float(data.get("largestWin", 0) or 0)
+                result["profile_views"] = int(data.get("views", 0) or 0)
+                result["join_time"] = data.get("joinDate", "") or ""
             break
         except Exception as e:
             if attempt < retries:
                 time.sleep(1.0 * attempt)
             else:
-                print(f"  [ERROR] 拉取 public-profile 失败 {proxy_wallet}: {e}")
+                print(f"  [ERROR] 拉取 user-stats 失败 {proxy_wallet}: {e}")
     return result
 
 
