@@ -6,6 +6,7 @@
 
 import threading
 import traceback
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 from zoneinfo import ZoneInfo
@@ -44,6 +45,10 @@ _followed_account_refresh_lock = threading.Lock()
 _followed_account_refresh_wallets = set()
 _followed_account_refresh_tasks: Dict[str, Dict[str, Any]] = {}
 _FOLLOWED_ACCOUNT_REFRESH_TASK_LIMIT = 200
+_inspect_account_lock = threading.Lock()
+_inspect_account_print_lock = threading.Lock()
+_inspect_account_tasks: Dict[str, Dict[str, Any]] = {}
+_INSPECT_ACCOUNT_TASK_LIMIT = 200
 """后台任务状态:
 {
     "status": "running" | "done" | "error",
@@ -945,41 +950,168 @@ async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
 
 @router.post("/api/followed-accounts/inspect-account", tags=["followed_accounts"])
 async def followed_accounts_inspect_account(payload: Dict[str, Any] = Body(...)):
-    """复用 polymarket_stats 查询单个钱包并打印统计。"""
+    """提交单个钱包统计任务；相同钱包运行中复用原任务。"""
     try:
-        from webapp.routers import polymarket_stats
-
         identifier = str(payload.get("identifier") or "").strip()
         enabled = _parse_bool(payload.get("enabled"))
         if not identifier:
             return JSONResponse(status_code=400, content={"code": 1, "msg": "请输入钱包地址"})
 
-        wallet = identifier.lower()
-        if (
-            len(wallet) != 42
-            or not wallet.startswith("0x")
-            or any(char not in "0123456789abcdef" for char in wallet[2:])
-        ):
+        wallet = _normalize_inspect_account_wallet(identifier)
+        if not wallet:
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
 
+        with _inspect_account_lock:
+            existing = _inspect_account_tasks.get(wallet)
+            if existing and existing.get("status") == "running":
+                data = _public_inspect_account_task(existing)
+                data["already_running"] = True
+                return {
+                    "code": 0,
+                    "msg": "该账号查询任务正在处理中",
+                    "data": data,
+                }
 
-        bets, stats, recent_rois = polymarket_stats.analyze_wallet(wallet)
-        summary = polymarket_stats.build_summary(bets, stats, recent_rois)
-        summary.update({"wallet": wallet, "enabled": enabled})
-        polymarket_stats.print_stats(stats, recent_rois)
+            task = {
+                "task_id": uuid.uuid4().hex,
+                "wallet": wallet,
+                "enabled": enabled,
+                "status": "running",
+                "result": None,
+                "error_msg": None,
+                "started_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "finished_at": None,
+            }
+            _inspect_account_tasks[wallet] = task
+            _trim_inspect_account_tasks()
+            data = _public_inspect_account_task(task)
+            data["already_running"] = False
+
+        thread = threading.Thread(
+            target=_run_inspect_account_task,
+            args=(wallet, task["task_id"]),
+            daemon=True,
+        )
+        try:
+            thread.start()
+        except Exception as exc:
+            with _inspect_account_lock:
+                current = _inspect_account_tasks.get(wallet)
+                if current and current.get("task_id") == task["task_id"]:
+                    current["status"] = "error"
+                    current["error_msg"] = str(exc)
+                    current["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            raise
 
         return {
             "code": 0,
-            "msg": "账号已查询",
-            "data": {
-                "wallet": wallet,
-                "enabled": enabled,
-                "summary": summary,
-            },
+            "msg": "账号查询任务已提交，正在后台处理",
+            "data": data,
         }
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.get("/api/followed-accounts/inspect-account/status", tags=["followed_accounts"])
+async def followed_accounts_inspect_account_status(
+    wallet: str = Query(..., description="钱包地址 0x..."),
+    task_id: str = Query(default="", description="提交任务时返回的任务 ID"),
+):
+    """查询单个钱包统计任务的执行状态。"""
+    normalized_wallet = _normalize_inspect_account_wallet(wallet)
+    if not normalized_wallet:
+        return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+
+    with _inspect_account_lock:
+        task = _inspect_account_tasks.get(normalized_wallet)
+        if not task:
+            return {
+                "code": 0,
+                "data": {"wallet": normalized_wallet, "status": "idle", "result": None},
+            }
+        if task_id and task.get("task_id") != task_id:
+            return {
+                "code": 0,
+                "data": {"wallet": normalized_wallet, "task_id": task_id, "status": "superseded", "result": None},
+            }
+        return {"code": 0, "data": _public_inspect_account_task(task)}
+
+
+def _normalize_inspect_account_wallet(value: Any) -> str:
+    wallet = str(value or "").strip().lower()
+    if (
+        len(wallet) != 42
+        or not wallet.startswith("0x")
+        or any(char not in "0123456789abcdef" for char in wallet[2:])
+    ):
+        return ""
+    return wallet
+
+
+def _public_inspect_account_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "task_id": task.get("task_id"),
+        "wallet": task.get("wallet"),
+        "enabled": task.get("enabled"),
+        "status": task.get("status"),
+        "result": task.get("result"),
+        "error_msg": task.get("error_msg"),
+        "started_at": task.get("started_at"),
+        "finished_at": task.get("finished_at"),
+    }
+
+
+def _trim_inspect_account_tasks():
+    """调用方持有任务锁时，移除最早完成的历史任务。"""
+    if len(_inspect_account_tasks) <= _INSPECT_ACCOUNT_TASK_LIMIT:
+        return
+    finished = [
+        task for task in _inspect_account_tasks.values()
+        if task.get("status") != "running"
+    ]
+    finished.sort(key=lambda task: str(task.get("finished_at") or task.get("started_at") or ""))
+    remove_count = len(_inspect_account_tasks) - _INSPECT_ACCOUNT_TASK_LIMIT
+    for task in finished[:remove_count]:
+        task_wallet = str(task.get("wallet") or "")
+        if task_wallet:
+            _inspect_account_tasks.pop(task_wallet, None)
+
+
+def _run_inspect_account_task(wallet: str, task_id: str):
+    try:
+        from webapp.routers import polymarket_stats
+
+        with _inspect_account_lock:
+            task = _inspect_account_tasks.get(wallet)
+            enabled = bool(task.get("enabled")) if task and task.get("task_id") == task_id else False
+
+        bets, stats, recent_rois = polymarket_stats.analyze_wallet(wallet)
+        summary = polymarket_stats.build_summary(bets, stats, recent_rois)
+        summary.update({"wallet": wallet, "enabled": enabled})
+        with _inspect_account_print_lock:
+            polymarket_stats.print_stats(stats, recent_rois)
+
+        result = {
+            "wallet": wallet,
+            "enabled": enabled,
+            "summary": summary,
+        }
+        with _inspect_account_lock:
+            task = _inspect_account_tasks.get(wallet)
+            if task and task.get("task_id") == task_id:
+                task["status"] = "done"
+                task["result"] = result
+                task["error_msg"] = None
+                task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    except Exception as exc:
+        traceback.print_exc()
+        with _inspect_account_lock:
+            task = _inspect_account_tasks.get(wallet)
+            if task and task.get("task_id") == task_id:
+                task["status"] = "error"
+                task["error_msg"] = str(exc)
+                task["finished_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
 @router.post("/api/followed-accounts/add", tags=["followed_accounts"])

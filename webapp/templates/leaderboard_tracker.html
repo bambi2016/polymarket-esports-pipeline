@@ -1002,7 +1002,7 @@ async function copyProfileUrl(wallet, event) {
         event.preventDefault();
         event.stopPropagation();
     }
-    const url = 'https://polymarket.com/zh/profile/' + encodeURIComponent(wallet || '');
+    const url = encodeURIComponent(wallet || '');
     try {
         await copyTextToClipboard(url);
         showTrackerStatus('已复制账号地址', 'success', { id: 'copyProfileUrl' });

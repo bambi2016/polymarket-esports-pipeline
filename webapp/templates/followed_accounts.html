@@ -1487,7 +1487,7 @@ async function confirmInspectAccount() {
         return;
     }
     btn.disabled = true;
-    btn.textContent = '执行中...';
+    btn.textContent = '提交中...';
     try {
         const resp = await fetch('/api/followed-accounts/inspect-account', {
             method: 'POST',
@@ -1497,15 +1497,8 @@ async function confirmInspectAccount() {
         const result = await resp.json();
         if (result.code !== 0) throw new Error(result.msg || '查询失败');
         const data = result.data || {};
-        const summary = data.summary || {};
         bootstrap.Modal.getInstance(document.getElementById('inspectAccountModal'))?.hide();
-        showStatus(
-            '查询完成：' + (summary.user_name || summary.wallet || identifier) +
-            '，开关=' + (data.enabled ? '开启' : '关闭') +
-            '，已打印到终端日志',
-            'success'
-        );
-        console.log('[followed-account-inspect-result]', data);
+        showStatus(result.msg || '账号查询任务已提交，正在后台处理', data.already_running ? 'warning' : 'info');
     } catch (e) {
         hint.className = 'alert alert-danger py-2 mt-3 mb-0';
         hint.textContent = e.message;

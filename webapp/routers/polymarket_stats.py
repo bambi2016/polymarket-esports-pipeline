@@ -51,6 +51,16 @@ def stats_money(value: Decimal | int) -> str:
     return money(amount)
 
 
+def format_elapsed_time(value: Any) -> str:
+    try:
+        elapsed_seconds = max(0.0, float(value))
+        total_seconds = int(elapsed_seconds + 0.5)
+    except (TypeError, ValueError, OverflowError):
+        total_seconds = 0
+    minutes, seconds = divmod(total_seconds, 60)
+    return f"{minutes}分钟 {seconds}秒"
+
+
 def shorten(text: str, width: int) -> str:
     if len(text) <= width:
         return text
@@ -485,6 +495,7 @@ def print_stats(
     print(f"用户ID:             {stats.get('user_id') or '-'}")
     print(f"独立下注持仓:       {stats['bets']} 单")
     print(f"原始成交记录:       {stats['trade_fills']} 条（BUY {stats['buy_fills']} / SELL {stats['sell_fills']}）")
+    print(f"统计耗时:           {format_elapsed_time(stats.get('elapsed_seconds', 0))}")
     print(f"盈利 / 亏损 / 持平: {stats['wins']} / {stats['losses']} / {stats['flats']} 单")
     print(f"未结算持仓:         {stats['open']} 单")
     print(f"总投资:             {stats_money(invested)} USDC")
@@ -580,6 +591,7 @@ def analyze_wallet(
     api: DataApi | None = None,
     now_timestamp: int | None = None,
 ) -> tuple[list[Bet], dict[str, Any], dict[str, Any]]:
+    started_at = time.perf_counter()
     if api is None:
         proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
         api = DataApi(DEFAULT_BASE_URL, proxy)
@@ -587,7 +599,9 @@ def analyze_wallet(
     bets, stats = aggregate(activity, positions, closed)
     stats["user_name"] = user_name_from_rows(activity, positions, closed)
     stats["user_id"] = wallet
-    return bets, stats, calculate_recent_rois(bets, now_timestamp)
+    recent_rois = calculate_recent_rois(bets, now_timestamp)
+    stats["elapsed_seconds"] = time.perf_counter() - started_at
+    return bets, stats, recent_rois
 
 
 def build_parser() -> argparse.ArgumentParser:

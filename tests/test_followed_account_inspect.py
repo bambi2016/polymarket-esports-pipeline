@@ -1,11 +1,37 @@
 import asyncio
 import os
 import sys
+import threading
+import time
 from decimal import Decimal
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from webapp.routers import leaderboard_tracker, polymarket_stats
+
+
+@pytest.fixture(autouse=True)
+def _reset_inspect_account_tasks():
+    with leaderboard_tracker._inspect_account_lock:
+        leaderboard_tracker._inspect_account_tasks.clear()
+    yield
+    with leaderboard_tracker._inspect_account_lock:
+        leaderboard_tracker._inspect_account_tasks.clear()
+
+
+def _wait_for_inspect_status(wallet, task_id, expected, timeout=3):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account_status(
+            wallet=wallet,
+            task_id=task_id,
+        ))
+        if result["data"]["status"] in expected:
+            return result["data"]
+        time.sleep(0.01)
+    raise AssertionError(f"任务未在 {timeout} 秒内进入状态 {expected}")
 
 
 def _bet_rows(condition_id, invested, returned, settled_at):
@@ -69,27 +95,50 @@ def test_polymarket_stats_calculates_recent_settled_bet_rois():
     assert [item["title"] for item in summary["top_5_losses"]] == ["market-week", "market-old"]
 
 
-def test_inspect_account_calls_polymarket_stats_and_prints_rois(monkeypatch, capsys):
+def test_inspect_account_runs_in_background_and_reuses_running_task(monkeypatch, capsys):
     wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
     activity = _bet_rows("day", 100, 120, 2_000_000_000 - 60)
     bets, stats = polymarket_stats.aggregate(activity, [], [])
     recent_rois = polymarket_stats.calculate_recent_rois(bets, 2_000_000_000)
     calls = []
+    started = threading.Event()
+    release = threading.Event()
 
     def fake_analyze_wallet(value):
         calls.append(value)
+        started.set()
+        release.wait(timeout=2)
         return bets, stats, recent_rois
 
     monkeypatch.setattr(polymarket_stats, "analyze_wallet", fake_analyze_wallet)
 
+    submitted_at = time.monotonic()
     result = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account({
         "identifier": wallet,
         "enabled": True,
     }))
+    submit_elapsed = time.monotonic() - submitted_at
+
+    assert submit_elapsed < 0.5
+    assert result["code"] == 0
+    assert result["data"]["status"] == "running"
+    assert result["data"]["already_running"] is False
+    assert started.wait(timeout=1)
+
+    duplicate = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account({
+        "identifier": wallet.upper(),
+        "enabled": False,
+    }))
 
     assert calls == [wallet]
-    assert result["code"] == 0
-    assert result["data"]["summary"]["recent_24h_roi"] == 0.2
+    assert duplicate["msg"] == "该账号查询任务正在处理中"
+    assert duplicate["data"]["already_running"] is True
+    assert duplicate["data"]["task_id"] == result["data"]["task_id"]
+
+    release.set()
+    task = _wait_for_inspect_status(wallet, result["data"]["task_id"], {"done"})
+    assert task["result"]["summary"]["recent_24h_roi"] == 0.2
+    assert task["result"]["enabled"] is True
     output = capsys.readouterr().out
     for label in (
         "最近24小时ROI:",
@@ -101,6 +150,59 @@ def test_inspect_account_calls_polymarket_stats_and_prints_rois(monkeypatch, cap
     assert output.count("投资金额:") == 4
     assert output.count("收益金额:") == 4
     assert output.count("持仓量:") == 3
+
+
+def test_inspect_account_runs_different_wallets_concurrently(monkeypatch):
+    wallets = [
+        "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c",
+        "0x1111111111111111111111111111111111111111",
+    ]
+    activity = _bet_rows("day", 100, 120, 2_000_000_000 - 60)
+    bets, stats = polymarket_stats.aggregate(activity, [], [])
+    recent_rois = polymarket_stats.calculate_recent_rois(bets, 2_000_000_000)
+    started = {wallet: threading.Event() for wallet in wallets}
+    release = threading.Event()
+
+    def fake_analyze_wallet(wallet):
+        started[wallet].set()
+        release.wait(timeout=2)
+        return bets, dict(stats), dict(recent_rois)
+
+    monkeypatch.setattr(polymarket_stats, "analyze_wallet", fake_analyze_wallet)
+
+    tasks = []
+    for wallet in wallets:
+        response = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account({
+            "identifier": wallet,
+            "enabled": False,
+        }))
+        tasks.append(response["data"])
+
+    assert all(event.wait(timeout=1) for event in started.values())
+    assert all(task["status"] == "running" for task in tasks)
+
+    release.set()
+    for wallet, task in zip(wallets, tasks):
+        status = _wait_for_inspect_status(wallet, task["task_id"], {"done"})
+        assert status["result"]["wallet"] == wallet
+
+
+def test_inspect_account_records_background_error(monkeypatch):
+    wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
+
+    def fake_analyze_wallet(_wallet):
+        raise RuntimeError("Polymarket 暂时不可用")
+
+    monkeypatch.setattr(polymarket_stats, "analyze_wallet", fake_analyze_wallet)
+
+    result = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account({
+        "identifier": wallet,
+        "enabled": False,
+    }))
+    task = _wait_for_inspect_status(wallet, result["data"]["task_id"], {"error"})
+
+    assert task["error_msg"] == "Polymarket 暂时不可用"
+    assert task["finished_at"]
 
 
 def test_print_stats_formats_large_amounts_in_ten_thousands(capsys):
@@ -144,6 +246,8 @@ def test_analyze_wallet_adds_user_name_and_id_to_printed_stats(monkeypatch, caps
         "fetch_wallet",
         lambda api, value: (activity, [], []),
     )
+    elapsed_ticks = iter([100.0, 225.4])
+    monkeypatch.setattr(polymarket_stats.time, "perf_counter", lambda: next(elapsed_ticks))
 
     _, stats, recent_rois = polymarket_stats.analyze_wallet(
         wallet,
@@ -154,9 +258,11 @@ def test_analyze_wallet_adds_user_name_and_id_to_printed_stats(monkeypatch, caps
 
     assert stats["user_name"] == "Alice"
     assert stats["user_id"] == wallet
+    assert stats["elapsed_seconds"] == pytest.approx(125.4)
     output = capsys.readouterr().out
     assert "用户名:             Alice" in output
     assert f"用户ID:             {wallet}" in output
+    assert "统计耗时:           2分钟 5秒" in output
 
 
 def test_unmatched_redeem_uses_half_as_estimated_profit(capsys):
