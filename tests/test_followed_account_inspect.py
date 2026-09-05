@@ -50,17 +50,21 @@ def test_polymarket_stats_calculates_recent_settled_bet_rois():
     assert summary["total_volume"] == 280
     assert summary["net_profit"] == 20
     assert summary["total_roi"] == 20 / 280
+    assert recent_rois["recent_24h_positions"] == 1
     assert recent_rois["recent_24h_invested"] == Decimal("100")
     assert recent_rois["recent_24h_profit"] == Decimal("20")
     assert recent_rois["recent_24h_roi"] == Decimal("0.2")
+    assert recent_rois["recent_week_positions"] == 2
     assert recent_rois["recent_week_invested"] == Decimal("150")
     assert recent_rois["recent_week_profit"] == Decimal("10")
     assert recent_rois["recent_week_roi"] == Decimal("10") / Decimal("150")
+    assert recent_rois["recent_month_positions"] == 3
     assert recent_rois["recent_month_invested"] == Decimal("180")
     assert recent_rois["recent_month_profit"] == Decimal("25")
     assert recent_rois["recent_month_roi"] == Decimal("25") / Decimal("180")
     assert summary["recent_24h_invested"] == 100
     assert summary["recent_24h_profit"] == 20
+    assert summary["recent_24h_positions"] == 1
     assert [item["title"] for item in summary["top_5_profits"]] == ["market-day", "market-month"]
     assert [item["title"] for item in summary["top_5_losses"]] == ["market-week", "market-old"]
 
@@ -96,6 +100,7 @@ def test_inspect_account_calls_polymarket_stats_and_prints_rois(monkeypatch, cap
         assert label in output
     assert output.count("投资金额:") == 4
     assert output.count("收益金额:") == 4
+    assert output.count("持仓量:") == 3
 
 
 def test_print_stats_formats_large_amounts_in_ten_thousands(capsys):
@@ -125,3 +130,30 @@ def test_print_stats_formats_large_amounts_in_ten_thousands(capsys):
     assert "未结算持仓现值:     1.00 万 USDC" in output
     assert "下注净盈亏:         -1.25 万 USDC" in output
     assert "含返佣净盈亏:       -1.25 万 USDC" in output
+
+
+def test_analyze_wallet_adds_user_name_and_id_to_printed_stats(monkeypatch, capsys):
+    wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
+    activity = _bet_rows("identity", 100, 120, 2_000_000_000 - 60)
+    for row in activity:
+        row["name"] = "Alice"
+        row["proxyWallet"] = wallet
+
+    monkeypatch.setattr(
+        polymarket_stats,
+        "fetch_wallet",
+        lambda api, value: (activity, [], []),
+    )
+
+    _, stats, recent_rois = polymarket_stats.analyze_wallet(
+        wallet,
+        api=object(),
+        now_timestamp=2_000_000_000,
+    )
+    polymarket_stats.print_stats(stats, recent_rois)
+
+    assert stats["user_name"] == "Alice"
+    assert stats["user_id"] == wallet
+    output = capsys.readouterr().out
+    assert "用户名:             Alice" in output
+    assert f"用户ID:             {wallet}" in output

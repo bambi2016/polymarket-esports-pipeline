@@ -252,7 +252,7 @@ def aggregate(
     activity: Iterable[dict[str, Any]],
     positions: Iterable[dict[str, Any]],
     closed_positions: Iterable[dict[str, Any]],
-) -> tuple[list[Bet], dict[str, Decimal | int]]:
+) -> tuple[list[Bet], dict[str, Any]]:
     activity_rows = list(activity)
     bets: dict[str, Bet] = {}
     trade_rows = [row for row in activity_rows if row.get("type") == "TRADE"]
@@ -325,7 +325,7 @@ def aggregate(
     returned = sum((bet.returned for bet in rows), ZERO)
     current_value = sum((bet.current_value for bet in rows), ZERO)
     pnl = returned + current_value - invested
-    stats: dict[str, Decimal | int] = {
+    stats: dict[str, Any] = {
         "bets": len(rows),
         "trade_fills": len(trade_rows),
         "buy_fills": sum(bet.buy_fills for bet in rows),
@@ -348,11 +348,11 @@ def aggregate(
 def calculate_recent_rois(
     bets: Iterable[Bet],
     now_timestamp: int | None = None,
-) -> dict[str, Decimal]:
+) -> dict[str, Any]:
     rows = list(bets)
     now_timestamp = int(time.time()) if now_timestamp is None else int(now_timestamp)
 
-    def settled_performance(seconds: int) -> tuple[Decimal, Decimal, Decimal]:
+    def settled_performance(seconds: int) -> tuple[int, Decimal, Decimal, Decimal]:
         cutoff = now_timestamp - seconds
         period_bets = [
             bet
@@ -362,19 +362,22 @@ def calculate_recent_rois(
         invested = sum((bet.invested for bet in period_bets), ZERO)
         profit = sum((bet.pnl for bet in period_bets), ZERO)
         roi = profit / invested if invested else ZERO
-        return invested, profit, roi
+        return len(period_bets), invested, profit, roi
 
-    day_invested, day_profit, day_roi = settled_performance(24 * 60 * 60)
-    week_invested, week_profit, week_roi = settled_performance(7 * 24 * 60 * 60)
-    month_invested, month_profit, month_roi = settled_performance(30 * 24 * 60 * 60)
+    day_positions, day_invested, day_profit, day_roi = settled_performance(24 * 60 * 60)
+    week_positions, week_invested, week_profit, week_roi = settled_performance(7 * 24 * 60 * 60)
+    month_positions, month_invested, month_profit, month_roi = settled_performance(30 * 24 * 60 * 60)
 
     return {
+        "recent_24h_positions": day_positions,
         "recent_24h_invested": day_invested,
         "recent_24h_profit": day_profit,
         "recent_24h_roi": day_roi,
+        "recent_week_positions": week_positions,
         "recent_week_invested": week_invested,
         "recent_week_profit": week_profit,
         "recent_week_roi": week_roi,
+        "recent_month_positions": month_positions,
         "recent_month_invested": month_invested,
         "recent_month_profit": month_profit,
         "recent_month_roi": month_roi,
@@ -394,8 +397,8 @@ def bet_summary(bet: Bet) -> dict[str, Any]:
 
 def build_summary(
     bets: list[Bet],
-    stats: dict[str, Decimal | int],
-    recent_rois: dict[str, Decimal],
+    stats: dict[str, Any],
+    recent_rois: dict[str, Any],
 ) -> dict[str, Any]:
     invested = stats["invested"]
     pnl = stats["pnl"]
@@ -408,12 +411,17 @@ def build_summary(
         "total_volume": float(invested),
         "net_profit": float(pnl),
         "total_roi": float(pnl / invested) if invested else 0.0,
+        "user_name": str(stats.get("user_name") or ""),
+        "user_id": str(stats.get("user_id") or ""),
+        "recent_24h_positions": int(recent_rois["recent_24h_positions"]),
         "recent_24h_invested": float(recent_rois["recent_24h_invested"]),
         "recent_24h_profit": float(recent_rois["recent_24h_profit"]),
         "recent_24h_roi": float(recent_rois["recent_24h_roi"]),
+        "recent_week_positions": int(recent_rois["recent_week_positions"]),
         "recent_week_invested": float(recent_rois["recent_week_invested"]),
         "recent_week_profit": float(recent_rois["recent_week_profit"]),
         "recent_week_roi": float(recent_rois["recent_week_roi"]),
+        "recent_month_positions": int(recent_rois["recent_month_positions"]),
         "recent_month_invested": float(recent_rois["recent_month_invested"]),
         "recent_month_profit": float(recent_rois["recent_month_profit"]),
         "recent_month_roi": float(recent_rois["recent_month_roi"]),
@@ -442,8 +450,8 @@ def print_table(bets: list[Bet]) -> None:
 
 
 def print_stats(
-    stats: dict[str, Decimal | int],
-    recent_rois: dict[str, Decimal] | None = None,
+    stats: dict[str, Any],
+    recent_rois: dict[str, Any] | None = None,
 ) -> None:
     invested = stats["invested"]
     pnl = stats["pnl"]
@@ -452,6 +460,8 @@ def print_stats(
     roi = pnl / invested * 100 if invested else ZERO
 
     print("\n统计结果")
+    print(f"用户名:             {stats.get('user_name') or '-'}")
+    print(f"用户ID:             {stats.get('user_id') or '-'}")
     print(f"独立下注持仓:       {stats['bets']} 单")
     print(f"原始成交记录:       {stats['trade_fills']} 条（BUY {stats['buy_fills']} / SELL {stats['sell_fills']}）")
     print(f"盈利 / 亏损 / 持平: {stats['wins']} / {stats['losses']} / {stats['flats']} 单")
@@ -464,17 +474,20 @@ def print_stats(
         print(
             f"最近24小时ROI:      {recent_rois['recent_24h_roi'] * 100:.2f}% | "
             f"投资金额: {stats_money(recent_rois['recent_24h_invested'])} USDC | "
-            f"收益金额: {stats_money(recent_rois['recent_24h_profit'])} USDC"
+            f"收益金额: {stats_money(recent_rois['recent_24h_profit'])} USDC |" 
+            f"持仓量: {recent_rois['recent_24h_positions']} 单 "
         )
         print(
             f"周ROI:               {recent_rois['recent_week_roi'] * 100:.2f}% | "
             f"投资金额: {stats_money(recent_rois['recent_week_invested'])} USDC | "
-            f"收益金额: {stats_money(recent_rois['recent_week_profit'])} USDC"
+            f"收益金额: {stats_money(recent_rois['recent_week_profit'])} USDC |"
+            f"持仓量: {recent_rois['recent_week_positions']} 单  "
         )
         print(
             f"月ROI:               {recent_rois['recent_month_roi'] * 100:.2f}% | "
             f"投资金额: {stats_money(recent_rois['recent_month_invested'])} USDC | "
-            f"收益金额: {stats_money(recent_rois['recent_month_profit'])} USDC"
+            f"收益金额: {stats_money(recent_rois['recent_month_profit'])} USDC |"
+            f"持仓量: {recent_rois['recent_month_positions']} 单  "
         )
     print(
         f"总ROI:               {roi:.2f}% | "
@@ -522,16 +535,33 @@ def fetch_wallet(api: DataApi, wallet: str) -> tuple[list[dict[str, Any]], ...]:
     return activity, positions, closed
 
 
+def user_name_from_rows(*row_groups: Iterable[dict[str, Any]]) -> str:
+    for rows in row_groups:
+        for row in rows:
+            user_name = str(
+                row.get("name")
+                or row.get("userName")
+                or row.get("username")
+                or row.get("pseudonym")
+                or ""
+            ).strip()
+            if user_name:
+                return user_name
+    return ""
+
+
 def analyze_wallet(
     wallet: str,
     api: DataApi | None = None,
     now_timestamp: int | None = None,
-) -> tuple[list[Bet], dict[str, Decimal | int], dict[str, Decimal]]:
+) -> tuple[list[Bet], dict[str, Any], dict[str, Any]]:
     if api is None:
         proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
         api = DataApi(DEFAULT_BASE_URL, proxy)
     activity, positions, closed = fetch_wallet(api, wallet)
     bets, stats = aggregate(activity, positions, closed)
+    stats["user_name"] = user_name_from_rows(activity, positions, closed)
+    stats["user_id"] = wallet
     return bets, stats, calculate_recent_rois(bets, now_timestamp)
 
 
