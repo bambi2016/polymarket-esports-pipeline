@@ -7,10 +7,11 @@
 import threading
 import traceback
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
 import json
+import math
 
 import requests
 from fastapi import APIRouter, Body, Request, Query
@@ -943,6 +944,62 @@ async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
+@router.post("/api/followed-accounts/inspect-account", tags=["followed_accounts"])
+async def followed_accounts_inspect_account(payload: Dict[str, Any] = Body(...)):
+    """仅通过 closed-positions 查询单个钱包的已结束持仓统计。"""
+    try:
+        identifier = str(payload.get("identifier") or "").strip()
+        enabled = _parse_bool(payload.get("enabled"))
+        if not identifier:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "请输入钱包地址"})
+
+        wallet = identifier.lower()
+        if (
+            len(wallet) != 42
+            or not wallet.startswith("0x")
+            or any(char not in "0123456789abcdef" for char in wallet[2:])
+        ):
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
+
+        print(
+            "[followed-account-inspect] start "
+            f"identifier={identifier} enabled={enabled} wallet={wallet}"
+        )
+        positions = _fetch_all_inspect_closed_positions(wallet)
+        summary = _summarize_inspect_closed_positions(positions)
+        summary.update({"wallet": wallet, "enabled": enabled})
+        print(
+            "[followed-account-inspect] metrics "
+            f"总预测数={summary['total_predictions']} "
+            f"总交易量={summary['total_volume']:.6f} "
+            f"净收益={summary['net_profit']:.6f} "
+            f"总ROI={summary['total_roi']:.2%} "
+            f"最近24小时ROI={summary['recent_24h_roi']:.2%} "
+            f"最近一周ROI={summary['recent_week_roi']:.2%} "
+            f"最近一个月ROI={summary['recent_month_roi']:.2%}"
+        )
+        print(
+            "[followed-account-inspect] top-5-profits "
+            + json.dumps(summary["top_5_profits"], ensure_ascii=False)
+        )
+        print(
+            "[followed-account-inspect] top-5-losses "
+            + json.dumps(summary["top_5_losses"], ensure_ascii=False)
+        )
+        return {
+            "code": 0,
+            "msg": "账号已查询",
+            "data": {
+                "wallet": wallet,
+                "enabled": enabled,
+                "summary": summary,
+            },
+        }
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
 @router.post("/api/followed-accounts/add", tags=["followed_accounts"])
 async def followed_accounts_add(
     wallet: str = Query(..., description="钱包地址 0x..."),
@@ -1193,6 +1250,142 @@ def _fetch_followed_account_data_api(url: str, wallet: str, params: Dict[str, An
     resp.raise_for_status()
     data = resp.json()
     return data if isinstance(data, list) else []
+
+
+def _parse_bool(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    text = str(value or "").strip().lower()
+    return text in {"1", "true", "yes", "y", "on", "enable", "enabled"}
+
+
+_INSPECT_CLOSED_POSITIONS_PAGE_SIZE = 50
+
+
+def _inspect_float(value: Any) -> float:
+    try:
+        number = float(value or 0)
+        return number if math.isfinite(number) else 0.0
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _inspect_position_volume(position: Dict[str, Any]) -> float:
+    return _inspect_float(position.get("totalBought")) * _inspect_float(position.get("avgPrice"))
+
+
+def _inspect_position_timestamp(position: Dict[str, Any]) -> float:
+    raw = position.get("timestamp")
+    try:
+        value = float(raw)
+        if value > 10_000_000_000:
+            value /= 1000
+        return value if math.isfinite(value) else 0.0
+    except (TypeError, ValueError):
+        pass
+
+    raw = str(position.get("endDate") or "").strip()
+    if not raw:
+        return 0.0
+    try:
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        value = datetime.fromisoformat(raw)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _inspect_position_detail(position: Dict[str, Any]) -> Dict[str, Any]:
+    volume = _inspect_position_volume(position)
+    profit = _inspect_float(position.get("realizedPnl"))
+    return {
+        "title": str(position.get("title") or ""),
+        "outcome": str(position.get("outcome") or ""),
+        "slug": str(position.get("slug") or ""),
+        "timestamp": position.get("timestamp"),
+        "trade_volume": round(volume, 6),
+        "realized_pnl": round(profit, 6),
+        "roi": round(profit / volume, 6) if volume else 0.0,
+    }
+
+
+def _summarize_inspect_closed_positions(
+    positions: List[Dict[str, Any]],
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    valid_positions = [position for position in positions if isinstance(position, dict)]
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    now_timestamp = now.timestamp()
+
+    total_volume = sum(_inspect_position_volume(position) for position in valid_positions)
+    net_profit = sum(_inspect_float(position.get("realizedPnl")) for position in valid_positions)
+
+    def recent_roi(seconds: int) -> float:
+        cutoff = now_timestamp - seconds
+        recent = [
+            position
+            for position in valid_positions
+            if cutoff <= _inspect_position_timestamp(position) <= now_timestamp
+        ]
+        volume = sum(_inspect_position_volume(position) for position in recent)
+        profit = sum(_inspect_float(position.get("realizedPnl")) for position in recent)
+        return profit / volume if volume else 0.0
+
+    profits = sorted(
+        valid_positions,
+        key=lambda position: _inspect_float(position.get("realizedPnl")),
+        reverse=True,
+    )
+    losses = sorted(
+        valid_positions,
+        key=lambda position: _inspect_float(position.get("realizedPnl")),
+    )
+    return {
+        "total_predictions": len(valid_positions),
+        "total_volume": round(total_volume, 6),
+        "net_profit": round(net_profit, 6),
+        "total_roi": round(net_profit / total_volume, 6) if total_volume else 0.0,
+        "recent_24h_roi": round(recent_roi(24 * 60 * 60), 6),
+        "recent_week_roi": round(recent_roi(7 * 24 * 60 * 60), 6),
+        "recent_month_roi": round(recent_roi(30 * 24 * 60 * 60), 6),
+        "top_5_profits": [
+            _inspect_position_detail(position)
+            for position in profits
+            if _inspect_float(position.get("realizedPnl")) > 0
+        ][:5],
+        "top_5_losses": [
+            _inspect_position_detail(position)
+            for position in losses
+            if _inspect_float(position.get("realizedPnl")) < 0
+        ][:5],
+    }
+
+
+def _fetch_all_inspect_closed_positions(wallet: str) -> List[Dict[str, Any]]:
+    positions: List[Dict[str, Any]] = []
+    offset = 0
+    while True:
+        page = _fetch_followed_account_data_api(
+            DATA_CLOSED_POSITIONS_API,
+            wallet,
+            {
+                "sortBy": "TIMESTAMP",
+                "sortDirection": "DESC",
+                "limit": _INSPECT_CLOSED_POSITIONS_PAGE_SIZE,
+                "offset": offset,
+            },
+        )
+        print(f"offset={offset}, len(page) = {len(page)}")
+        positions.extend(position for position in page if isinstance(position, dict))
+        if len(page) < _INSPECT_CLOSED_POSITIONS_PAGE_SIZE:
+            break
+        offset += _INSPECT_CLOSED_POSITIONS_PAGE_SIZE
+    return positions
 
 
 @router.get("/api/followed-accounts/closed-positions", tags=["followed_accounts"])

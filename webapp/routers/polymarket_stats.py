@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Print per-bet and aggregate statistics for a public Polymarket wallet.
+
+The public Data API exposes fills and positions, not the user's original CLOB
+order IDs. This script therefore uses one (conditionId, outcome asset) pair as
+one independent bet and aggregates all BUY/SELL fills for that bet.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from collections.abc import Iterable
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+from urllib import error, parse, request
+
+
+DEFAULT_BASE_URL = "https://data-api.polymarket.com"
+ZERO = Decimal("0")
+ACTIVITY_SLICE_SECONDS = 30 * 24 * 60 * 60
+
+
+class RequestFailed(RuntimeError):
+    pass
+
+
+class PageLimitExceeded(RuntimeError):
+    pass
+
+
+def decimal(value: Any) -> Decimal:
+    if value is None or value == "":
+        return ZERO
+    return Decimal(str(value))
+
+
+def money(value: Decimal) -> str:
+    return f"{value:,.2f}"
+
+
+def shorten(text: str, width: int) -> str:
+    if len(text) <= width:
+        return text
+    return text[: width - 3] + "..."
+
+
+class DataApi:
+    def __init__(self, base_url: str, proxy: str | None, timeout: int = 30) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout = timeout
+        handlers: list[Any] = []
+        if proxy:
+            handlers.append(request.ProxyHandler({"http": proxy, "https": proxy}))
+        self.opener = request.build_opener(*handlers)
+
+    def get(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+        query = parse.urlencode(params, doseq=True)
+        url = f"{self.base_url}{path}?{query}"
+        req = request.Request(
+            url,
+            headers={"Accept": "application/json", "User-Agent": "polymarket-stats/1.0"},
+        )
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                with self.opener.open(req, timeout=self.timeout) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                if not isinstance(payload, list):
+                    raise RuntimeError(f"Unexpected response from {path}: {payload!r}")
+                return payload
+            except (error.URLError, error.HTTPError, TimeoutError, json.JSONDecodeError) as exc:
+                last_error = exc
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+        raise RequestFailed(f"Failed to request {url}: {last_error}")
+
+    def paged(
+        self,
+        path: str,
+        params: dict[str, Any],
+        *,
+        page_size: int,
+        offset_cap: int,
+    ) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        offset = 0
+        while True:
+            page_params = {**params, "limit": page_size, "offset": offset}
+            page = self.get(path, page_params)
+            rows.extend(page)
+            if len(page) < page_size:
+                return rows
+            offset += page_size
+            if offset > offset_cap:
+                raise PageLimitExceeded(
+                    f"{path} exceeded its offset limit ({offset_cap}). "
+                    "Use a narrower activity time window for a high-volume wallet."
+                )
+
+    def paged_by_time(
+        self,
+        path: str,
+        params: dict[str, Any],
+        *,
+        start: int,
+        end: int,
+        page_size: int,
+        offset_cap: int,
+        slice_seconds: int = ACTIVITY_SLICE_SECONDS,
+    ) -> list[dict[str, Any]]:
+        """Page a large activity history using non-overlapping time ranges."""
+        first_page = self.get(
+            path,
+            {**params, "start": start, "end": end, "limit": 1, "offset": 0},
+        )
+        if not first_page:
+            return []
+
+        first_timestamp = first_page[0].get("timestamp")
+        if first_timestamp is None:
+            raise RuntimeError(f"{path} response does not contain a timestamp")
+        cursor = max(start, int(first_timestamp))
+        rows: list[dict[str, Any]] = []
+
+        def fetch_range(range_start: int, range_end: int) -> list[dict[str, Any]]:
+            try:
+                return self.paged(
+                    path,
+                    {**params, "start": range_start, "end": range_end},
+                    page_size=page_size,
+                    offset_cap=offset_cap,
+                )
+            except PageLimitExceeded:
+                if range_start >= range_end:
+                    raise RuntimeError(
+                        f"{path} has more than {offset_cap + page_size} records "
+                        f"at timestamp {range_start}; they cannot be paged safely."
+                    )
+                midpoint = (range_start + range_end) // 2
+                return fetch_range(range_start, midpoint) + fetch_range(midpoint + 1, range_end)
+
+        while cursor <= end:
+            range_end = min(cursor + slice_seconds - 1, end)
+            rows.extend(fetch_range(cursor, range_end))
+            cursor = range_end + 1
+        return rows
+
+
+@dataclass
+class Bet:
+    key: str
+    condition_id: str
+    asset: str
+    title: str
+    outcome: str
+    buy_fills: int = 0
+    sell_fills: int = 0
+    buy_shares: Decimal = ZERO
+    sell_shares: Decimal = ZERO
+    invested: Decimal = ZERO
+    sold_for: Decimal = ZERO
+    redeemed_for: Decimal = ZERO
+    current_value: Decimal = ZERO
+    settled: bool = False
+
+    @property
+    def returned(self) -> Decimal:
+        return self.sold_for + self.redeemed_for
+
+    @property
+    def pnl(self) -> Decimal:
+        return self.returned + self.current_value - self.invested
+
+    @property
+    def result(self) -> str:
+        if not self.settled:
+            return "未结算"
+        if self.pnl > ZERO:
+            return "盈利"
+        if self.pnl < ZERO:
+            return "亏损"
+        return "持平"
+
+
+def bet_key(row: dict[str, Any]) -> str:
+    condition_id = str(row.get("conditionId") or "")
+    asset = str(row.get("asset") or "")
+    if asset:
+        return f"{condition_id}|{asset}"
+    outcome = str(row.get("outcome") or row.get("outcomeIndex") or "")
+    return f"{condition_id}|outcome:{outcome}"
+
+
+def matching_bet(
+    bets: dict[str, Bet],
+    row: dict[str, Any],
+) -> Bet | None:
+    """Match rows even when old REDEEM records omit the asset token ID."""
+    direct = bets.get(bet_key(row))
+    if direct:
+        return direct
+
+    condition_id = str(row.get("conditionId") or "")
+    outcome = str(row.get("outcome") or "")
+    candidates = [
+        bet
+        for bet in bets.values()
+        if bet.condition_id == condition_id and (not outcome or bet.outcome == outcome)
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def aggregate(
+    activity: Iterable[dict[str, Any]],
+    positions: Iterable[dict[str, Any]],
+    closed_positions: Iterable[dict[str, Any]],
+) -> tuple[list[Bet], dict[str, Decimal | int]]:
+    activity_rows = list(activity)
+    bets: dict[str, Bet] = {}
+    trade_rows = [row for row in activity_rows if row.get("type") == "TRADE"]
+
+    for row in trade_rows:
+        if row.get("side") != "BUY":
+            continue
+        key = bet_key(row)
+        bet = bets.setdefault(
+            key,
+            Bet(
+                key=key,
+                condition_id=str(row.get("conditionId") or ""),
+                asset=str(row.get("asset") or ""),
+                title=str(row.get("title") or ""),
+                outcome=str(row.get("outcome") or ""),
+            ),
+        )
+        bet.buy_fills += 1
+        bet.buy_shares += decimal(row.get("size"))
+        bet.invested += decimal(row.get("usdcSize"))
+
+    for row in trade_rows:
+        if row.get("side") != "SELL":
+            continue
+        bet = matching_bet(bets, row)
+        if bet:
+            bet.sell_fills += 1
+            bet.sell_shares += decimal(row.get("size"))
+            bet.sold_for += decimal(row.get("usdcSize"))
+
+    unmatched_redeems = 0
+    for row in activity_rows:
+        if row.get("type") != "REDEEM":
+            continue
+        bet = matching_bet(bets, row)
+        if bet:
+            bet.redeemed_for += decimal(row.get("usdcSize"))
+            bet.settled = True
+        else:
+            unmatched_redeems += 1
+
+    for row in closed_positions:
+        bet = matching_bet(bets, row)
+        if bet:
+            bet.settled = True
+
+    for row in positions:
+        bet = matching_bet(bets, row)
+        if not bet:
+            continue
+        bet.current_value = decimal(row.get("currentValue"))
+        # Resolved positions can remain in /positions until their tokens are burned.
+        # A price of exactly 0 or 1 alone is not proof that the market is resolved.
+        if bool(row.get("redeemable")):
+            bet.settled = True
+
+    rows = sorted(bets.values(), key=lambda bet: (bet.title, bet.outcome))
+    rebates = sum(
+        (
+            decimal(row.get("usdcSize"))
+            for row in activity_rows
+            if row.get("type") in {"MAKER_REBATE", "TAKER_REBATE"}
+        ),
+        ZERO,
+    )
+    invested = sum((bet.invested for bet in rows), ZERO)
+    returned = sum((bet.returned for bet in rows), ZERO)
+    current_value = sum((bet.current_value for bet in rows), ZERO)
+    pnl = returned + current_value - invested
+    stats: dict[str, Decimal | int] = {
+        "bets": len(rows),
+        "trade_fills": len(trade_rows),
+        "buy_fills": sum(bet.buy_fills for bet in rows),
+        "sell_fills": sum(bet.sell_fills for bet in rows),
+        "wins": sum(bet.result == "盈利" for bet in rows),
+        "losses": sum(bet.result == "亏损" for bet in rows),
+        "flats": sum(bet.result == "持平" for bet in rows),
+        "open": sum(bet.result == "未结算" for bet in rows),
+        "invested": invested,
+        "returned": returned,
+        "current_value": current_value,
+        "pnl": pnl,
+        "rebates": rebates,
+        "pnl_with_rebates": pnl + rebates,
+        "unmatched_redeems": unmatched_redeems,
+    }
+    return rows, stats
+
+
+def print_table(bets: list[Bet]) -> None:
+    print("\n逐单结果（按 conditionId + Outcome 聚合）")
+    print("-" * 120)
+    print(f"{'市场':<49} {'选择':<10} {'成交':>6} {'投资(USDC)':>16} {'回款/现值':>16} {'盈亏(USDC)':>16} {'结果':>8}")
+    print("-" * 120)
+    for bet in bets:
+        value = bet.returned + bet.current_value
+        print(
+            f"{shorten(bet.title, 47):<49} "
+            f"{shorten(bet.outcome, 8):<10} "
+            f"{bet.buy_fills + bet.sell_fills:>6} "
+            f"{money(bet.invested):>16} "
+            f"{money(value):>16} "
+            f"{money(bet.pnl):>16} "
+            f"{bet.result:>8}"
+        )
+    print("-" * 120)
+
+
+def print_stats(stats: dict[str, Decimal | int]) -> None:
+    invested = stats["invested"]
+    pnl = stats["pnl"]
+    assert isinstance(invested, Decimal)
+    assert isinstance(pnl, Decimal)
+    roi = pnl / invested * 100 if invested else ZERO
+
+    print("\n统计结果")
+    print(f"独立下注持仓:       {stats['bets']} 单")
+    print(f"原始成交记录:       {stats['trade_fills']} 条（BUY {stats['buy_fills']} / SELL {stats['sell_fills']}）")
+    print(f"盈利 / 亏损 / 持平: {stats['wins']} / {stats['losses']} / {stats['flats']} 单")
+    print(f"未结算持仓:         {stats['open']} 单")
+    print(f"总投资:             {money(invested)} USDC")
+    print(f"已回款:             {money(stats['returned'])} USDC")
+    print(f"未结算持仓现值:     {money(stats['current_value'])} USDC")
+    print(f"下注净盈亏:         {money(pnl)} USDC")
+    print(f"投资回报率:         {roi:.2f}%")
+    print(f"Maker/Taker 返佣:   {money(stats['rebates'])} USDC")
+    print(f"含返佣净盈亏:       {money(stats['pnl_with_rebates'])} USDC")
+    if stats["unmatched_redeems"]:
+        print(f"警告: 有 {stats['unmatched_redeems']} 条 REDEEM 无法匹配到 BUY，未计入逐单结果。")
+
+
+def fetch_wallet(api: DataApi, wallet: str) -> tuple[list[dict[str, Any]], ...]:
+    activity = api.paged_by_time(
+        "/activity",
+        {
+            "user": wallet,
+            "excludeDepositsWithdrawals": "true",
+            "sortBy": "TIMESTAMP",
+            "sortDirection": "ASC",
+        },
+        start=1,
+        end=int(time.time()),
+        page_size=500,
+        offset_cap=5000,
+    )
+    positions = api.paged(
+        "/positions",
+        {
+            "user": wallet,
+            "sizeThreshold": 0,
+            "includeArchived": "true",
+            "sortBy": "CASHPNL",
+            "sortDirection": "ASC",
+        },
+        page_size=500,
+        offset_cap=10000,
+    )
+    closed = api.paged(
+        "/closed-positions",
+        {"user": wallet, "sortBy": "TIMESTAMP", "sortDirection": "ASC"},
+        page_size=50,
+        offset_cap=100000,
+    )
+    return activity, positions, closed
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="统计 Polymarket 公开钱包的逐单投资和盈亏")
+    parser.add_argument("wallet", help="0x 开头的 Polymarket profile/proxy wallet 地址")
+    parser.add_argument(
+        "--proxy",
+        default=os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy"),
+        help="可选 HTTP(S) 代理，例如 http://127.0.0.1:7890",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=DEFAULT_BASE_URL,
+        help=f"Data API 地址（默认 {DEFAULT_BASE_URL}）",
+    )
+    return parser
+
+
+def main() -> int:
+    args = build_parser().parse_args()
+    wallet = args.wallet.lower()
+    if len(wallet) != 42 or not wallet.startswith("0x"):
+        print("钱包地址格式错误：需要 0x 开头并包含 40 个十六进制字符。", file=sys.stderr)
+        return 2
+    try:
+        int(wallet[2:], 16)
+    except ValueError:
+        print("钱包地址包含非十六进制字符。", file=sys.stderr)
+        return 2
+
+    try:
+        activity, positions, closed = fetch_wallet(DataApi(args.base_url, args.proxy), wallet)
+        bets, stats = aggregate(activity, positions, closed)
+    except RequestFailed as exc:
+        print(f"查询失败：{exc}", file=sys.stderr)
+        print(
+            "如果当前网络无法访问 Polymarket，请连接可访问该站点的网络，"
+            "或传入 --proxy http://127.0.0.1:端口。",
+            file=sys.stderr,
+        )
+        return 1
+    except RuntimeError as exc:
+        print(f"统计失败：{exc}", file=sys.stderr)
+        return 1
+
+    print(f"钱包: {wallet}")
+    print_table(bets)
+    print_stats(stats)
+    print("\n说明：公共 Data API 不包含原始 CLOB orderId，因此这里的“单”是独立市场 Outcome 持仓。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
