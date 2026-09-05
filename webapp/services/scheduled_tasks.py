@@ -64,6 +64,14 @@ class ScheduledTaskManager:
             runner=self._run_leaderboard_tracker_daily_refresh,
         ))
         self.register(ScheduledTask(
+            id="leaderboard_user_history_sync",
+            name="热门跟单账号历史数据同步",
+            description="每天 09:00 按钱包去重排行榜用户，将交易记录和结束持仓增量保存到本地；每个用户最多保留最近10万条交易和2万条结束持仓。",
+            default_cron="0 9 * * *",
+            enabled=True,
+            runner=self._run_leaderboard_user_history_sync,
+        ))
+        self.register(ScheduledTask(
             id="polymarket_connectivity_check",
             name="Polymarket 网络联通性检查",
             description="定时请求 Polymarket user-stats 接口，检查当前服务与 Polymarket 数据接口的网络联通性。",
@@ -146,6 +154,12 @@ class ScheduledTaskManager:
         output = {**result}
         output["status"] = "ok" if result.get("success") else "error"
         return output
+
+    @staticmethod
+    def _run_leaderboard_user_history_sync() -> Dict[str, Any]:
+        from webapp.jobs.leaderboard_user_history_sync import sync_leaderboard_user_histories
+
+        return sync_leaderboard_user_histories()
 
     @staticmethod
     def _run_polymarket_connectivity_check() -> Dict[str, Any]:

@@ -346,6 +346,74 @@ class Database:
             pass
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_closed_positions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                proxy_wallet TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                condition_id TEXT DEFAULT '',
+                asset TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                slug TEXT DEFAULT '',
+                event_slug TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                outcome_index INTEGER,
+                avg_price REAL DEFAULT 0,
+                total_bought REAL DEFAULT 0,
+                realized_pnl REAL DEFAULT 0,
+                end_date TEXT DEFAULT '',
+                timestamp INTEGER DEFAULT 0,
+                raw_data TEXT DEFAULT '{}',
+                history_truncated INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now')),
+                UNIQUE(proxy_wallet, record_key)
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_closed_wallet_time
+            ON leaderboard_user_closed_positions(proxy_wallet, timestamp DESC)
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_closed_wallet_market
+            ON leaderboard_user_closed_positions(proxy_wallet, condition_id, asset)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                proxy_wallet TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                activity_type TEXT DEFAULT '',
+                side TEXT DEFAULT '',
+                condition_id TEXT DEFAULT '',
+                asset TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                slug TEXT DEFAULT '',
+                event_slug TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                outcome_index INTEGER,
+                size REAL DEFAULT 0,
+                usdc_size REAL DEFAULT 0,
+                price REAL DEFAULT 0,
+                transaction_hash TEXT DEFAULT '',
+                timestamp INTEGER DEFAULT 0,
+                raw_data TEXT DEFAULT '{}',
+                history_truncated INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now')),
+                UNIQUE(proxy_wallet, record_key)
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_wallet_time
+            ON leaderboard_user_activity(proxy_wallet, timestamp DESC)
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_wallet_market
+            ON leaderboard_user_activity(proxy_wallet, condition_id, asset)
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS followed_accounts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 proxy_wallet TEXT NOT NULL UNIQUE,
@@ -1883,6 +1951,357 @@ class Database:
             else:
                 cursor.execute("SELECT proxy_wallet FROM leaderboard_trackers")
             return {str(r["proxy_wallet"]).lower() for r in cursor.fetchall()}
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _leaderboard_history_table(history_type: str) -> str:
+        tables = {
+            "activity": "leaderboard_user_activity",
+            "closed_positions": "leaderboard_user_closed_positions",
+        }
+        table = tables.get(str(history_type or "").strip().lower())
+        if not table:
+            raise ValueError("不支持的排行榜用户历史类型")
+        return table
+
+    def get_leaderboard_user_history_state(
+        self,
+        proxy_wallet: str,
+        history_type: str,
+    ) -> Dict[str, Any]:
+        """返回某个排行榜用户的本地历史数量、最新时间和截断状态。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        table = self._leaderboard_history_table(history_type)
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                f"""
+                SELECT COUNT(*) AS record_count,
+                       COALESCE(MAX(timestamp), 0) AS latest_timestamp,
+                       COALESCE(MAX(history_truncated), 0) AS history_truncated
+                FROM {table}
+                WHERE proxy_wallet = ?
+                """,
+                (wallet,),
+            ).fetchone()
+            return {
+                "record_count": int(row["record_count"] or 0),
+                "latest_timestamp": int(row["latest_timestamp"] or 0),
+                "history_truncated": bool(row["history_truncated"]),
+            }
+        finally:
+            conn.close()
+
+    def get_existing_leaderboard_history_keys(
+        self,
+        proxy_wallet: str,
+        history_type: str,
+        record_keys: List[str],
+    ) -> set:
+        """批量查询已经保存的远程记录键。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        table = self._leaderboard_history_table(history_type)
+        keys = list(dict.fromkeys(str(key or "").strip() for key in record_keys if str(key or "").strip()))
+        if not wallet or not keys:
+            return set()
+        existing = set()
+        conn = self._get_conn()
+        try:
+            for start in range(0, len(keys), 800):
+                chunk = keys[start:start + 800]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT record_key FROM {table} WHERE proxy_wallet = ? "
+                    f"AND record_key IN ({placeholders})",
+                    (wallet, *chunk),
+                ).fetchall()
+                existing.update(str(row["record_key"]) for row in rows)
+            return existing
+        finally:
+            conn.close()
+
+    def upsert_leaderboard_user_closed_positions(
+        self,
+        proxy_wallet: str,
+        records: List[Dict[str, Any]],
+        *,
+        max_records: int = 20000,
+        history_truncated: bool = False,
+    ) -> Dict[str, Any]:
+        """保存结束持仓并按钱包保留最新记录。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            raise ValueError("钱包地址不能为空")
+        values = []
+        for record in records or []:
+            record_key = str(record.get("record_key") or "").strip()
+            if not record_key:
+                continue
+            raw_data = record.get("raw_data", {})
+            if not isinstance(raw_data, str):
+                raw_data = json.dumps(raw_data or {}, ensure_ascii=False, sort_keys=True)
+            values.append((
+                wallet,
+                record_key,
+                str(record.get("condition_id") or ""),
+                str(record.get("asset") or ""),
+                str(record.get("title") or ""),
+                str(record.get("slug") or ""),
+                str(record.get("event_slug") or ""),
+                str(record.get("outcome") or ""),
+                record.get("outcome_index"),
+                float(record.get("avg_price") or 0),
+                float(record.get("total_bought") or 0),
+                float(record.get("realized_pnl") or 0),
+                str(record.get("end_date") or ""),
+                int(record.get("timestamp") or 0),
+                raw_data,
+                1 if history_truncated else 0,
+            ))
+
+        conn = self._get_conn()
+        try:
+            before_row = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(history_truncated), 0) AS truncated "
+                "FROM leaderboard_user_closed_positions WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            before_count = int(before_row["cnt"] or 0)
+            was_truncated = bool(before_row["truncated"])
+            if values:
+                conn.executemany("""
+                    INSERT INTO leaderboard_user_closed_positions (
+                        proxy_wallet, record_key, condition_id, asset, title, slug,
+                        event_slug, outcome, outcome_index, avg_price, total_bought,
+                        realized_pnl, end_date, timestamp, raw_data, history_truncated
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(proxy_wallet, record_key) DO UPDATE SET
+                        condition_id = excluded.condition_id,
+                        asset = excluded.asset,
+                        title = excluded.title,
+                        slug = excluded.slug,
+                        event_slug = excluded.event_slug,
+                        outcome = excluded.outcome,
+                        outcome_index = excluded.outcome_index,
+                        avg_price = excluded.avg_price,
+                        total_bought = excluded.total_bought,
+                        realized_pnl = excluded.realized_pnl,
+                        end_date = excluded.end_date,
+                        timestamp = excluded.timestamp,
+                        raw_data = excluded.raw_data,
+                        history_truncated = MAX(
+                            leaderboard_user_closed_positions.history_truncated,
+                            excluded.history_truncated
+                        ),
+                        updated_at = datetime('now')
+                """, values)
+            untrimmed_count = int(conn.execute(
+                "SELECT COUNT(*) AS cnt FROM leaderboard_user_closed_positions WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()["cnt"])
+            overflow = untrimmed_count > max(1, int(max_records))
+            truncated = bool(history_truncated or was_truncated or overflow)
+            if overflow:
+                conn.execute("""
+                    DELETE FROM leaderboard_user_closed_positions
+                    WHERE proxy_wallet = ? AND id IN (
+                        SELECT id FROM leaderboard_user_closed_positions
+                        WHERE proxy_wallet = ?
+                        ORDER BY timestamp DESC, id DESC
+                        LIMIT -1 OFFSET ?
+                    )
+                """, (wallet, wallet, max(1, int(max_records))))
+            if truncated:
+                conn.execute(
+                    "UPDATE leaderboard_user_closed_positions SET history_truncated = 1 "
+                    "WHERE proxy_wallet = ?",
+                    (wallet,),
+                )
+            stored_count = int(conn.execute(
+                "SELECT COUNT(*) AS cnt FROM leaderboard_user_closed_positions WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()["cnt"])
+            conn.commit()
+            return {
+                "received": len(values),
+                "inserted": max(0, untrimmed_count - before_count),
+                "stored": stored_count,
+                "history_truncated": truncated,
+            }
+        finally:
+            conn.close()
+
+    def upsert_leaderboard_user_activity(
+        self,
+        proxy_wallet: str,
+        records: List[Dict[str, Any]],
+        *,
+        max_records: int = 100000,
+        history_truncated: bool = False,
+    ) -> Dict[str, Any]:
+        """保存交易活动并按钱包保留最新记录。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            raise ValueError("钱包地址不能为空")
+        values = []
+        for record in records or []:
+            record_key = str(record.get("record_key") or "").strip()
+            if not record_key:
+                continue
+            raw_data = record.get("raw_data", {})
+            if not isinstance(raw_data, str):
+                raw_data = json.dumps(raw_data or {}, ensure_ascii=False, sort_keys=True)
+            values.append((
+                wallet,
+                record_key,
+                str(record.get("activity_type") or ""),
+                str(record.get("side") or ""),
+                str(record.get("condition_id") or ""),
+                str(record.get("asset") or ""),
+                str(record.get("title") or ""),
+                str(record.get("slug") or ""),
+                str(record.get("event_slug") or ""),
+                str(record.get("outcome") or ""),
+                record.get("outcome_index"),
+                float(record.get("size") or 0),
+                float(record.get("usdc_size") or 0),
+                float(record.get("price") or 0),
+                str(record.get("transaction_hash") or ""),
+                int(record.get("timestamp") or 0),
+                raw_data,
+                1 if history_truncated else 0,
+            ))
+
+        conn = self._get_conn()
+        try:
+            before_row = conn.execute(
+                "SELECT COUNT(*) AS cnt, COALESCE(MAX(history_truncated), 0) AS truncated "
+                "FROM leaderboard_user_activity WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            before_count = int(before_row["cnt"] or 0)
+            was_truncated = bool(before_row["truncated"])
+            if values:
+                conn.executemany("""
+                    INSERT INTO leaderboard_user_activity (
+                        proxy_wallet, record_key, activity_type, side, condition_id,
+                        asset, title, slug, event_slug, outcome, outcome_index, size,
+                        usdc_size, price, transaction_hash, timestamp, raw_data,
+                        history_truncated
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(proxy_wallet, record_key) DO UPDATE SET
+                        activity_type = excluded.activity_type,
+                        side = excluded.side,
+                        condition_id = excluded.condition_id,
+                        asset = excluded.asset,
+                        title = excluded.title,
+                        slug = excluded.slug,
+                        event_slug = excluded.event_slug,
+                        outcome = excluded.outcome,
+                        outcome_index = excluded.outcome_index,
+                        size = excluded.size,
+                        usdc_size = excluded.usdc_size,
+                        price = excluded.price,
+                        transaction_hash = excluded.transaction_hash,
+                        timestamp = excluded.timestamp,
+                        raw_data = excluded.raw_data,
+                        history_truncated = MAX(
+                            leaderboard_user_activity.history_truncated,
+                            excluded.history_truncated
+                        ),
+                        updated_at = datetime('now')
+                """, values)
+            untrimmed_count = int(conn.execute(
+                "SELECT COUNT(*) AS cnt FROM leaderboard_user_activity WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()["cnt"])
+            overflow = untrimmed_count > max(1, int(max_records))
+            truncated = bool(history_truncated or was_truncated or overflow)
+            if overflow:
+                conn.execute("""
+                    DELETE FROM leaderboard_user_activity
+                    WHERE proxy_wallet = ? AND id IN (
+                        SELECT id FROM leaderboard_user_activity
+                        WHERE proxy_wallet = ?
+                        ORDER BY timestamp DESC, id DESC
+                        LIMIT -1 OFFSET ?
+                    )
+                """, (wallet, wallet, max(1, int(max_records))))
+            if truncated:
+                conn.execute(
+                    "UPDATE leaderboard_user_activity SET history_truncated = 1 "
+                    "WHERE proxy_wallet = ?",
+                    (wallet,),
+                )
+            stored_count = int(conn.execute(
+                "SELECT COUNT(*) AS cnt FROM leaderboard_user_activity WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()["cnt"])
+            conn.commit()
+            return {
+                "received": len(values),
+                "inserted": max(0, untrimmed_count - before_count),
+                "stored": stored_count,
+                "history_truncated": truncated,
+            }
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _decode_leaderboard_history_rows(rows) -> List[Dict[str, Any]]:
+        decoded = []
+        for row in rows:
+            item = dict(row)
+            try:
+                raw_data = json.loads(item.get("raw_data") or "{}")
+            except (TypeError, ValueError, json.JSONDecodeError):
+                raw_data = {}
+            decoded.append(raw_data if isinstance(raw_data, dict) else {})
+        return decoded
+
+    def list_leaderboard_user_closed_positions(
+        self,
+        proxy_wallet: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        sort_by: str = "timestamp",
+        sort_dir: str = "desc",
+    ) -> List[Dict[str, Any]]:
+        """从本地库查询排行榜用户结束持仓，返回原始 API 结构。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        sort_column = "realized_pnl" if sort_by == "realized_pnl" else "timestamp"
+        direction = "ASC" if str(sort_dir or "").lower() == "asc" else "DESC"
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(
+                f"SELECT raw_data FROM leaderboard_user_closed_positions "
+                f"WHERE proxy_wallet = ? ORDER BY {sort_column} {direction}, id {direction} "
+                "LIMIT ? OFFSET ?",
+                (wallet, max(1, int(limit)), max(0, int(offset))),
+            ).fetchall()
+            return self._decode_leaderboard_history_rows(rows)
+        finally:
+            conn.close()
+
+    def list_leaderboard_user_activity(
+        self,
+        proxy_wallet: str,
+        *,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """从本地库查询排行榜用户交易活动，返回原始 API 结构。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT raw_data FROM leaderboard_user_activity "
+                "WHERE proxy_wallet = ? ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?",
+                (wallet, max(1, int(limit)), max(0, int(offset))),
+            ).fetchall()
+            return self._decode_leaderboard_history_rows(rows)
         finally:
             conn.close()
 

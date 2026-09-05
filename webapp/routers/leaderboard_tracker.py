@@ -18,8 +18,6 @@ from fastapi import APIRouter, Body, Request, Query
 from fastapi.responses import JSONResponse
 
 from src.utils.external_apis import (
-    DATA_ACTIVITY_API,
-    DATA_CLOSED_POSITIONS_API,
     GAMMA_MARKETS_BY_SLUG_API,
 )
 from webapp.settings import POLYMARKET_WALLET_ADDRESS
@@ -1358,14 +1356,6 @@ async def followed_accounts_positions(wallet: str = Query(..., description="钱�
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
-def _fetch_followed_account_data_api(url: str, wallet: str, params: Dict[str, Any]) -> list:
-    query = {"user": wallet, **params}
-    resp = requests.get(url, params=query, timeout=20)
-    resp.raise_for_status()
-    data = resp.json()
-    return data if isinstance(data, list) else []
-
-
 def _parse_bool(value: Any) -> bool:
     if isinstance(value, bool):
         return value
@@ -1381,20 +1371,23 @@ async def followed_accounts_closed_positions(
     sort_by: str = Query(default="end_time", description="排序字段 end_time/profit"),
     sort_dir: str = Query(default="desc", description="排序方向 asc/desc"),
 ):
-    """查询指定关注账号的结束持仓。"""
+    """从本地数据库查询指定账号的结束持仓。"""
     try:
+        from src.utils.database import Database
+
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
-        sort_field = {"end_time": "TIMESTAMP", "profit": "REALIZEDPNL"}.get(
+        sort_field = {"end_time": "timestamp", "profit": "realized_pnl"}.get(
             str(sort_by or "").strip().lower(),
-            "TIMESTAMP",
+            "timestamp",
         )
-        sort_direction = "ASC" if str(sort_dir or "").strip().lower() == "asc" else "DESC"
-        data = _fetch_followed_account_data_api(
-            DATA_CLOSED_POSITIONS_API,
+        data = Database().list_leaderboard_user_closed_positions(
             wallet,
-            {"sortBy": sort_field, "sortDirection": sort_direction, "limit": limit, "offset": offset},
+            limit=limit,
+            offset=offset,
+            sort_by=sort_field,
+            sort_dir=sort_dir,
         )
         return {"code": 0, "data": data}
     except Exception as e:
@@ -1408,15 +1401,17 @@ async def followed_accounts_activity(
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    """查询指定关注账号的交易记录。"""
+    """从本地数据库查询指定账号的交易记录。"""
     try:
+        from src.utils.database import Database
+
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
-        data = _fetch_followed_account_data_api(
-            DATA_ACTIVITY_API,
+        data = Database().list_leaderboard_user_activity(
             wallet,
-            {"limit": limit, "offset": offset},
+            limit=limit,
+            offset=offset,
         )
         return {"code": 0, "data": data}
     except Exception as e:
