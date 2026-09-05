@@ -1,100 +1,127 @@
 import asyncio
 import os
 import sys
-from datetime import datetime, timezone
+from decimal import Decimal
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from webapp.routers import leaderboard_tracker
+from webapp.routers import leaderboard_tracker, polymarket_stats
 
 
-def _position(title, pnl, bought, price, timestamp):
-    return {
-        "title": title,
+def _bet_rows(condition_id, invested, returned, settled_at):
+    asset = f"asset-{condition_id}"
+    common = {
+        "conditionId": condition_id,
+        "asset": asset,
+        "title": f"market-{condition_id}",
         "outcome": "Yes",
-        "slug": title.lower(),
-        "realizedPnl": pnl,
-        "totalBought": bought,
-        "avgPrice": price,
-        "timestamp": timestamp,
     }
-
-
-def test_summarize_inspect_closed_positions_calculates_requested_metrics():
-    now = datetime(2026, 9, 5, 12, tzinfo=timezone.utc)
-    now_ts = now.timestamp()
-    positions = [
-        _position("day win", 20, 100, 0.5, now_ts - 60),
-        _position("week loss", -10, 100, 0.5, now_ts - 2 * 86400),
-        _position("month win", 15, 100, 0.5, now_ts - 10 * 86400),
-        _position("old loss", -5, 100, 0.5, now_ts - 40 * 86400),
+    return [
+        {
+            **common,
+            "type": "TRADE",
+            "side": "BUY",
+            "size": invested,
+            "usdcSize": invested,
+            "timestamp": settled_at - 100,
+        },
+        {
+            **common,
+            "type": "REDEEM",
+            "usdcSize": returned,
+            "timestamp": settled_at,
+        },
     ]
 
-    summary = leaderboard_tracker._summarize_inspect_closed_positions(positions, now=now)
+
+def test_polymarket_stats_calculates_recent_settled_bet_rois():
+    now = 2_000_000_000
+    activity = []
+    activity += _bet_rows("day", 100, 120, now - 60)
+    activity += _bet_rows("week", 50, 40, now - 2 * 86400)
+    activity += _bet_rows("month", 30, 45, now - 10 * 86400)
+    activity += _bet_rows("old", 100, 95, now - 40 * 86400)
+
+    bets, stats = polymarket_stats.aggregate(activity, [], [])
+    recent_rois = polymarket_stats.calculate_recent_rois(bets, now)
+    summary = polymarket_stats.build_summary(bets, stats, recent_rois)
 
     assert summary["total_predictions"] == 4
-    assert summary["total_volume"] == 200
+    assert summary["total_volume"] == 280
     assert summary["net_profit"] == 20
-    assert summary["total_roi"] == 0.1
-    assert summary["recent_24h_roi"] == 0.4
-    assert summary["recent_week_roi"] == 0.1
-    assert summary["recent_month_roi"] == 0.166667
-    assert [item["title"] for item in summary["top_5_profits"]] == ["day win", "month win"]
-    assert [item["title"] for item in summary["top_5_losses"]] == ["week loss", "old loss"]
+    assert summary["total_roi"] == 20 / 280
+    assert recent_rois["recent_24h_invested"] == Decimal("100")
+    assert recent_rois["recent_24h_profit"] == Decimal("20")
+    assert recent_rois["recent_24h_roi"] == Decimal("0.2")
+    assert recent_rois["recent_week_invested"] == Decimal("150")
+    assert recent_rois["recent_week_profit"] == Decimal("10")
+    assert recent_rois["recent_week_roi"] == Decimal("10") / Decimal("150")
+    assert recent_rois["recent_month_invested"] == Decimal("180")
+    assert recent_rois["recent_month_profit"] == Decimal("25")
+    assert recent_rois["recent_month_roi"] == Decimal("25") / Decimal("180")
+    assert summary["recent_24h_invested"] == 100
+    assert summary["recent_24h_profit"] == 20
+    assert [item["title"] for item in summary["top_5_profits"]] == ["market-day", "market-month"]
+    assert [item["title"] for item in summary["top_5_losses"]] == ["market-week", "market-old"]
 
 
-def test_inspect_account_only_pages_through_closed_positions(monkeypatch, capsys):
+def test_inspect_account_calls_polymarket_stats_and_prints_rois(monkeypatch, capsys):
     wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
+    activity = _bet_rows("day", 100, 120, 2_000_000_000 - 60)
+    bets, stats = polymarket_stats.aggregate(activity, [], [])
+    recent_rois = polymarket_stats.calculate_recent_rois(bets, 2_000_000_000)
     calls = []
-    full_page = [_position(f"position-{index}", index, 1, 1, 1) for index in range(300)]
-    pages = [full_page, [_position("last", -1, 2, 0.5, 1)]]
 
-    class Response:
-        def __init__(self, data):
-            self._data = data
+    def fake_analyze_wallet(value):
+        calls.append(value)
+        return bets, stats, recent_rois
 
-        def raise_for_status(self):
-            return None
-
-        def json(self):
-            return self._data
-
-    def fake_get(url, params, timeout):
-        calls.append((url, params, timeout))
-        return Response(pages[len(calls) - 1])
-
-    monkeypatch.setattr(leaderboard_tracker.requests, "get", fake_get)
+    monkeypatch.setattr(polymarket_stats, "analyze_wallet", fake_analyze_wallet)
 
     result = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account({
         "identifier": wallet,
         "enabled": True,
     }))
 
+    assert calls == [wallet]
     assert result["code"] == 0
-    summary = result["data"]["summary"]
-    assert summary["total_predictions"] == 301
-    assert len(summary["top_5_profits"]) == 5
-    assert len(summary["top_5_losses"]) == 1
-    assert [call[0] for call in calls] == [
-        leaderboard_tracker.DATA_CLOSED_POSITIONS_API,
-        leaderboard_tracker.DATA_CLOSED_POSITIONS_API,
-    ]
-    assert all(call[1]["user"] == wallet for call in calls)
-    assert [call[1]["offset"] for call in calls] == [0, 300]
-    assert all(call[1]["limit"] == 300 for call in calls)
-    assert all(call[1]["sortBy"] == "TIMESTAMP" for call in calls)
-    assert all(call[1]["sortDirection"] == "DESC" for call in calls)
-
+    assert result["data"]["summary"]["recent_24h_roi"] == 0.2
     output = capsys.readouterr().out
     for label in (
-        "总预测数=",
-        "总交易量=",
-        "净收益=",
-        "总ROI=",
-        "最近24小时ROI=",
-        "最近一周ROI=",
-        "最近一个月ROI=",
-        "top-5-profits",
-        "top-5-losses",
+        "最近24小时ROI:",
+        "周ROI:",
+        "月ROI:",
+        "总ROI:",
     ):
         assert label in output
+    assert output.count("投资金额:") == 4
+    assert output.count("收益金额:") == 4
+
+
+def test_print_stats_formats_large_amounts_in_ten_thousands(capsys):
+    stats = {
+        "bets": 1,
+        "trade_fills": 1,
+        "buy_fills": 1,
+        "sell_fills": 0,
+        "wins": 0,
+        "losses": 1,
+        "flats": 0,
+        "open": 0,
+        "invested": Decimal("12345.67"),
+        "returned": Decimal("10000"),
+        "current_value": Decimal("10000.01"),
+        "pnl": Decimal("-12500"),
+        "rebates": Decimal("0"),
+        "pnl_with_rebates": Decimal("-12500"),
+        "unmatched_redeems": 0,
+    }
+
+    polymarket_stats.print_stats(stats)
+
+    output = capsys.readouterr().out
+    assert "总投资:             1.23 万 USDC" in output
+    assert "已回款:             10,000.00 USDC" in output
+    assert "未结算持仓现值:     1.00 万 USDC" in output
+    assert "下注净盈亏:         -1.25 万 USDC" in output
+    assert "含返佣净盈亏:       -1.25 万 USDC" in output

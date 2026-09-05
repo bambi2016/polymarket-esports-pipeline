@@ -15,6 +15,7 @@ import sys
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
 from urllib import error, parse, request
@@ -41,6 +42,13 @@ def decimal(value: Any) -> Decimal:
 
 def money(value: Decimal) -> str:
     return f"{value:,.2f}"
+
+
+def stats_money(value: Decimal | int) -> str:
+    amount = decimal(value)
+    if abs(amount) > Decimal("10000"):
+        return f"{amount / Decimal('10000'):,.2f} 万"
+    return money(amount)
 
 
 def shorten(text: str, width: int) -> str:
@@ -167,6 +175,7 @@ class Bet:
     redeemed_for: Decimal = ZERO
     current_value: Decimal = ZERO
     settled: bool = False
+    settled_at: int = 0
 
     @property
     def returned(self) -> Decimal:
@@ -215,6 +224,30 @@ def matching_bet(
     return candidates[0] if len(candidates) == 1 else None
 
 
+def row_timestamp(row: dict[str, Any]) -> int:
+    raw = row.get("timestamp") or row.get("endDate") or row.get("end_date")
+    try:
+        value = float(raw)
+        if value > 10_000_000_000:
+            value /= 1000
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        pass
+
+    text = str(raw or "").strip()
+    if not text:
+        return 0
+    try:
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        value = datetime.fromisoformat(text)
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return max(0, int(value.timestamp()))
+    except ValueError:
+        return 0
+
+
 def aggregate(
     activity: Iterable[dict[str, Any]],
     positions: Iterable[dict[str, Any]],
@@ -259,6 +292,7 @@ def aggregate(
         if bet:
             bet.redeemed_for += decimal(row.get("usdcSize"))
             bet.settled = True
+            bet.settled_at = max(bet.settled_at, row_timestamp(row))
         else:
             unmatched_redeems += 1
 
@@ -266,6 +300,7 @@ def aggregate(
         bet = matching_bet(bets, row)
         if bet:
             bet.settled = True
+            bet.settled_at = max(bet.settled_at, row_timestamp(row))
 
     for row in positions:
         bet = matching_bet(bets, row)
@@ -310,6 +345,83 @@ def aggregate(
     return rows, stats
 
 
+def calculate_recent_rois(
+    bets: Iterable[Bet],
+    now_timestamp: int | None = None,
+) -> dict[str, Decimal]:
+    rows = list(bets)
+    now_timestamp = int(time.time()) if now_timestamp is None else int(now_timestamp)
+
+    def settled_performance(seconds: int) -> tuple[Decimal, Decimal, Decimal]:
+        cutoff = now_timestamp - seconds
+        period_bets = [
+            bet
+            for bet in rows
+            if bet.settled and cutoff <= bet.settled_at <= now_timestamp
+        ]
+        invested = sum((bet.invested for bet in period_bets), ZERO)
+        profit = sum((bet.pnl for bet in period_bets), ZERO)
+        roi = profit / invested if invested else ZERO
+        return invested, profit, roi
+
+    day_invested, day_profit, day_roi = settled_performance(24 * 60 * 60)
+    week_invested, week_profit, week_roi = settled_performance(7 * 24 * 60 * 60)
+    month_invested, month_profit, month_roi = settled_performance(30 * 24 * 60 * 60)
+
+    return {
+        "recent_24h_invested": day_invested,
+        "recent_24h_profit": day_profit,
+        "recent_24h_roi": day_roi,
+        "recent_week_invested": week_invested,
+        "recent_week_profit": week_profit,
+        "recent_week_roi": week_roi,
+        "recent_month_invested": month_invested,
+        "recent_month_profit": month_profit,
+        "recent_month_roi": month_roi,
+    }
+
+
+def bet_summary(bet: Bet) -> dict[str, Any]:
+    return {
+        "title": bet.title,
+        "outcome": bet.outcome,
+        "settled_at": bet.settled_at,
+        "trade_volume": float(bet.invested),
+        "net_profit": float(bet.pnl),
+        "roi": float(bet.pnl / bet.invested) if bet.invested else 0.0,
+    }
+
+
+def build_summary(
+    bets: list[Bet],
+    stats: dict[str, Decimal | int],
+    recent_rois: dict[str, Decimal],
+) -> dict[str, Any]:
+    invested = stats["invested"]
+    pnl = stats["pnl"]
+    assert isinstance(invested, Decimal)
+    assert isinstance(pnl, Decimal)
+    profits = sorted((bet for bet in bets if bet.pnl > ZERO), key=lambda bet: bet.pnl, reverse=True)
+    losses = sorted((bet for bet in bets if bet.pnl < ZERO), key=lambda bet: bet.pnl)
+    return {
+        "total_predictions": int(stats["bets"]),
+        "total_volume": float(invested),
+        "net_profit": float(pnl),
+        "total_roi": float(pnl / invested) if invested else 0.0,
+        "recent_24h_invested": float(recent_rois["recent_24h_invested"]),
+        "recent_24h_profit": float(recent_rois["recent_24h_profit"]),
+        "recent_24h_roi": float(recent_rois["recent_24h_roi"]),
+        "recent_week_invested": float(recent_rois["recent_week_invested"]),
+        "recent_week_profit": float(recent_rois["recent_week_profit"]),
+        "recent_week_roi": float(recent_rois["recent_week_roi"]),
+        "recent_month_invested": float(recent_rois["recent_month_invested"]),
+        "recent_month_profit": float(recent_rois["recent_month_profit"]),
+        "recent_month_roi": float(recent_rois["recent_month_roi"]),
+        "top_5_profits": [bet_summary(bet) for bet in profits[:5]],
+        "top_5_losses": [bet_summary(bet) for bet in losses[:5]],
+    }
+
+
 def print_table(bets: list[Bet]) -> None:
     print("\n逐单结果（按 conditionId + Outcome 聚合）")
     print("-" * 120)
@@ -329,7 +441,10 @@ def print_table(bets: list[Bet]) -> None:
     print("-" * 120)
 
 
-def print_stats(stats: dict[str, Decimal | int]) -> None:
+def print_stats(
+    stats: dict[str, Decimal | int],
+    recent_rois: dict[str, Decimal] | None = None,
+) -> None:
     invested = stats["invested"]
     pnl = stats["pnl"]
     assert isinstance(invested, Decimal)
@@ -341,13 +456,33 @@ def print_stats(stats: dict[str, Decimal | int]) -> None:
     print(f"原始成交记录:       {stats['trade_fills']} 条（BUY {stats['buy_fills']} / SELL {stats['sell_fills']}）")
     print(f"盈利 / 亏损 / 持平: {stats['wins']} / {stats['losses']} / {stats['flats']} 单")
     print(f"未结算持仓:         {stats['open']} 单")
-    print(f"总投资:             {money(invested)} USDC")
-    print(f"已回款:             {money(stats['returned'])} USDC")
-    print(f"未结算持仓现值:     {money(stats['current_value'])} USDC")
-    print(f"下注净盈亏:         {money(pnl)} USDC")
-    print(f"投资回报率:         {roi:.2f}%")
-    print(f"Maker/Taker 返佣:   {money(stats['rebates'])} USDC")
-    print(f"含返佣净盈亏:       {money(stats['pnl_with_rebates'])} USDC")
+    print(f"总投资:             {stats_money(invested)} USDC")
+    print(f"已回款:             {stats_money(stats['returned'])} USDC")
+    print(f"未结算持仓现值:     {stats_money(stats['current_value'])} USDC")
+    print(f"下注净盈亏:         {stats_money(pnl)} USDC")
+    if recent_rois is not None:
+        print(
+            f"最近24小时ROI:      {recent_rois['recent_24h_roi'] * 100:.2f}% | "
+            f"投资金额: {stats_money(recent_rois['recent_24h_invested'])} USDC | "
+            f"收益金额: {stats_money(recent_rois['recent_24h_profit'])} USDC"
+        )
+        print(
+            f"周ROI:               {recent_rois['recent_week_roi'] * 100:.2f}% | "
+            f"投资金额: {stats_money(recent_rois['recent_week_invested'])} USDC | "
+            f"收益金额: {stats_money(recent_rois['recent_week_profit'])} USDC"
+        )
+        print(
+            f"月ROI:               {recent_rois['recent_month_roi'] * 100:.2f}% | "
+            f"投资金额: {stats_money(recent_rois['recent_month_invested'])} USDC | "
+            f"收益金额: {stats_money(recent_rois['recent_month_profit'])} USDC"
+        )
+    print(
+        f"总ROI:               {roi:.2f}% | "
+        f"投资金额: {stats_money(invested)} USDC | "
+        f"收益金额: {stats_money(pnl)} USDC"
+    )
+    print(f"Maker/Taker 返佣:   {stats_money(stats['rebates'])} USDC")
+    print(f"含返佣净盈亏:       {stats_money(stats['pnl_with_rebates'])} USDC")
     if stats["unmatched_redeems"]:
         print(f"警告: 有 {stats['unmatched_redeems']} 条 REDEEM 无法匹配到 BUY，未计入逐单结果。")
 
@@ -387,6 +522,19 @@ def fetch_wallet(api: DataApi, wallet: str) -> tuple[list[dict[str, Any]], ...]:
     return activity, positions, closed
 
 
+def analyze_wallet(
+    wallet: str,
+    api: DataApi | None = None,
+    now_timestamp: int | None = None,
+) -> tuple[list[Bet], dict[str, Decimal | int], dict[str, Decimal]]:
+    if api is None:
+        proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+        api = DataApi(DEFAULT_BASE_URL, proxy)
+    activity, positions, closed = fetch_wallet(api, wallet)
+    bets, stats = aggregate(activity, positions, closed)
+    return bets, stats, calculate_recent_rois(bets, now_timestamp)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="统计 Polymarket 公开钱包的逐单投资和盈亏")
     parser.add_argument("wallet", help="0x 开头的 Polymarket profile/proxy wallet 地址")
@@ -416,8 +564,10 @@ def main() -> int:
         return 2
 
     try:
-        activity, positions, closed = fetch_wallet(DataApi(args.base_url, args.proxy), wallet)
-        bets, stats = aggregate(activity, positions, closed)
+        bets, stats, recent_rois = analyze_wallet(
+            wallet,
+            DataApi(args.base_url, args.proxy),
+        )
     except RequestFailed as exc:
         print(f"查询失败：{exc}", file=sys.stderr)
         print(
@@ -432,7 +582,7 @@ def main() -> int:
 
     print(f"钱包: {wallet}")
     print_table(bets)
-    print_stats(stats)
+    print_stats(stats, recent_rois)
     print("\n说明：公共 Data API 不包含原始 CLOB orderId，因此这里的“单”是独立市场 Outcome 持仓。")
     return 0
 
