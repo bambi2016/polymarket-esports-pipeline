@@ -157,3 +157,31 @@ def test_analyze_wallet_adds_user_name_and_id_to_printed_stats(monkeypatch, caps
     output = capsys.readouterr().out
     assert "用户名:             Alice" in output
     assert f"用户ID:             {wallet}" in output
+
+
+def test_unmatched_redeem_uses_half_as_estimated_profit(capsys):
+    now = 2_000_000_000
+    redeem = {
+        "type": "REDEEM",
+        "conditionId": "missing-buy",
+        "title": "missing buy market",
+        "outcome": "Yes",
+        "usdcSize": "200",
+        "timestamp": now - 60,
+    }
+
+    bets, stats = polymarket_stats.aggregate([redeem], [], [])
+    recent_rois = polymarket_stats.calculate_recent_rois(bets, now)
+    polymarket_stats.print_stats(stats, recent_rois)
+
+    assert stats["unmatched_redeems"] == 1
+    assert stats["estimated_redeem_profit"] == Decimal("100")
+    assert stats["pnl"] == Decimal("100")
+    assert len(bets) == 1
+    assert bets[0].estimated is True
+    assert recent_rois["recent_24h_positions"] == 1
+    assert recent_rois["recent_24h_invested"] == Decimal("0")
+    assert recent_rois["recent_24h_profit"] == Decimal("100")
+    output = capsys.readouterr().out
+    assert "已按 REDEEM 金额的 50% 估算盈利" in output
+    assert "未计入逐单结果" not in output

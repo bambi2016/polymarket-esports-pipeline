@@ -176,6 +176,8 @@ class Bet:
     current_value: Decimal = ZERO
     settled: bool = False
     settled_at: int = 0
+    estimated_profit: Decimal = ZERO
+    estimated: bool = False
 
     @property
     def returned(self) -> Decimal:
@@ -183,7 +185,7 @@ class Bet:
 
     @property
     def pnl(self) -> Decimal:
-        return self.returned + self.current_value - self.invested
+        return self.returned + self.current_value - self.invested + self.estimated_profit
 
     @property
     def result(self) -> str:
@@ -219,7 +221,9 @@ def matching_bet(
     candidates = [
         bet
         for bet in bets.values()
-        if bet.condition_id == condition_id and (not outcome or bet.outcome == outcome)
+        if not bet.estimated
+        and bet.condition_id == condition_id
+        and (not outcome or bet.outcome == outcome)
     ]
     return candidates[0] if len(candidates) == 1 else None
 
@@ -285,7 +289,8 @@ def aggregate(
             bet.sold_for += decimal(row.get("usdcSize"))
 
     unmatched_redeems = 0
-    for row in activity_rows:
+    estimated_redeem_profit = ZERO
+    for row_index, row in enumerate(activity_rows):
         if row.get("type") != "REDEEM":
             continue
         bet = matching_bet(bets, row)
@@ -295,6 +300,20 @@ def aggregate(
             bet.settled_at = max(bet.settled_at, row_timestamp(row))
         else:
             unmatched_redeems += 1
+            estimated_profit = decimal(row.get("usdcSize")) / Decimal("2")
+            estimated_redeem_profit += estimated_profit
+            key = f"estimated-redeem:{row_index}:{bet_key(row)}"
+            bets[key] = Bet(
+                key=key,
+                condition_id=str(row.get("conditionId") or ""),
+                asset=str(row.get("asset") or ""),
+                title=str(row.get("title") or "未匹配 REDEEM"),
+                outcome=str(row.get("outcome") or ""),
+                settled=True,
+                settled_at=row_timestamp(row),
+                estimated_profit=estimated_profit,
+                estimated=True,
+            )
 
     for row in closed_positions:
         bet = matching_bet(bets, row)
@@ -324,7 +343,7 @@ def aggregate(
     invested = sum((bet.invested for bet in rows), ZERO)
     returned = sum((bet.returned for bet in rows), ZERO)
     current_value = sum((bet.current_value for bet in rows), ZERO)
-    pnl = returned + current_value - invested
+    pnl = returned + current_value - invested + estimated_redeem_profit
     stats: dict[str, Any] = {
         "bets": len(rows),
         "trade_fills": len(trade_rows),
@@ -341,6 +360,7 @@ def aggregate(
         "rebates": rebates,
         "pnl_with_rebates": pnl + rebates,
         "unmatched_redeems": unmatched_redeems,
+        "estimated_redeem_profit": estimated_redeem_profit,
     }
     return rows, stats
 
@@ -392,6 +412,7 @@ def bet_summary(bet: Bet) -> dict[str, Any]:
         "trade_volume": float(bet.invested),
         "net_profit": float(bet.pnl),
         "roi": float(bet.pnl / bet.invested) if bet.invested else 0.0,
+        "estimated": bet.estimated,
     }
 
 
@@ -497,7 +518,11 @@ def print_stats(
     print(f"Maker/Taker 返佣:   {stats_money(stats['rebates'])} USDC")
     print(f"含返佣净盈亏:       {stats_money(stats['pnl_with_rebates'])} USDC")
     if stats["unmatched_redeems"]:
-        print(f"警告: 有 {stats['unmatched_redeems']} 条 REDEEM 无法匹配到 BUY，未计入逐单结果。")
+        print(
+            f"警告: 有 {stats['unmatched_redeems']} 条 REDEEM 无法匹配到 BUY，"
+            f"已按 REDEEM 金额的 50% 估算盈利，"
+            f"共 {stats_money(stats['estimated_redeem_profit'])} USDC。"
+        )
 
 
 def fetch_wallet(api: DataApi, wallet: str) -> tuple[list[dict[str, Any]], ...]:
