@@ -123,10 +123,10 @@ def get_or_fetch_account_pnl(wallet: str,
     wallet = str(wallet or "").strip().lower()
     interval, fidelity = normalize_interval(interval, fidelity)
     database = db or Database()
-    if prefer_cached:
-        cached = get_cached_account_pnl(wallet, interval, fidelity, database)
-        if cached:
-            return {**cached, "source": "cache"}
+    # if prefer_cached:
+    #     cached = get_cached_account_pnl(wallet, interval, fidelity, database)
+    #     if cached:
+    #         return {**cached, "source": "cache"}
 
     points = fetch_account_pnl(wallet, interval, fidelity)
     record = {

@@ -572,6 +572,88 @@ class Database:
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_hourly (
+                proxy_wallet TEXT NOT NULL,
+                hour_start INTEGER NOT NULL,
+                activity_count INTEGER DEFAULT 0,
+                buy_count INTEGER DEFAULT 0,
+                buy_usdc_micros INTEGER DEFAULT 0,
+                sell_count INTEGER DEFAULT 0,
+                sell_usdc_micros INTEGER DEFAULT 0,
+                redeem_count INTEGER DEFAULT 0,
+                redeem_usdc_micros INTEGER DEFAULT 0,
+                maker_rebate_count INTEGER DEFAULT 0,
+                maker_rebate_usdc_micros INTEGER DEFAULT 0,
+                taker_rebate_count INTEGER DEFAULT 0,
+                taker_rebate_usdc_micros INTEGER DEFAULT 0,
+                reward_count INTEGER DEFAULT 0,
+                reward_usdc_micros INTEGER DEFAULT 0,
+                referral_reward_count INTEGER DEFAULT 0,
+                referral_reward_usdc_micros INTEGER DEFAULT 0,
+                ignored_count INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY(proxy_wallet, hour_start)
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_hourly_time
+            ON leaderboard_user_activity_hourly(hour_start, proxy_wallet)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_hourly_seen_keys (
+                proxy_wallet TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                timestamp INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY(proxy_wallet, record_key)
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_hourly_seen_wallet_time
+            ON leaderboard_user_activity_hourly_seen_keys(proxy_wallet, timestamp)
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_hourly_sync_state (
+                proxy_wallet TEXT PRIMARY KEY,
+                checked_through_timestamp INTEGER DEFAULT 0,
+                oldest_covered_timestamp INTEGER DEFAULT 0,
+                latest_activity_timestamp INTEGER DEFAULT 0,
+                backfill_before_timestamp INTEGER DEFAULT 0,
+                backfill_complete INTEGER DEFAULT 0,
+                history_truncated INTEGER DEFAULT 0,
+                last_success_at TEXT DEFAULT '',
+                updated_at TEXT DEFAULT (datetime('now'))
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_roi_snapshots (
+                proxy_wallet TEXT NOT NULL,
+                data_date TEXT NOT NULL,
+                as_of_timestamp INTEGER NOT NULL,
+                day_roi REAL,
+                week_roi REAL,
+                month_roi REAL,
+                all_roi REAL,
+                day_complete INTEGER DEFAULT 0,
+                week_complete INTEGER DEFAULT 0,
+                month_complete INTEGER DEFAULT 0,
+                all_complete INTEGER DEFAULT 0,
+                day_calculable INTEGER DEFAULT 0,
+                week_calculable INTEGER DEFAULT 0,
+                month_calculable INTEGER DEFAULT 0,
+                all_calculable INTEGER DEFAULT 0,
+                roi_data_source TEXT DEFAULT 'activity_hourly_cashflow',
+                calculated_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY(proxy_wallet, data_date)
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_roi_snapshots_date
+            ON leaderboard_user_roi_snapshots(data_date, proxy_wallet)
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS followed_accounts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 proxy_wallet TEXT NOT NULL UNIQUE,
@@ -2580,6 +2662,96 @@ class Database:
         return reconciled
 
     @staticmethod
+    def _find_existing_activity_keys(
+        conn: sqlite3.Connection,
+        table: str,
+        wallet: str,
+        keys: List[str],
+    ) -> set:
+        existing = set()
+        for start in range(0, len(keys), 800):
+            chunk = keys[start:start + 800]
+            if not chunk:
+                continue
+            placeholders = ",".join("?" for _ in chunk)
+            rows = conn.execute(
+                f"SELECT record_key FROM {table} WHERE proxy_wallet = ? "
+                f"AND record_key IN ({placeholders})",
+                (wallet, *chunk),
+            ).fetchall()
+            existing.update(str(row["record_key"]) for row in rows)
+        return existing
+
+    @staticmethod
+    def _aggregate_activity_hourly_records(
+        conn: sqlite3.Connection,
+        wallet: str,
+        records: List[Dict[str, Any]],
+    ) -> int:
+        fields = (
+            "activity_count", "buy_count", "buy_usdc_micros",
+            "sell_count", "sell_usdc_micros", "redeem_count",
+            "redeem_usdc_micros", "maker_rebate_count",
+            "maker_rebate_usdc_micros", "taker_rebate_count",
+            "taker_rebate_usdc_micros", "reward_count",
+            "reward_usdc_micros", "referral_reward_count",
+            "referral_reward_usdc_micros", "ignored_count",
+        )
+        buckets: Dict[int, Dict[str, int]] = {}
+        for record in records:
+            timestamp = max(0, int(record.get("timestamp") or 0))
+            hour_start = (timestamp // 3600) * 3600
+            bucket = buckets.setdefault(hour_start, {field: 0 for field in fields})
+            bucket["activity_count"] += 1
+            activity_type = str(record.get("activity_type") or "").strip().upper()
+            side = str(record.get("side") or "").strip().upper()
+            amount = _activity_micros(record.get("usdc_size"))
+            if activity_type == "TRADE" and side == "BUY":
+                bucket["buy_count"] += 1
+                bucket["buy_usdc_micros"] += amount
+            elif activity_type == "TRADE" and side == "SELL":
+                bucket["sell_count"] += 1
+                bucket["sell_usdc_micros"] += amount
+            elif activity_type == "REDEEM":
+                bucket["redeem_count"] += 1
+                bucket["redeem_usdc_micros"] += amount
+            elif activity_type == "MAKER_REBATE":
+                bucket["maker_rebate_count"] += 1
+                bucket["maker_rebate_usdc_micros"] += amount
+            elif activity_type == "TAKER_REBATE":
+                bucket["taker_rebate_count"] += 1
+                bucket["taker_rebate_usdc_micros"] += amount
+            elif activity_type == "REWARD":
+                bucket["reward_count"] += 1
+                bucket["reward_usdc_micros"] += amount
+            elif activity_type == "REFERRAL_REWARD":
+                bucket["referral_reward_count"] += 1
+                bucket["referral_reward_usdc_micros"] += amount
+            else:
+                bucket["ignored_count"] += 1
+
+        if not buckets:
+            return 0
+        update_sql = ",\n                ".join(
+            f"{field} = {field} + excluded.{field}" for field in fields
+        )
+        columns = ", ".join(fields)
+        placeholders = ", ".join("?" for _ in fields)
+        sql = f"""
+            INSERT INTO leaderboard_user_activity_hourly (
+                proxy_wallet, hour_start, {columns}
+            ) VALUES (?, ?, {placeholders})
+            ON CONFLICT(proxy_wallet, hour_start) DO UPDATE SET
+                {update_sql},
+                updated_at = datetime('now')
+        """
+        conn.executemany(sql, [
+            (wallet, hour_start, *(bucket[field] for field in fields))
+            for hour_start, bucket in buckets.items()
+        ])
+        return len(buckets)
+
+    @staticmethod
     def _activity_insert_values(wallet: str, record: Dict[str, Any], history_truncated: bool):
         raw_data = record.get("raw_data", {})
         if not isinstance(raw_data, str):
@@ -2607,8 +2779,13 @@ class Database:
         checked_through_timestamp: Optional[int] = None,
         backfill_before_timestamp: Optional[int] = None,
         backfill_complete: Optional[bool] = None,
+        write_hourly: bool = True,
+        hourly_checked_through_timestamp: Optional[int] = None,
+        hourly_backfill_before_timestamp: Optional[int] = None,
+        hourly_backfill_complete: Optional[bool] = None,
+        hourly_history_truncated: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """原子写入原始 activity 和仓位聚合；max_records 仅保留为调用兼容参数。"""
+        """原子写入原始明细、仓位聚合、小时聚合及各自游标。"""
         del max_records
         wallet = str(proxy_wallet or "").strip().lower()
         if not wallet:
@@ -2625,23 +2802,27 @@ class Database:
         conn = self._get_conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            existing = set()
             keys = list(unique_records)
             source_table = (
                 "leaderboard_user_activity"
                 if mode == "dual_write"
                 else "leaderboard_user_activity_seen_keys"
             )
-            for start in range(0, len(keys), 800):
-                chunk = keys[start:start + 800]
-                placeholders = ",".join("?" for _ in chunk)
-                rows = conn.execute(
-                    f"SELECT record_key FROM {source_table} WHERE proxy_wallet = ? "
-                    f"AND record_key IN ({placeholders})",
-                    (wallet, *chunk),
-                ).fetchall()
-                existing.update(str(row["record_key"]) for row in rows)
+            existing = self._find_existing_activity_keys(conn, source_table, wallet, keys)
             new_records = [record for key, record in unique_records.items() if key not in existing]
+
+            hourly_new_records: List[Dict[str, Any]] = []
+            if write_hourly:
+                hourly_existing = self._find_existing_activity_keys(
+                    conn,
+                    "leaderboard_user_activity_hourly_seen_keys",
+                    wallet,
+                    keys,
+                )
+                hourly_new_records = [
+                    record for key, record in unique_records.items()
+                    if key not in hourly_existing
+                ]
 
             if mode == "dual_write" and new_records:
                 conn.executemany("""
@@ -2657,6 +2838,11 @@ class Database:
                 ])
 
             aggregate_result = self._aggregate_activity_records(conn, wallet, new_records)
+            hourly_buckets_changed = self._aggregate_activity_hourly_records(
+                conn,
+                wallet,
+                hourly_new_records,
+            )
             if new_records:
                 conn.executemany("""
                     INSERT OR IGNORE INTO leaderboard_user_activity_seen_keys (
@@ -2665,6 +2851,15 @@ class Database:
                 """, [
                     (wallet, str(record.get("record_key") or ""), int(record.get("timestamp") or 0))
                     for record in new_records
+                ])
+            if hourly_new_records:
+                conn.executemany("""
+                    INSERT OR IGNORE INTO leaderboard_user_activity_hourly_seen_keys (
+                        proxy_wallet, record_key, timestamp
+                    ) VALUES (?, ?, ?)
+                """, [
+                    (wallet, str(record.get("record_key") or ""), int(record.get("timestamp") or 0))
+                    for record in hourly_new_records
                 ])
 
             latest_timestamp = max(
@@ -2703,6 +2898,77 @@ class Database:
                     "WHERE proxy_wallet = ? AND timestamp < ?",
                     (wallet, max(0, int(checked_through_timestamp) - _ACTIVITY_OVERLAP_SECONDS)),
                 )
+
+            if write_hourly:
+                hourly_checked = (
+                    checked_through_timestamp
+                    if hourly_checked_through_timestamp is None
+                    else hourly_checked_through_timestamp
+                )
+                hourly_backfill_before = (
+                    backfill_before_timestamp
+                    if hourly_backfill_before_timestamp is None
+                    else hourly_backfill_before_timestamp
+                )
+                hourly_complete = (
+                    backfill_complete
+                    if hourly_backfill_complete is None
+                    else hourly_backfill_complete
+                )
+                hourly_truncated = (
+                    history_truncated
+                    if hourly_history_truncated is None
+                    else hourly_history_truncated
+                )
+                hourly_timestamps = [
+                    int(record.get("timestamp") or 0)
+                    for record in hourly_new_records
+                    if int(record.get("timestamp") or 0) > 0
+                ]
+                hourly_oldest = min(hourly_timestamps, default=0)
+                hourly_latest = max(hourly_timestamps, default=0)
+                conn.execute(
+                    "INSERT OR IGNORE INTO leaderboard_user_activity_hourly_sync_state "
+                    "(proxy_wallet) VALUES (?)",
+                    (wallet,),
+                )
+                hourly_updates = [
+                    "latest_activity_timestamp = MAX(latest_activity_timestamp, ?)",
+                    "history_truncated = MAX(history_truncated, ?)",
+                    "last_success_at = datetime('now')",
+                    "updated_at = datetime('now')",
+                ]
+                hourly_params: List[Any] = [hourly_latest, 1 if hourly_truncated else 0]
+                if hourly_oldest:
+                    hourly_updates.append(
+                        "oldest_covered_timestamp = CASE "
+                        "WHEN oldest_covered_timestamp = 0 THEN ? "
+                        "ELSE MIN(oldest_covered_timestamp, ?) END"
+                    )
+                    hourly_params.extend([hourly_oldest, hourly_oldest])
+                if hourly_checked is not None:
+                    hourly_updates.append(
+                        "checked_through_timestamp = MAX(checked_through_timestamp, ?)"
+                    )
+                    hourly_params.append(max(0, int(hourly_checked)))
+                if hourly_backfill_before is not None:
+                    hourly_updates.append("backfill_before_timestamp = ?")
+                    hourly_params.append(max(0, int(hourly_backfill_before)))
+                if hourly_complete is not None:
+                    hourly_updates.append("backfill_complete = ?")
+                    hourly_params.append(1 if hourly_complete else 0)
+                hourly_params.append(wallet)
+                conn.execute(
+                    f"UPDATE leaderboard_user_activity_hourly_sync_state "
+                    f"SET {', '.join(hourly_updates)} WHERE proxy_wallet = ?",
+                    hourly_params,
+                )
+                if hourly_checked is not None:
+                    conn.execute(
+                        "DELETE FROM leaderboard_user_activity_hourly_seen_keys "
+                        "WHERE proxy_wallet = ? AND timestamp < ?",
+                        (wallet, max(0, int(hourly_checked) - _ACTIVITY_OVERLAP_SECONDS)),
+                    )
             stored_count = int(conn.execute(
                 "SELECT COUNT(*) AS cnt FROM leaderboard_user_activity_aggregates "
                 "WHERE proxy_wallet = ?",
@@ -2718,9 +2984,127 @@ class Database:
                 "inserted": len(new_records),
                 "stored": stored_count,
                 "aggregate_positions": stored_count,
+                "hourly_inserted": len(hourly_new_records),
+                "hourly_buckets_changed": hourly_buckets_changed,
                 "history_truncated": bool(state_row["history_truncated"]),
                 "storage_mode": mode,
                 **aggregate_result,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def upsert_leaderboard_user_activity_hourly(
+        self,
+        proxy_wallet: str,
+        records: List[Dict[str, Any]],
+        *,
+        checked_through_timestamp: Optional[int] = None,
+        backfill_before_timestamp: Optional[int] = None,
+        backfill_complete: Optional[bool] = None,
+        history_truncated: bool = False,
+    ) -> Dict[str, Any]:
+        """只回填小时现金流，不触碰仓位聚合或原始 Activity。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            raise ValueError("钱包地址不能为空")
+        unique_records = {
+            str(record.get("record_key") or "").strip(): record
+            for record in records or []
+            if str(record.get("record_key") or "").strip()
+        }
+        conn = self._get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            keys = list(unique_records)
+            existing = self._find_existing_activity_keys(
+                conn,
+                "leaderboard_user_activity_hourly_seen_keys",
+                wallet,
+                keys,
+            )
+            new_records = [
+                record for key, record in unique_records.items()
+                if key not in existing
+            ]
+            buckets_changed = self._aggregate_activity_hourly_records(
+                conn,
+                wallet,
+                new_records,
+            )
+            if new_records:
+                conn.executemany("""
+                    INSERT OR IGNORE INTO leaderboard_user_activity_hourly_seen_keys (
+                        proxy_wallet, record_key, timestamp
+                    ) VALUES (?, ?, ?)
+                """, [
+                    (wallet, str(record.get("record_key") or ""), int(record.get("timestamp") or 0))
+                    for record in new_records
+                ])
+            timestamps = [
+                int(record.get("timestamp") or 0)
+                for record in new_records
+                if int(record.get("timestamp") or 0) > 0
+            ]
+            oldest = min(timestamps, default=0)
+            latest = max(timestamps, default=0)
+            conn.execute(
+                "INSERT OR IGNORE INTO leaderboard_user_activity_hourly_sync_state "
+                "(proxy_wallet) VALUES (?)",
+                (wallet,),
+            )
+            updates = [
+                "latest_activity_timestamp = MAX(latest_activity_timestamp, ?)",
+                "history_truncated = MAX(history_truncated, ?)",
+                "last_success_at = datetime('now')",
+                "updated_at = datetime('now')",
+            ]
+            params: List[Any] = [latest, 1 if history_truncated else 0]
+            if oldest:
+                updates.append(
+                    "oldest_covered_timestamp = CASE "
+                    "WHEN oldest_covered_timestamp = 0 THEN ? "
+                    "ELSE MIN(oldest_covered_timestamp, ?) END"
+                )
+                params.extend([oldest, oldest])
+            if checked_through_timestamp is not None:
+                updates.append("checked_through_timestamp = MAX(checked_through_timestamp, ?)")
+                params.append(max(0, int(checked_through_timestamp)))
+            if backfill_before_timestamp is not None:
+                updates.append("backfill_before_timestamp = ?")
+                params.append(max(0, int(backfill_before_timestamp)))
+            if backfill_complete is not None:
+                updates.append("backfill_complete = ?")
+                params.append(1 if backfill_complete else 0)
+            params.append(wallet)
+            conn.execute(
+                f"UPDATE leaderboard_user_activity_hourly_sync_state "
+                f"SET {', '.join(updates)} WHERE proxy_wallet = ?",
+                params,
+            )
+            if checked_through_timestamp is not None:
+                conn.execute(
+                    "DELETE FROM leaderboard_user_activity_hourly_seen_keys "
+                    "WHERE proxy_wallet = ? AND timestamp < ?",
+                    (
+                        wallet,
+                        max(0, int(checked_through_timestamp) - _ACTIVITY_OVERLAP_SECONDS),
+                    ),
+                )
+            stored = int(conn.execute(
+                "SELECT COUNT(*) FROM leaderboard_user_activity_hourly "
+                "WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()[0] or 0)
+            conn.commit()
+            return {
+                "received": len(unique_records),
+                "inserted": len(new_records),
+                "stored": stored,
+                "buckets_changed": buckets_changed,
+                "history_truncated": bool(history_truncated),
             }
         except Exception:
             conn.rollback()
@@ -2805,6 +3189,217 @@ class Database:
             state["backfill_complete"] = bool(state.get("backfill_complete"))
             state["history_truncated"] = bool(state.get("history_truncated"))
             return state
+        finally:
+            conn.close()
+
+    def get_leaderboard_user_activity_hourly_sync_state(
+        self,
+        proxy_wallet: str,
+    ) -> Dict[str, Any]:
+        wallet = str(proxy_wallet or "").strip().lower()
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_hourly_sync_state "
+                "WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            state = dict(row) if row else {
+                "proxy_wallet": wallet,
+                "checked_through_timestamp": 0,
+                "oldest_covered_timestamp": 0,
+                "latest_activity_timestamp": 0,
+                "backfill_before_timestamp": 0,
+                "backfill_complete": 0,
+                "history_truncated": 0,
+                "last_success_at": "",
+            }
+            state["backfill_complete"] = bool(state.get("backfill_complete"))
+            state["history_truncated"] = bool(state.get("history_truncated"))
+            return state
+        finally:
+            conn.close()
+
+    def get_leaderboard_user_activity_hourly_totals(
+        self,
+        proxy_wallet: str,
+        *,
+        start_hour: Optional[int] = None,
+        end_hour: Optional[int] = None,
+    ) -> Dict[str, int]:
+        wallet = str(proxy_wallet or "").strip().lower()
+        amount_fields = [
+            "buy_usdc_micros", "sell_usdc_micros", "redeem_usdc_micros",
+            "maker_rebate_usdc_micros", "taker_rebate_usdc_micros",
+            "reward_usdc_micros", "referral_reward_usdc_micros",
+        ]
+        count_fields = [
+            "activity_count", "buy_count", "sell_count", "redeem_count",
+            "maker_rebate_count", "taker_rebate_count", "reward_count",
+            "referral_reward_count", "ignored_count",
+        ]
+        clauses = ["proxy_wallet = ?"]
+        params: List[Any] = [wallet]
+        if start_hour is not None:
+            clauses.append("hour_start >= ?")
+            params.append(max(0, int(start_hour)))
+        if end_hour is not None:
+            clauses.append("hour_start <= ?")
+            params.append(max(0, int(end_hour)))
+        select_sql = ", ".join(
+            f"COALESCE(SUM({field}), 0) AS {field}"
+            for field in count_fields + amount_fields
+        )
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                f"SELECT {select_sql} FROM leaderboard_user_activity_hourly "
+                f"WHERE {' AND '.join(clauses)}",
+                params,
+            ).fetchone()
+            return {field: int(row[field] or 0) for field in count_fields + amount_fields}
+        finally:
+            conn.close()
+
+    def upsert_leaderboard_user_roi_snapshot(self, snapshot: Dict[str, Any]) -> None:
+        wallet = str(snapshot.get("proxy_wallet") or "").strip().lower()
+        data_date = str(snapshot.get("data_date") or "").strip()
+        if not wallet or not data_date:
+            raise ValueError("ROI 快照缺少钱包或日期")
+        conn = self._get_conn()
+        try:
+            conn.execute("""
+                INSERT INTO leaderboard_user_roi_snapshots (
+                    proxy_wallet, data_date, as_of_timestamp,
+                    day_roi, week_roi, month_roi, all_roi,
+                    day_complete, week_complete, month_complete, all_complete,
+                    day_calculable, week_calculable, month_calculable, all_calculable,
+                    roi_data_source, calculated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                ON CONFLICT(proxy_wallet, data_date) DO UPDATE SET
+                    as_of_timestamp = excluded.as_of_timestamp,
+                    day_roi = excluded.day_roi,
+                    week_roi = excluded.week_roi,
+                    month_roi = excluded.month_roi,
+                    all_roi = excluded.all_roi,
+                    day_complete = excluded.day_complete,
+                    week_complete = excluded.week_complete,
+                    month_complete = excluded.month_complete,
+                    all_complete = excluded.all_complete,
+                    day_calculable = excluded.day_calculable,
+                    week_calculable = excluded.week_calculable,
+                    month_calculable = excluded.month_calculable,
+                    all_calculable = excluded.all_calculable,
+                    roi_data_source = excluded.roi_data_source,
+                    calculated_at = datetime('now')
+                WHERE excluded.as_of_timestamp >= leaderboard_user_roi_snapshots.as_of_timestamp
+            """, (
+                wallet, data_date, int(snapshot.get("as_of_timestamp") or 0),
+                snapshot.get("day_roi"), snapshot.get("week_roi"),
+                snapshot.get("month_roi"), snapshot.get("all_roi"),
+                1 if snapshot.get("day_complete") else 0,
+                1 if snapshot.get("week_complete") else 0,
+                1 if snapshot.get("month_complete") else 0,
+                1 if snapshot.get("all_complete") else 0,
+                1 if snapshot.get("day_calculable") else 0,
+                1 if snapshot.get("week_calculable") else 0,
+                1 if snapshot.get("month_calculable") else 0,
+                1 if snapshot.get("all_calculable") else 0,
+                str(snapshot.get("roi_data_source") or "activity_hourly_cashflow"),
+            ))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def upsert_leaderboard_user_roi_snapshots(self, snapshots: List[Dict[str, Any]]) -> int:
+        """批量保存 ROI 快照，供历史回填后的重算工具使用。"""
+        written = 0
+        for snapshot in snapshots or []:
+            self.upsert_leaderboard_user_roi_snapshot(snapshot)
+            written += 1
+        return written
+
+    @staticmethod
+    def _decode_roi_snapshot(row) -> Optional[Dict[str, Any]]:
+        if not row:
+            return None
+        result = dict(row)
+        for period in ("day", "week", "month", "all"):
+            result[f"{period}_complete"] = bool(result.get(f"{period}_complete"))
+            result[f"{period}_calculable"] = bool(result.get(f"{period}_calculable"))
+        return result
+
+    def get_leaderboard_user_roi_snapshot(
+        self,
+        proxy_wallet: str,
+        data_date: str = "",
+    ) -> Optional[Dict[str, Any]]:
+        wallet = str(proxy_wallet or "").strip().lower()
+        conn = self._get_conn()
+        try:
+            if data_date:
+                row = conn.execute(
+                    "SELECT * FROM leaderboard_user_roi_snapshots "
+                    "WHERE proxy_wallet = ? AND data_date = ?",
+                    (wallet, str(data_date)),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM leaderboard_user_roi_snapshots "
+                    "WHERE proxy_wallet = ? ORDER BY data_date DESC, as_of_timestamp DESC LIMIT 1",
+                    (wallet,),
+                ).fetchone()
+            return self._decode_roi_snapshot(row)
+        finally:
+            conn.close()
+
+    def list_leaderboard_user_roi_snapshots(
+        self,
+        proxy_wallet: str,
+        *,
+        limit: int = 365,
+    ) -> List[Dict[str, Any]]:
+        wallet = str(proxy_wallet or "").strip().lower()
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM ("
+                "SELECT * FROM leaderboard_user_roi_snapshots "
+                "WHERE proxy_wallet = ? "
+                "ORDER BY data_date DESC, as_of_timestamp DESC LIMIT ?"
+                ") ORDER BY data_date ASC, as_of_timestamp ASC",
+                (wallet, max(1, int(limit))),
+            ).fetchall()
+            return [self._decode_roi_snapshot(row) or {} for row in rows]
+        finally:
+            conn.close()
+
+    def list_leaderboard_tracker_wallet_dates(
+        self,
+        wallets: Optional[List[str]] = None,
+    ) -> List[Dict[str, str]]:
+        """返回需要生成历史 ROI 快照的排行榜钱包和统计日期。"""
+        normalized = sorted({
+            str(wallet or "").strip().lower()
+            for wallet in (wallets or [])
+            if str(wallet or "").strip()
+        })
+        clauses = ["proxy_wallet <> ''", "data_date <> ''"]
+        params: List[Any] = []
+        if normalized:
+            placeholders = ",".join("?" for _ in normalized)
+            clauses.append(f"proxy_wallet IN ({placeholders})")
+            params.extend(normalized)
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT DISTINCT lower(proxy_wallet) AS proxy_wallet, data_date "
+                "FROM leaderboard_trackers "
+                f"WHERE {' AND '.join(clauses)} "
+                "ORDER BY data_date ASC, proxy_wallet ASC",
+                params,
+            ).fetchall()
+            return [dict(row) for row in rows]
         finally:
             conn.close()
 
@@ -3906,8 +4501,18 @@ class Database:
                         ORDER BY latest_lt.data_date DESC, datetime(latest_lt.created_at) DESC, latest_lt.id DESC
                         LIMIT 1
                     )
+                LEFT JOIN leaderboard_user_roi_snapshots rs
+                    ON rs.proxy_wallet = fa.proxy_wallet
+                    AND rs.data_date = (
+                        SELECT latest_rs.data_date
+                        FROM leaderboard_user_roi_snapshots latest_rs
+                        WHERE latest_rs.proxy_wallet = fa.proxy_wallet
+                        ORDER BY latest_rs.data_date DESC, latest_rs.as_of_timestamp DESC
+                        LIMIT 1
+                    )
                 WHERE fa.status IN ('enabled', 'copying')
-                ORDER BY COALESCE(lt.day_roi, 0) DESC, fa.created_at DESC, fa.id DESC
+                ORDER BY CASE WHEN rs.day_roi IS NULL THEN 1 ELSE 0 END ASC,
+                         rs.day_roi DESC, fa.created_at DESC, fa.id DESC
             """)
             return [dict(r) for r in cursor.fetchall()]
         except Exception as e:
@@ -4064,14 +4669,14 @@ class Database:
                 ("lt.total_profit", "<=", max_total_profit),
                 ("fa.alert_threshold", ">=", min_alert_threshold),
                 ("fa.alert_threshold", "<=", max_alert_threshold),
-                ("lt.day_roi", ">=", min_day_roi),
-                ("lt.day_roi", "<=", max_day_roi),
-                ("lt.week_roi", ">=", min_week_roi),
-                ("lt.week_roi", "<=", max_week_roi),
-                ("lt.month_roi", ">=", min_month_roi),
-                ("lt.month_roi", "<=", max_month_roi),
-                ("lt.all_roi", ">=", min_all_roi),
-                ("lt.all_roi", "<=", max_all_roi),
+                ("rs.day_roi", ">=", min_day_roi),
+                ("rs.day_roi", "<=", max_day_roi),
+                ("rs.week_roi", ">=", min_week_roi),
+                ("rs.week_roi", "<=", max_week_roi),
+                ("rs.month_roi", ">=", min_month_roi),
+                ("rs.month_roi", "<=", max_month_roi),
+                ("rs.all_roi", ">=", min_all_roi),
+                ("rs.all_roi", "<=", max_all_roi),
                 ("lt.max_trade_amount", ">=", min_max_trade_amount),
                 ("lt.max_trade_amount", "<=", max_max_trade_amount),
                 ("lt.core_median_amount", ">=", min_core_median_amount),
@@ -4079,7 +4684,14 @@ class Database:
             ]
             for field, op, value in numeric_filters:
                 if value is not None:
-                    conditions.append(f"COALESCE({field}, 0) {op} ?")
+                    if field.startswith("rs."):
+                        period = field.split(".", 1)[1].split("_", 1)[0]
+                        conditions.append(
+                            f"rs.{period}_complete = 1 AND rs.{period}_calculable = 1 "
+                            f"AND {field} {op} ?"
+                        )
+                    else:
+                        conditions.append(f"COALESCE({field}, 0) {op} ?")
                     params.append(value)
             if join_after:
                 conditions.append("substr(COALESCE(lt.join_time, ''), 1, 10) >= ?")
@@ -4102,10 +4714,10 @@ class Database:
                 "max_profit": "COALESCE(lt.max_profit, 0)",
                 "total_profit": "COALESCE(lt.total_profit, 0)",
                 "alert_threshold": "COALESCE(fa.alert_threshold, -1)",
-                "day_roi": "COALESCE(lt.day_roi, 0)",
-                "week_roi": "COALESCE(lt.week_roi, 0)",
-                "month_roi": "COALESCE(lt.month_roi, 0)",
-                "all_roi": "COALESCE(lt.all_roi, 0)",
+                "day_roi": "rs.day_roi",
+                "week_roi": "rs.week_roi",
+                "month_roi": "rs.month_roi",
+                "all_roi": "rs.all_roi",
                 "join_time": "COALESCE(lt.join_time, '')",
                 "max_trade_amount": "COALESCE(lt.max_trade_amount, 0)",
                 "core_median_amount": "COALESCE(lt.core_median_amount, 0)",
@@ -4113,7 +4725,13 @@ class Database:
             }
             sort_expr = sort_fields.get(sort_by, sort_fields["position_value"])
             sort_direction = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
-            order_sql = f"{sort_expr} {sort_direction}, fa.created_at DESC, fa.id DESC"
+            if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi"}:
+                order_sql = (
+                    f"CASE WHEN {sort_expr} IS NULL THEN 1 ELSE 0 END ASC, "
+                    f"{sort_expr} {sort_direction}, fa.created_at DESC, fa.id DESC"
+                )
+            else:
+                order_sql = f"{sort_expr} {sort_direction}, fa.created_at DESC, fa.id DESC"
             from_sql = """
                 FROM followed_accounts fa
                 LEFT JOIN leaderboard_trackers lt
@@ -4126,6 +4744,15 @@ class Database:
                     )
                 LEFT JOIN account_scores acs
                     ON acs.proxy_wallet = fa.proxy_wallet
+                LEFT JOIN leaderboard_user_roi_snapshots rs
+                    ON rs.proxy_wallet = fa.proxy_wallet
+                    AND rs.data_date = (
+                        SELECT latest_rs.data_date
+                        FROM leaderboard_user_roi_snapshots latest_rs
+                        WHERE latest_rs.proxy_wallet = fa.proxy_wallet
+                        ORDER BY latest_rs.data_date DESC, latest_rs.as_of_timestamp DESC
+                        LIMIT 1
+                    )
             """
             cursor.execute(f"SELECT COUNT(*) AS cnt {from_sql} {where_sql}", tuple(params))
             row = cursor.fetchone()
@@ -4150,10 +4777,20 @@ class Database:
                     COALESCE(lt.max_profit, 0) AS max_profit,
                     COALESCE(lt.total_profit, 0) AS total_profit,
                     fa.alert_threshold AS alert_threshold,
-                    COALESCE(lt.day_roi, 0) AS day_roi,
-                    COALESCE(lt.week_roi, 0) AS week_roi,
-                    COALESCE(lt.month_roi, 0) AS month_roi,
-                    COALESCE(lt.all_roi, 0) AS all_roi,
+                    rs.day_roi AS day_roi,
+                    rs.week_roi AS week_roi,
+                    rs.month_roi AS month_roi,
+                    rs.all_roi AS all_roi,
+                    COALESCE(rs.day_complete, 0) AS day_roi_complete,
+                    COALESCE(rs.week_complete, 0) AS week_roi_complete,
+                    COALESCE(rs.month_complete, 0) AS month_roi_complete,
+                    COALESCE(rs.all_complete, 0) AS all_roi_complete,
+                    COALESCE(rs.day_calculable, 0) AS day_roi_calculable,
+                    COALESCE(rs.week_calculable, 0) AS week_roi_calculable,
+                    COALESCE(rs.month_calculable, 0) AS month_roi_calculable,
+                    COALESCE(rs.all_calculable, 0) AS all_roi_calculable,
+                    COALESCE(rs.roi_data_source, 'activity_hourly_cashflow') AS roi_data_source,
+                    rs.as_of_timestamp AS roi_as_of,
                     COALESCE(lt.join_time, '') AS join_time,
                     COALESCE(lt.max_trade_amount, 0) AS max_trade_amount,
                     COALESCE(lt.core_median_amount, 0) AS core_median_amount,

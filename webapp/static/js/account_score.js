@@ -27,10 +27,16 @@
     }
 
     function fmtPercent(v) {
-        if (v == null || v === '') return '-';
+        if (v == null || v === '') return '--';
         const n = Number(v);
-        if (!Number.isFinite(n)) return '-';
+        if (!Number.isFinite(n)) return '--';
         return (n * 100).toFixed(2) + '%';
+    }
+
+    function fmtRoiMetric(metrics, period) {
+        const value = fmtPercent(metrics[period + '_roi']);
+        if (metrics[period + '_roi_complete']) return value;
+        return `${value} <i class="bi bi-exclamation-triangle-fill text-warning ms-1" title="历史数据不完整" aria-label="历史数据不完整"></i>`;
     }
 
     function fmtScore(v) {
@@ -141,10 +147,10 @@
 
             <div class="account-score-section-title">核心指标</div>
             <div class="account-score-grid">
-                ${metricRow('生命周期ROI', fmtPercent(metrics.all_roi))}
-                ${metricRow('月ROI', fmtPercent(metrics.month_roi))}
-                ${metricRow('周ROI', fmtPercent(metrics.week_roi))}
-                ${metricRow('日ROI', fmtPercent(metrics.day_roi))}
+                ${metricRow('生命周期ROI', fmtRoiMetric(metrics, 'all'))}
+                ${metricRow('月ROI', fmtRoiMetric(metrics, 'month'))}
+                ${metricRow('周ROI', fmtRoiMetric(metrics, 'week'))}
+                ${metricRow('日ROI', fmtRoiMetric(metrics, 'day'))}
                 ${metricRow('生效中持仓', fmtInt(metrics.active_positions))}
                 ${metricRow('已结束持仓', metrics.closed_positions == null ? '数据不足' : fmtInt(metrics.closed_positions))}
                 ${metricRow('持仓价值', fmtMoney(metrics.position_value))}

@@ -100,149 +100,157 @@ class StatsService:
                     "updated_at": "",
                 }
 
-            conditions = ["data_date = ?"]
+            conditions = ["lt.data_date = ?"]
             params: list = [data_date]
 
             if user_name:
-                conditions.append("user_name LIKE ?")
+                conditions.append("lt.user_name LIKE ?")
                 params.append(f"%{user_name}%")
             if pred_min is not None:
-                conditions.append("total_predictions >= ?")
+                conditions.append("lt.total_predictions >= ?")
                 params.append(pred_min)
             if pred_max is not None:
-                conditions.append("total_predictions <= ?")
+                conditions.append("lt.total_predictions <= ?")
                 params.append(pred_max)
             if pos_min is not None:
-                conditions.append("active_positions >= ?")
+                conditions.append("lt.active_positions >= ?")
                 params.append(pos_min)
             if pos_max is not None:
-                conditions.append("active_positions <= ?")
+                conditions.append("lt.active_positions <= ?")
                 params.append(pos_max)
             if min_day_roi and min_day_roi > 0:
-                conditions.append("day_roi >= ?")
+                conditions.append("rs.day_complete = 1 AND rs.day_calculable = 1 AND rs.day_roi >= ?")
                 params.append(min_day_roi)
             if max_day_roi is not None:
-                conditions.append("day_roi <= ?")
+                conditions.append("rs.day_complete = 1 AND rs.day_calculable = 1 AND rs.day_roi <= ?")
                 params.append(max_day_roi)
             if min_week_roi and min_week_roi > 0:
-                conditions.append("week_roi >= ?")
+                conditions.append("rs.week_complete = 1 AND rs.week_calculable = 1 AND rs.week_roi >= ?")
                 params.append(min_week_roi)
             if max_week_roi is not None:
-                conditions.append("week_roi <= ?")
+                conditions.append("rs.week_complete = 1 AND rs.week_calculable = 1 AND rs.week_roi <= ?")
                 params.append(max_week_roi)
             if min_month_roi and min_month_roi > 0:
-                conditions.append("month_roi >= ?")
+                conditions.append("rs.month_complete = 1 AND rs.month_calculable = 1 AND rs.month_roi >= ?")
                 params.append(min_month_roi)
             if max_month_roi is not None:
-                conditions.append("month_roi <= ?")
+                conditions.append("rs.month_complete = 1 AND rs.month_calculable = 1 AND rs.month_roi <= ?")
                 params.append(max_month_roi)
             if min_all_roi and min_all_roi > 0:
-                conditions.append("all_roi >= ?")
+                conditions.append("rs.all_complete = 1 AND rs.all_calculable = 1 AND rs.all_roi >= ?")
                 params.append(min_all_roi)
             if max_all_roi is not None:
-                conditions.append("all_roi <= ?")
+                conditions.append("rs.all_complete = 1 AND rs.all_calculable = 1 AND rs.all_roi <= ?")
                 params.append(max_all_roi)
             if min_total_profit is not None and min_total_profit > 0:
-                conditions.append("total_profit >= ?")
+                conditions.append("lt.total_profit >= ?")
                 params.append(min_total_profit)
             if max_total_profit is not None:
-                conditions.append("total_profit <= ?")
+                conditions.append("lt.total_profit <= ?")
                 params.append(max_total_profit)
             if min_max_profit is not None:
-                conditions.append("max_profit >= ?")
+                conditions.append("lt.max_profit >= ?")
                 params.append(min_max_profit)
             if max_max_profit is not None:
-                conditions.append("max_profit <= ?")
+                conditions.append("lt.max_profit <= ?")
                 params.append(max_max_profit)
             if join_after:
-                conditions.append("substr(join_time, 1, 10) >= ?")
+                conditions.append("substr(lt.join_time, 1, 10) >= ?")
                 params.append(join_after)
             if join_before:
-                conditions.append("substr(join_time, 1, 10) <= ?")
+                conditions.append("substr(lt.join_time, 1, 10) <= ?")
                 params.append(join_before)
             if views_min is not None:
-                conditions.append("profile_views >= ?")
+                conditions.append("lt.profile_views >= ?")
                 params.append(views_min)
             if views_max is not None:
-                conditions.append("profile_views <= ?")
+                conditions.append("lt.profile_views <= ?")
                 params.append(views_max)
             if min_position_value is not None:
-                conditions.append("position_value >= ?")
+                conditions.append("lt.position_value >= ?")
                 params.append(min_position_value)
             if max_position_value is not None:
-                conditions.append("position_value <= ?")
+                conditions.append("lt.position_value <= ?")
                 params.append(max_position_value)
             if min_max_trade_amount is not None:
-                conditions.append("max_trade_amount >= ?")
+                conditions.append("lt.max_trade_amount >= ?")
                 params.append(min_max_trade_amount)
             if max_max_trade_amount is not None:
-                conditions.append("max_trade_amount <= ?")
+                conditions.append("lt.max_trade_amount <= ?")
                 params.append(max_max_trade_amount)
             if min_core_median_amount is not None:
-                conditions.append("core_median_amount >= ?")
+                conditions.append("lt.core_median_amount >= ?")
                 params.append(min_core_median_amount)
             if max_core_median_amount is not None:
-                conditions.append("core_median_amount <= ?")
+                conditions.append("lt.core_median_amount <= ?")
                 params.append(max_core_median_amount)
             if tracker_tag:
-                conditions.append("tracker_tags LIKE ?")
+                conditions.append("lt.tracker_tags LIKE ?")
                 params.append(f"%{tracker_tag}%")
 
             where_sql = " AND ".join(conditions)
 
+            from_sql = """
+                FROM leaderboard_trackers lt
+                LEFT JOIN leaderboard_user_roi_snapshots rs
+                    ON rs.proxy_wallet = lt.proxy_wallet AND rs.data_date = lt.data_date
+                LEFT JOIN account_scores acs
+                    ON acs.proxy_wallet = lt.proxy_wallet
+            """
             count_row = conn.execute(
-                f"SELECT COUNT(*) AS cnt FROM leaderboard_trackers WHERE {where_sql}",
+                f"SELECT COUNT(*) AS cnt {from_sql} WHERE {where_sql}",
                 tuple(params),
             ).fetchone()
             total = count_row["cnt"] if count_row else 0
 
             if sort_by == "day_roi" and dir_sql == "DESC":
                 order_sql = (
-                    "CASE WHEN tracker_tags LIKE '%最新插入%' THEN 0 ELSE 1 END ASC, "
-                    "day_roi DESC, all_roi DESC"
+                    "CASE WHEN rs.day_roi IS NULL THEN 1 ELSE 0 END ASC, "
+                    "CASE WHEN lt.tracker_tags LIKE '%最新插入%' THEN 0 ELSE 1 END ASC, "
+                    "rs.day_roi DESC, rs.all_roi DESC"
                 )
             else:
-                order_sql = f"{sort_by} {dir_sql}"
+                if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi"}:
+                    order_sql = (
+                        f"CASE WHEN rs.{sort_by} IS NULL THEN 1 ELSE 0 END ASC, "
+                        f"rs.{sort_by} {dir_sql}"
+                    )
+                else:
+                    order_sql = f"lt.{sort_by} {dir_sql}"
 
             if sort_by == "account_score":
-                item_rows = conn.execute(
-                    f"""SELECT
-                            lt.*,
-                            acs.expert_score AS account_score,
-                            acs.hidden_master_score AS hidden_master_score,
-                            acs.confidence AS score_confidence,
-                            acs.generated_at AS score_generated_at
-                        FROM (
-                            SELECT *
-                            FROM leaderboard_trackers
-                            WHERE {where_sql}
-                        ) lt
-                        LEFT JOIN account_scores acs
-                            ON acs.proxy_wallet = lt.proxy_wallet
-                        ORDER BY COALESCE(acs.expert_score, -1) {dir_sql}, lt.day_roi DESC
-                        LIMIT ? OFFSET ?""",
-                    tuple(params) + (limit, offset),
-                ).fetchall()
-            else:
-                item_rows = conn.execute(
-                    f"""SELECT
-                            lt.*,
-                            acs.expert_score AS account_score,
-                            acs.hidden_master_score AS hidden_master_score,
-                            acs.confidence AS score_confidence,
-                            acs.generated_at AS score_generated_at
-                        FROM (
-                            SELECT *
-                            FROM leaderboard_trackers
-                            WHERE {where_sql}
-                            ORDER BY {order_sql}
-                            LIMIT ? OFFSET ?
-                        ) lt
-                        LEFT JOIN account_scores acs
-                            ON acs.proxy_wallet = lt.proxy_wallet""",
-                    tuple(params) + (limit, offset),
-                ).fetchall()
+                order_sql = (
+                    f"COALESCE(acs.expert_score, -1) {dir_sql}, "
+                    "CASE WHEN rs.day_roi IS NULL THEN 1 ELSE 0 END ASC, rs.day_roi DESC"
+                )
+            item_rows = conn.execute(
+                f"""SELECT
+                        lt.*,
+                        rs.day_roi AS snapshot_day_roi,
+                        rs.week_roi AS snapshot_week_roi,
+                        rs.month_roi AS snapshot_month_roi,
+                        rs.all_roi AS snapshot_all_roi,
+                        rs.day_complete, rs.week_complete, rs.month_complete, rs.all_complete,
+                        rs.day_calculable, rs.week_calculable,
+                        rs.month_calculable, rs.all_calculable,
+                        rs.roi_data_source, rs.as_of_timestamp AS roi_as_of,
+                        acs.expert_score AS account_score,
+                        acs.hidden_master_score AS hidden_master_score,
+                        acs.confidence AS score_confidence,
+                        acs.generated_at AS score_generated_at
+                    {from_sql}
+                    WHERE {where_sql}
+                    ORDER BY {order_sql}
+                    LIMIT ? OFFSET ?""",
+                tuple(params) + (limit, offset),
+            ).fetchall()
             items = [dict(r) for r in item_rows]
+            for item in items:
+                for period in ("day", "week", "month", "all"):
+                    item[f"{period}_roi"] = item.pop(f"snapshot_{period}_roi", None)
+                    item[f"{period}_roi_complete"] = bool(item.pop(f"{period}_complete", 0))
+                    item[f"{period}_roi_calculable"] = bool(item.pop(f"{period}_calculable", 0))
+                item["roi_history_complete"] = bool(item.get("all_roi_complete"))
             wallets = [str(item.get("proxy_wallet") or "").lower() for item in items if item.get("proxy_wallet")]
             followed_wallets = set()
             if wallets:

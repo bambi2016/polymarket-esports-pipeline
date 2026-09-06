@@ -546,7 +546,7 @@ function formatMarketNumber(value, digits = 2) {
 
 function formatHolderPercent(value) {
     const n = parseFloat(value);
-    if (!Number.isFinite(n)) return '-';
+    if (!Number.isFinite(n)) return '--';
     return (n * 100).toFixed(2) + '%';
 }
 

@@ -556,30 +556,58 @@ def build_summary(
     assert isinstance(pnl, Decimal)
     profits = sorted((bet for bet in bets if bet.pnl > ZERO), key=lambda bet: bet.pnl, reverse=True)
     losses = sorted((bet for bet in bets if bet.pnl < ZERO), key=lambda bet: bet.pnl)
-    return {
+    total_roi = stats.get("activity_total_roi")
+    if total_roi is None and "activity_total_roi_calculable" not in stats:
+        total_roi = float(pnl / invested) if invested else 0.0
+    roi_status = dict(stats.get("roi_status") or {})
+    summary = {
         "data_source": str(stats.get("data_source") or "activity_raw"),
         "history_complete": bool(stats.get("activity_history_complete")),
+        "elapsed_seconds": float(stats.get("elapsed_seconds") or 0),
         "total_predictions": int(stats["bets"]),
         "total_volume": float(invested),
         "net_profit": float(pnl),
-        "total_roi": float(pnl / invested) if invested else 0.0,
+        "total_roi": None if total_roi is None else float(total_roi),
+        "roi_data_source": str(stats.get("roi_data_source") or ""),
+        "roi_as_of": stats.get("roi_as_of"),
+        "roi_status": roi_status,
         "user_name": str(stats.get("user_name") or ""),
         "user_id": str(stats.get("user_id") or ""),
         "recent_24h_positions": int(recent_rois["recent_24h_positions"]),
         "recent_24h_invested": float(recent_rois["recent_24h_invested"]),
         "recent_24h_profit": float(recent_rois["recent_24h_profit"]),
-        "recent_24h_roi": float(recent_rois["recent_24h_roi"]),
+        "recent_24h_roi": (
+            None if recent_rois["recent_24h_roi"] is None
+            else float(recent_rois["recent_24h_roi"])
+        ),
         "recent_week_positions": int(recent_rois["recent_week_positions"]),
         "recent_week_invested": float(recent_rois["recent_week_invested"]),
         "recent_week_profit": float(recent_rois["recent_week_profit"]),
-        "recent_week_roi": float(recent_rois["recent_week_roi"]),
+        "recent_week_roi": (
+            None if recent_rois["recent_week_roi"] is None
+            else float(recent_rois["recent_week_roi"])
+        ),
         "recent_month_positions": int(recent_rois["recent_month_positions"]),
         "recent_month_invested": float(recent_rois["recent_month_invested"]),
         "recent_month_profit": float(recent_rois["recent_month_profit"]),
-        "recent_month_roi": float(recent_rois["recent_month_roi"]),
+        "recent_month_roi": (
+            None if recent_rois["recent_month_roi"] is None
+            else float(recent_rois["recent_month_roi"])
+        ),
         "top_5_profits": [bet_summary(bet) for bet in profits[:5]],
         "top_5_losses": [bet_summary(bet) for bet in losses[:5]],
     }
+    status_fields = {
+        "day": "recent_24h_roi",
+        "week": "recent_week_roi",
+        "month": "recent_month_roi",
+        "all": "total_roi",
+    }
+    for period, prefix in status_fields.items():
+        status = roi_status.get(period) or {}
+        summary[f"{prefix}_complete"] = bool(status.get("complete"))
+        summary[f"{prefix}_calculable"] = bool(status.get("calculable"))
+    return summary
 
 
 def print_table(bets: list[Bet]) -> None:
@@ -609,7 +637,18 @@ def print_stats(
     pnl = stats["pnl"]
     assert isinstance(invested, Decimal)
     assert isinstance(pnl, Decimal)
-    roi = pnl / invested * 100 if invested else ZERO
+    total_roi_value = stats.get("activity_total_roi")
+    roi = (
+        None
+        if total_roi_value is None and stats.get("activity_total_roi_calculable") is False
+        else decimal(total_roi_value) * 100
+        if total_roi_value is not None
+        else pnl / invested * 100
+        if invested else ZERO
+    )
+
+    def format_roi(value: Any) -> str:
+        return "--" if value is None else f"{decimal(value) * 100:.2f}%"
 
     print("\n统计结果")
     print(f"用户名:             {stats.get('user_name') or '-'}")
@@ -625,28 +664,36 @@ def print_stats(
     print(f"下注净盈亏:         {stats_money(pnl)} USDC")
     if recent_rois is not None:
         print(
-            f"最近24小时ROI:      {recent_rois['recent_24h_roi'] * 100:.2f}% | "
+            f"最近24小时ROI:      {format_roi(recent_rois['recent_24h_roi'])} | "
             f"投资金额: {stats_money(recent_rois['recent_24h_invested'])} USDC | "
             f"收益金额: {stats_money(recent_rois['recent_24h_profit'])} USDC |" 
             f"持仓量: {recent_rois['recent_24h_positions']} 单 "
         )
         print(
-            f"周ROI:               {recent_rois['recent_week_roi'] * 100:.2f}% | "
+            f"周ROI:               {format_roi(recent_rois['recent_week_roi'])} | "
             f"投资金额: {stats_money(recent_rois['recent_week_invested'])} USDC | "
             f"收益金额: {stats_money(recent_rois['recent_week_profit'])} USDC |"
             f"持仓量: {recent_rois['recent_week_positions']} 单  "
         )
         print(
-            f"月ROI:               {recent_rois['recent_month_roi'] * 100:.2f}% | "
+            f"月ROI:               {format_roi(recent_rois['recent_month_roi'])} | "
             f"投资金额: {stats_money(recent_rois['recent_month_invested'])} USDC | "
             f"收益金额: {stats_money(recent_rois['recent_month_profit'])} USDC |"
             f"持仓量: {recent_rois['recent_month_positions']} 单  "
         )
     print(
-        f"总ROI:               {roi:.2f}% | "
+        f"总ROI:               {'--' if roi is None else f'{roi:.2f}%'} | "
         f"投资金额: {stats_money(invested)} USDC | "
         f"收益金额: {stats_money(pnl)} USDC"
     )
+    roi_status = stats.get("roi_status") or {}
+    incomplete_periods = [
+        label
+        for period, label in (("day", "最近24小时"), ("week", "周"), ("month", "月"), ("all", "总"))
+        if not bool((roi_status.get(period) or {}).get("complete"))
+    ]
+    if roi_status and incomplete_periods:
+        print("ROI提示:             " + "、".join(incomplete_periods) + "历史数据不完整")
     print(f"Maker/Taker 返佣:   {stats_money(stats['rebates'])} USDC")
     print(f"含返佣净盈亏:       {stats_money(stats['pnl_with_rebates'])} USDC")
     if stats["unmatched_redeems"]:
@@ -769,20 +816,62 @@ def analyze_wallet(
     wallet: str,
     api: DataApi | None = None,
     now_timestamp: int | None = None,
+    *,
+    db: Any = None,
+    history_api: Any = None,
 ) -> tuple[list[Bet], dict[str, Any], dict[str, Any]]:
+    """同步增量历史后，使用本地聚合统计并以小时现金流计算 ROI。"""
+    from src.utils.database import Database
+    from webapp.services.account_activity_roi import (
+        apply_activity_rois_to_recent_stats,
+        sync_and_calculate_wallet_activity_rois,
+    )
+
     started_at = time.perf_counter()
     if api is None:
         proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
         api = DataApi(DEFAULT_BASE_URL, proxy)
-    activity, positions, closed = fetch_wallet(api, wallet)
-    return analyze_wallet_from_data(
+    database = db or Database()
+    as_of = int(time.time()) if now_timestamp is None else int(now_timestamp)
+    roi_sync = sync_and_calculate_wallet_activity_rois(
+        database,
         wallet,
-        activity,
-        positions,
-        closed,
-        now_timestamp,
+        api=history_api,
+        as_of_timestamp=as_of,
+    )
+    aggregate_bundle = database.get_leaderboard_user_activity_aggregate_bundle(wallet)
+    closed_positions = database.list_leaderboard_user_closed_positions(
+        wallet,
+        limit=20000,
+        offset=0,
+        sort_by="timestamp",
+        sort_dir="asc",
+    )
+    bets, stats, recent_rois = analyze_wallet_from_aggregates(
+        wallet,
+        aggregate_bundle,
+        fetch_positions(api, wallet),
+        closed_positions,
+        as_of,
         started_at=started_at,
     )
+    tracker = database.get_leaderboard_tracker(wallet) or {}
+    if not stats.get("user_name"):
+        stats["user_name"] = str(tracker.get("user_name") or "")
+    roi_result = roi_sync["roi"]
+    recent_rois = apply_activity_rois_to_recent_stats(recent_rois, roi_result)
+    stats["activity_total_roi"] = roi_result.get("all_roi")
+    stats["activity_total_roi_calculable"] = bool(roi_result.get("all_calculable"))
+    stats["roi_data_source"] = roi_result.get("roi_data_source")
+    stats["roi_as_of"] = roi_result.get("roi_as_of")
+    stats["roi_status"] = {
+        period: {
+            "complete": bool(roi_result.get(f"{period}_complete")),
+            "calculable": bool(roi_result.get(f"{period}_calculable")),
+        }
+        for period in ("day", "week", "month", "all")
+    }
+    return bets, stats, recent_rois
 
 
 def build_parser() -> argparse.ArgumentParser:

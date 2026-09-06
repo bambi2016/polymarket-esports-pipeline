@@ -355,7 +355,12 @@ def _holder_stats_from_metrics(wallet: str,
     all_pnl = _to_float(metrics.get("all_pnl") or metrics.get("total_profit"))
     all_vol = _to_float(metrics.get("all_vol"))
     raw_roi = metrics.get("all_roi")
-    all_roi = _to_float(raw_roi) if raw_roi not in (None, "") else (all_pnl / all_vol if all_vol else None)
+    has_roi_status = "all_roi_complete" in metrics or "all_roi_calculable" in metrics
+    roi_usable = (
+        bool(metrics.get("all_roi_complete") and metrics.get("all_roi_calculable"))
+        if has_roi_status else raw_roi not in (None, "")
+    )
+    all_roi = _to_float(raw_roi) if roi_usable and raw_roi not in (None, "") else None
     return {
         "wallet": wallet,
         "known": known,
@@ -363,6 +368,10 @@ def _holder_stats_from_metrics(wallet: str,
         "all_roi": all_roi,
         "all_pnl": all_pnl if known else None,
         "all_vol": all_vol if known else None,
+        "all_roi_complete": bool(metrics.get("all_roi_complete")),
+        "all_roi_calculable": bool(metrics.get("all_roi_calculable")),
+        "roi_data_source": metrics.get("roi_data_source"),
+        "roi_as_of": metrics.get("roi_as_of"),
         "source": source,
     }
 
@@ -398,19 +407,27 @@ def _fetch_holder_stats(wallet: str, db: Database, cache: Dict[str, Dict[str, An
     saved_score = db.get_account_score(wallet)
     record = db.get_leaderboard_tracker(wallet) or {}
     if record:
+        from webapp.services.account_activity_roi import apply_roi_snapshot_to_metrics
+
+        record = apply_roi_snapshot_to_metrics(
+            record,
+            db.get_leaderboard_user_roi_snapshot(wallet),
+        )
         stats = _holder_stats_from_metrics(wallet, record, "db", known=True)
         stats.update(_score_fields_from_record(saved_score))
         if stats.get("account_score") is None:
             try:
                 from webapp.routers.account_score import score_wallet_from_metrics
 
-                _ensure_holder_pnl_cached(wallet, db)
                 scored = score_wallet_from_metrics(wallet, record)
                 stats.update(_score_fields_from_record(scored))
                 metrics = scored.get("metrics") if isinstance(scored.get("metrics"), dict) else {}
                 if metrics:
                     stats["user_name"] = metrics.get("user_name") or stats.get("user_name") or ""
-                    stats["all_roi"] = _to_float(metrics.get("all_roi"))
+                    stats["all_roi"] = (
+                        _to_float(metrics.get("all_roi"))
+                        if metrics.get("all_roi") not in (None, "") else None
+                    )
                     stats["all_pnl"] = _to_float(metrics.get("total_profit") or metrics.get("all_pnl"))
             except Exception as exc:
                 stats["score_error"] = str(exc)
@@ -420,49 +437,31 @@ def _fetch_holder_stats(wallet: str, db: Database, cache: Dict[str, Dict[str, An
 
     if saved_score:
         metrics = saved_score.get("metrics") if isinstance(saved_score.get("metrics"), dict) else {}
+        from webapp.services.account_activity_roi import apply_roi_snapshot_to_metrics
+
+        metrics = apply_roi_snapshot_to_metrics(
+            metrics,
+            db.get_leaderboard_user_roi_snapshot(wallet),
+        )
         stats = _holder_stats_from_metrics(wallet, metrics, "score_cache", known=True)
         stats.update(_score_fields_from_record(saved_score))
         cache[wallet] = stats
         return stats
 
-    try:
-        from scripts.collect_leaderboard import collect_single_account
-
-        entry = collect_single_account(wallet) or {}
-        if entry:
-            db.upsert_leaderboard_trackers([entry])
-    except Exception as exc:
-        entry = {}
-        print(f"Collect holder account failed: {wallet} {exc}")
-
-    if not entry:
-        stats = {
-            "wallet": wallet,
-            "known": False,
-            "user_name": "",
-            "all_roi": None,
-            "all_pnl": None,
-            "all_vol": None,
-            "account_score": None,
-            "hidden_master_score": None,
-            "score_confidence": None,
-            "score_generated_at": "",
-            "score_error": "未获取到用户信息",
-            "source": "unknown",
-        }
-        cache[wallet] = stats
-        return stats
-
-    stats = _holder_stats_from_metrics(wallet, entry, "api", known=True)
-    try:
-        from webapp.routers.account_score import score_wallet_from_metrics
-
-        _ensure_holder_pnl_cached(wallet, db)
-        scored = score_wallet_from_metrics(wallet, entry)
-        stats.update(_score_fields_from_record(scored))
-    except Exception as exc:
-        stats["score_error"] = str(exc)
-        print(f"Score holder after collect failed: {wallet} {exc}")
+    stats = {
+        "wallet": wallet,
+        "known": False,
+        "user_name": "",
+        "all_roi": None,
+        "all_pnl": None,
+        "all_vol": None,
+        "account_score": None,
+        "hidden_master_score": None,
+        "score_confidence": None,
+        "score_generated_at": "",
+        "score_error": "本地暂无该账号统计快照",
+        "source": "unknown",
+    }
     cache[wallet] = stats
     return stats
 

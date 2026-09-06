@@ -1,10 +1,17 @@
+from src.utils.database import Database
+from webapp.routers import account_score as account_score_module
 from webapp.routers.account_score import (
     _active_positions_score,
     _follower_count_score,
     _lifetime_roi_score,
     _roi_trend_analysis,
+    account_score_batch,
+    account_score_detail,
     calculate_account_score,
 )
+
+
+WALLET = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 
 def test_active_positions_score_prefers_one_to_five_positions():
@@ -64,6 +71,50 @@ def test_roi_trend_rewards_consistent_recent_increase():
     assert trend["positive_steps"] == 9
 
 
+def test_roi_trend_ignores_incomplete_snapshots():
+    history = [
+        {
+            "data_date": f"2026-08-0{index}",
+            "all_roi": value,
+            "all_complete": True,
+            "all_calculable": True,
+        }
+        for index, value in enumerate((0.1, 0.2, 0.3), start=1)
+    ]
+    history.append({
+        "data_date": "2026-08-04",
+        "all_roi": -99,
+        "all_complete": False,
+        "all_calculable": True,
+    })
+
+    trend = _roi_trend_analysis(history)
+
+    assert trend["sample_count"] == 3
+    assert trend["direction"] == "稳定上升"
+
+
+def test_account_score_does_not_use_incomplete_roi_values():
+    result = calculate_account_score({
+        "day_roi": 10,
+        "week_roi": 10,
+        "month_roi": 10,
+        "all_roi": 10,
+        "day_roi_complete": False,
+        "week_roi_complete": False,
+        "month_roi_complete": False,
+        "all_roi_complete": False,
+        "day_roi_calculable": True,
+        "week_roi_calculable": True,
+        "month_roi_calculable": True,
+        "all_roi_calculable": True,
+        "active_positions": 3,
+    })
+
+    for key in ("day_roi", "week_roi", "month_roi", "lifetime_roi"):
+        assert result["dimension_scores"][key]["available"] is False
+
+
 def test_negative_lifetime_roi_is_capped_without_recent_recovery():
     result = calculate_account_score({
         "all_roi": -0.2,
@@ -106,3 +157,59 @@ def test_account_score_penalizes_high_follower_count():
     assert low_followers["dimension_scores"]["follower_count"]["score"] > high_followers["dimension_scores"]["follower_count"]["score"]
     assert low_followers["expert_score"] > high_followers["expert_score"]
     assert low_followers["hidden_master_score"] > high_followers["hidden_master_score"]
+
+
+def test_score_detail_and_batch_replace_cached_roi_from_local_snapshot(tmp_path, monkeypatch):
+    db = Database(str(tmp_path / "score-snapshot.db"))
+    db.upsert_leaderboard_trackers([{
+        "proxy_wallet": WALLET,
+        "user_name": "snapshot-user",
+        "data_date": "2026-09-06",
+        "day_roi": 9,
+        "week_roi": 9,
+        "month_roi": 9,
+        "all_roi": 9,
+        "active_positions": 3,
+    }])
+    db.upsert_leaderboard_user_roi_snapshot({
+        "proxy_wallet": WALLET,
+        "data_date": "2026-09-06",
+        "as_of_timestamp": 2_000_000_000,
+        "day_roi": None,
+        "week_roi": 0.2,
+        "month_roi": 0.3,
+        "all_roi": 0.4,
+        "day_complete": True,
+        "week_complete": True,
+        "month_complete": True,
+        "all_complete": True,
+        "day_calculable": False,
+        "week_calculable": True,
+        "month_calculable": True,
+        "all_calculable": True,
+        "roi_data_source": "activity_hourly_cashflow",
+    })
+    db.upsert_account_score({
+        "proxy_wallet": WALLET,
+        "metrics": {"wallet": WALLET, "all_roi": 9, "day_roi": 9},
+        "score": {"expert_score": 99},
+        "generated_at": "2026-09-01T00:00:00+00:00",
+    })
+    monkeypatch.setattr(account_score_module, "Database", lambda: db)
+    monkeypatch.setattr(
+        account_score_module,
+        "score_wallet",
+        lambda wallet: (_ for _ in ()).throw(AssertionError("batch must stay local")),
+    )
+
+    detail = account_score_detail(WALLET)
+    batch = account_score_batch({"wallets": [WALLET]})
+
+    for result in (detail["data"], batch["data"]["items"][0]):
+        metrics = result["metrics"]
+        assert metrics["day_roi"] is None
+        assert metrics["day_roi_calculable"] is False
+        assert metrics["week_roi"] == 0.2
+        assert metrics["month_roi"] == 0.3
+        assert metrics["all_roi"] == 0.4
+        assert metrics["roi_data_source"] == "activity_hourly_cashflow"

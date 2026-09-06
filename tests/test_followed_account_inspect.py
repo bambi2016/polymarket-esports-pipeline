@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from src.utils import database as database_module
 from webapp.jobs import leaderboard_user_history_sync as history_sync
 from webapp.routers import leaderboard_tracker, polymarket_stats
+from webapp.services import account_activity_roi
 
 
 @pytest.fixture(autouse=True)
@@ -173,6 +174,55 @@ def test_polymarket_stats_calculates_recent_settled_bet_rois():
     assert [item["title"] for item in summary["top_5_losses"]] == ["market-week", "market-old"]
 
 
+def test_polymarket_stats_analyze_wallet_uses_local_hourly_roi(monkeypatch):
+    wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
+    settled_at = 2_000_000_000
+    local_db = _LocalInspectDatabase(_bet_rows("local", 100, 120, settled_at), [])
+    roi = {
+        "roi_data_source": "activity_hourly_cashflow",
+        "roi_as_of": "2033-05-18T03:33:20+00:00",
+        "day_roi": None,
+        "week_roi": 0.3,
+        "month_roi": 0.4,
+        "all_roi": 0.5,
+        "day_complete": True,
+        "week_complete": True,
+        "month_complete": True,
+        "all_complete": True,
+        "day_calculable": False,
+        "week_calculable": True,
+        "month_calculable": True,
+        "all_calculable": True,
+    }
+
+    monkeypatch.setattr(
+        account_activity_roi,
+        "sync_and_calculate_wallet_activity_rois",
+        lambda *args, **kwargs: {"sync": {}, "roi": roi},
+    )
+    monkeypatch.setattr(
+        polymarket_stats,
+        "fetch_wallet",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            AssertionError("raw Activity fetch must not be used")
+        ),
+    )
+    monkeypatch.setattr(polymarket_stats, "fetch_positions", lambda api, value: [])
+
+    _, stats, recent = polymarket_stats.analyze_wallet(
+        wallet,
+        api=object(),
+        db=local_db,
+        now_timestamp=settled_at,
+    )
+
+    assert recent["recent_24h_roi"] is None
+    assert recent["recent_week_roi"] == 0.3
+    assert recent["recent_month_roi"] == 0.4
+    assert stats["activity_total_roi"] == 0.5
+    assert stats["roi_data_source"] == "activity_hourly_cashflow"
+
+
 def test_inspect_account_runs_in_background_and_reuses_running_task(monkeypatch, capsys):
     wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
     activity = _bet_rows("day", 100, 120, int(time.time()) - 60)
@@ -327,21 +377,39 @@ def test_print_stats_formats_large_amounts_in_ten_thousands(capsys):
 def test_analyze_wallet_adds_user_name_and_id_to_printed_stats(monkeypatch, capsys):
     wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
     activity = _bet_rows("identity", 100, 120, 2_000_000_000 - 60)
-    for row in activity:
-        row["name"] = "Alice"
-        row["proxyWallet"] = wallet
-
+    local_db = _LocalInspectDatabase(activity, [])
+    local_db.get_leaderboard_tracker = lambda value: {"user_name": "Alice"}
     monkeypatch.setattr(
-        polymarket_stats,
-        "fetch_wallet",
-        lambda api, value: (activity, [], []),
+        account_activity_roi,
+        "sync_and_calculate_wallet_activity_rois",
+        lambda *args, **kwargs: {
+            "sync": {},
+            "roi": {
+                "roi_data_source": "activity_hourly_cashflow",
+                "roi_as_of": "2033-05-18T03:33:20+00:00",
+                "day_roi": 0.2,
+                "week_roi": 0.2,
+                "month_roi": 0.2,
+                "all_roi": 0.2,
+                "day_complete": True,
+                "week_complete": True,
+                "month_complete": True,
+                "all_complete": True,
+                "day_calculable": True,
+                "week_calculable": True,
+                "month_calculable": True,
+                "all_calculable": True,
+            },
+        },
     )
+    monkeypatch.setattr(polymarket_stats, "fetch_positions", lambda api, value: [])
     elapsed_ticks = iter([100.0, 225.4])
     monkeypatch.setattr(polymarket_stats.time, "perf_counter", lambda: next(elapsed_ticks))
 
     _, stats, recent_rois = polymarket_stats.analyze_wallet(
         wallet,
         api=object(),
+        db=local_db,
         now_timestamp=2_000_000_000,
     )
     polymarket_stats.print_stats(stats, recent_rois)

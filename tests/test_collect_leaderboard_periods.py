@@ -4,6 +4,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import scripts.collect_leaderboard as collector
+from webapp.jobs import leaderboard_user_history_sync as history_sync
 
 
 def test_run_collect_skips_all_period_requests_when_all_top_n_are_zero(monkeypatch):
@@ -55,8 +56,47 @@ def test_run_collect_does_not_backfill_disabled_periods(monkeypatch):
     })
     monkeypatch.setattr(collector, "_fetch_activity_data", lambda wallet: [])
 
+    class FakeDatabase:
+        def get_leaderboard_user_roi_snapshot(self, wallet, data_date=""):
+            return {
+                "week_roi": 0.1,
+                "week_complete": True,
+                "week_calculable": True,
+                "day_roi": None,
+                "month_roi": None,
+                "all_roi": None,
+                "day_complete": False,
+                "month_complete": False,
+                "all_complete": False,
+                "day_calculable": False,
+                "month_calculable": False,
+                "all_calculable": False,
+                "roi_data_source": "activity_hourly_cashflow",
+                "as_of_timestamp": 2_000_000_000,
+            }
+
+        def get_leaderboard_tracker_wallets(self):
+            return set()
+
+        def get_leaderboard_tracker_latest_insert_wallets(self):
+            return set()
+
+        def upsert_leaderboard_trackers(self, entries):
+            return {"inserted": len(entries), "updated": 0, "total": len(entries)}
+
+    monkeypatch.setattr(
+        history_sync,
+        "sync_leaderboard_user_histories",
+        lambda **kwargs: {"status": "ok", "errors": []},
+    )
+    monkeypatch.setattr(
+        collector,
+        "_refresh_pnl_and_score_entries",
+        lambda db, entries: {"pnl_updated": 0, "score_updated": 0, "failed": 0},
+    )
+
     result = collector.run_collect(
-        db=None,
+        db=FakeDatabase(),
         top_n_day=0,
         top_n_week=1,
         top_n_month=0,

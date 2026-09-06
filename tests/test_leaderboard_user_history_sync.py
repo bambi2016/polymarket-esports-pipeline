@@ -120,8 +120,9 @@ def test_history_sync_stores_local_rows_and_reports_over_limit_users(tmp_path, m
     assert result["total_users"] == 2
     assert result["synced_users"] == 2
     assert result["failed_users"] == 0
-    assert result["activity_over_limit_users"] == 0
-    assert result["activity_backfill_pending_users"] == 0
+    assert result["activity_over_limit_users"] == 1
+    assert result["activity_backfill_pending_users"] == 1
+    assert result["roi_history_over_limit_users"] == 1
     assert result["closed_positions_over_limit_users"] == 1
     assert result["any_history_over_limit_users"] == 1
     assert result["workers"] == 10
@@ -138,7 +139,7 @@ def test_history_sync_stores_local_rows_and_reports_over_limit_users(tmp_path, m
     local_closed = db.list_leaderboard_user_closed_positions(WALLET_A, limit=10)
     assert local_activity == []
     assert {row["asset"] for row in aggregate_activity} == {
-        "asset-0", "asset-1", "asset-2", "asset-3",
+        "asset-0", "asset-1", "asset-2",
     }
     assert [row["asset"] for row in local_closed] == ["closed-asset-0", "closed-asset-1"]
 
@@ -155,15 +156,15 @@ def test_history_sync_stores_local_rows_and_reports_over_limit_users(tmp_path, m
         sort_by="end_time",
         sort_dir="desc",
     ))
-    assert len(activity_response["data"]) == 4
+    assert len(activity_response["data"]) == 3
     assert activity_response["data_source"] == "activity_aggregate"
     assert activity_response["mode"] == "aggregated"
-    assert activity_response["history_complete"] is True
-    assert activity_response["total"] == 4
+    assert activity_response["history_complete"] is False
+    assert activity_response["total"] == 3
     assert activity_response["summary"] == {
-        "investedUsdc": 100.0,
+        "investedUsdc": 60.0,
         "returnedUsdc": 0.0,
-        "netCashPnl": -100.0,
+        "netCashPnl": -60.0,
     }
     assert len(closed_response["data"]) == 2
 

@@ -5,7 +5,7 @@ Polymarket 热门跟单账号追踪 数据采集脚本
 1. 分别查询日排名（day）、周排名（week）、月排名（month）和可选的全部（all）排行榜
    - 每个周期取前 N 名（分页，每页 20 条，orderBy=VOL）
    - 过滤掉 pnl < 0 的用户
-   - 过滤掉 ROI（pnl/vol）< 3% 的用户
+   - 同步本地 Activity 后，按小时现金流 ROI 过滤用户
 2. 将三个周期的筛选结果以 proxyWallet 去重聚合
 3. 对每个候选用户，通过带 user 参数的 leaderboard 接口补全其他周期的数据
    - 即：日排名筛选出的用户，补全周/月/全部ROI；周筛选出的补全日/月/全部ROI，等
@@ -162,27 +162,6 @@ def resolve_wallet_from_identifier(identifier: str) -> Optional[str]:
     return None
 
 
-# ── 筛选与计算 ────────────────────────────────────────────────────
-
-def _calc_roi(pnl: float, vol: float) -> float:
-    """计算 ROI = pnl / vol，vol 为 0 时返回 0"""
-    if vol == 0:
-        return 0.0
-    return pnl / vol
-
-
-def _filter_valid(items: List[Dict]) -> List[Dict]:
-    """过滤掉 pnl < 0 或 ROI < MIN_ROI 的用户"""
-    result = []
-    for item in items:
-        pnl = float(item.get("pnl", 0) or 0)
-        vol = float(item.get("vol", 0) or 0)
-        roi = _calc_roi(pnl, vol)
-        if pnl >= 0 and roi >= MIN_ROI:
-            result.append(item)
-    return result
-
-
 def _format_tracker_tags(
     periods: List[str],
     is_new: bool,
@@ -206,6 +185,11 @@ def _is_latest_insert_alert_candidate(entry: Dict) -> bool:
     tags = str(entry.get("tracker_tags") or "")
     return (
         "最新插入" in tags
+        and all(
+            entry.get(f"{period}_roi_complete")
+            and entry.get(f"{period}_roi_calculable")
+            for period in ("day", "week", "month", "all")
+        )
         and int(entry.get("active_positions") or 0) < 6
         and int(entry.get("profile_views") or 0) < 8000
         and float(entry.get("day_roi") or 0) > 0.05
@@ -299,7 +283,6 @@ def _build_entry(item: Dict, time_period: str) -> Dict:
     """从 leaderboard API 条目构建基础 entry 字典"""
     vol = float(item.get("vol", 0) or 0)
     pnl = float(item.get("pnl", 0) or 0)
-    roi = _calc_roi(pnl, vol)
     return {
         "proxy_wallet": (item.get("proxyWallet", "") or "").lower(),
         "user_name": item.get("userName", ""),
@@ -308,7 +291,7 @@ def _build_entry(item: Dict, time_period: str) -> Dict:
         "profile_image": item.get("profileImage", ""),
         f"{time_period}_vol": vol,
         f"{time_period}_pnl": pnl,
-        f"{time_period}_roi": roi,
+        f"{time_period}_roi": None,
         "_source_periods": [time_period],
         "_period_ranks": {
             time_period: str(item.get("rank") or "").strip(),
@@ -320,10 +303,8 @@ def _merge_entry(base: Dict, item: Dict, time_period: str) -> Dict:
     """将某个周期的数据合并到 entry 中"""
     vol = float(item.get("vol", 0) or 0)
     pnl = float(item.get("pnl", 0) or 0)
-    roi = _calc_roi(pnl, vol)
     base[f"{time_period}_vol"] = vol
     base[f"{time_period}_pnl"] = pnl
-    base[f"{time_period}_roi"] = roi
     base.setdefault("_period_ranks", {})[time_period] = str(item.get("rank") or "").strip()
     # 补全基础信息
     if not base.get("user_name"):
@@ -600,7 +581,7 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     for p in ["day", "week", "month", "all"]:
         entry[f"{p}_vol"] = 0.0
         entry[f"{p}_pnl"] = 0.0
-        entry[f"{p}_roi"] = 0.0
+        entry[f"{p}_roi"] = None
 
     found_any = False
     for period in ["day", "week", "month", "all"]:
@@ -637,8 +618,6 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     print(f"  完成: 预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
           f"持仓价值={entry['position_value']:.2f} "
           f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
-          f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "
-          f"月ROI={entry['month_roi']*100:.2f}% 全部ROI={entry['all_roi']*100:.2f}% "
           f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}")
     return entry
 
@@ -725,8 +704,8 @@ def run_collect(
         raw = _fetch_top_n(period, top_n)
         print(f"  → API 返回 {len(raw)} 条原始数据")
 
-        valid = _filter_valid(raw)
-        print(f"  → 过滤后（pnl>=0 且 ROI>={MIN_ROI*100:.0f}%）: {len(valid)} 人")
+        valid = [item for item in raw if float(item.get("pnl", 0) or 0) >= 0]
+        print(f"  → 非负盈利候选（pnl>=0）: {len(valid)} 人")
 
         for item in valid:
             wallet = (item.get("proxyWallet", "") or "").lower()
@@ -745,7 +724,7 @@ def run_collect(
                     if p != period:
                         entry[f"{p}_vol"] = 0.0
                         entry[f"{p}_pnl"] = 0.0
-                        entry[f"{p}_roi"] = 0.0
+                        entry[f"{p}_roi"] = None
                 all_candidates[wallet] = entry
 
     print(f"\n  → 去重后候选用户: {len(all_candidates)} 人")
@@ -770,7 +749,58 @@ def run_collect(
         else:
             print(f"  [{i+1}/{len(all_candidates)}] {uname}: 数据完整")
 
-    # ── 3. 标记数据日期 ──
+    # ── 3. 同步本地 Activity，并使用本地 ROI 做最终筛选 ──
+    if all_candidates:
+        if db is None:
+            from src.utils.database import Database
+
+            db = Database()
+        from webapp.jobs.leaderboard_user_history_sync import sync_leaderboard_user_histories
+
+        print("\n[3/4] 10 线程同步候选账号 Activity，并计算本地现金流 ROI...")
+        sync_result = sync_leaderboard_user_histories(
+            db=db,
+            wallets=list(all_candidates),
+        )
+        if sync_result.get("status") == "paused":
+            raise RuntimeError(sync_result.get("msg") or "Activity 历史同步已暂停")
+
+        failed_sync_wallets = {
+            str(item.get("wallet") or "").strip().lower()
+            for item in (sync_result.get("errors") or [])
+        }
+        locally_filtered: Dict[str, Dict] = {}
+        for wallet, entry in all_candidates.items():
+            if wallet in failed_sync_wallets:
+                continue
+            snapshot = db.get_leaderboard_user_roi_snapshot(wallet, today)
+            qualifying_periods = []
+            for period in entry.get("_source_periods", []):
+                if (
+                    snapshot
+                    and snapshot.get(f"{period}_complete")
+                    and snapshot.get(f"{period}_calculable")
+                    and snapshot.get(f"{period}_roi") is not None
+                    and float(snapshot[f"{period}_roi"]) >= MIN_ROI
+                ):
+                    qualifying_periods.append(period)
+            if not qualifying_periods:
+                continue
+            entry["_source_periods"] = qualifying_periods
+            for period in ("day", "week", "month", "all"):
+                entry[f"{period}_roi"] = snapshot.get(f"{period}_roi")
+                entry[f"{period}_roi_complete"] = bool(snapshot.get(f"{period}_complete"))
+                entry[f"{period}_roi_calculable"] = bool(snapshot.get(f"{period}_calculable"))
+            entry["roi_data_source"] = snapshot.get("roi_data_source")
+            entry["roi_as_of"] = snapshot.get("as_of_timestamp")
+            locally_filtered[wallet] = entry
+        all_candidates = locally_filtered
+        print(
+            f"  → 本地完整且可计算 ROI>={MIN_ROI*100:.0f}% 的最终候选: "
+            f"{len(all_candidates)} 人"
+        )
+
+    # ── 4. 标记数据日期 ──
     existing_wallets = db.get_leaderboard_tracker_wallets() if db else set()
     latest_insert_wallets = db.get_leaderboard_tracker_latest_insert_wallets() if db else set()
     final_users = list(all_candidates.values())
@@ -787,8 +817,8 @@ def run_collect(
             period_ranks,
         )
 
-    # ── 4. 拉取持仓统计 & 个人资料 & 写入数据库 ──
-    print(f"\n[3/3] 拉取用户统计、持仓、活动数据 & 写入数据库...")
+    # ── 5. 拉取持仓统计 & 个人资料 & 写入数据库 ──
+    print(f"\n[4/4] 拉取用户统计、持仓、活动数据 & 写入数据库...")
     for entry in final_users:
         wallet = entry["proxy_wallet"]
         # traded + public-profile：拉取总预测数、加入时间和浏览量
@@ -807,13 +837,17 @@ def run_collect(
         activities = _fetch_activity_data(wallet)
         entry["max_trade_amount"] = _compute_max_trade_amount(activities)
         entry["core_median_amount"] = _compute_core_median_amount(activities)
+        def display_roi(period: str) -> str:
+            value = entry.get(f"{period}_roi")
+            return "--" if value is None else f"{float(value) * 100:.2f}%"
+
         print(f"  {entry['user_name'] or wallet[:10]}: "
               f"预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
               f"持仓价值={entry['position_value']:.2f} "
               f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
               f"最大单笔={entry['max_trade_amount']:.2f} 核心中位={entry['core_median_amount']:.2f} "
-              f"日ROI={entry['day_roi']*100:.2f}% 周ROI={entry['week_roi']*100:.2f}% "
-              f"月ROI={entry['month_roi']*100:.2f}% 全部ROI={entry['all_roi']*100:.2f}% "
+              f"日ROI={display_roi('day')} 周ROI={display_roi('week')} "
+              f"月ROI={display_roi('month')} 全部ROI={display_roi('all')} "
               f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}")
 
     # 写入数据库

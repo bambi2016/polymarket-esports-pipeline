@@ -1,4 +1,5 @@
 from src.utils.database import Database
+from webapp.services.stats import StatsService
 
 
 def test_followed_accounts_list_uses_latest_tracker_per_wallet(tmp_path):
@@ -108,3 +109,89 @@ def test_update_leaderboard_tracker_position_stats_updates_value_and_count(tmp_p
     tracker = db.get_leaderboard_tracker(wallet)
     assert tracker["position_value"] == 1234.56
     assert tracker["active_positions"] == 7
+
+
+def test_business_lists_use_roi_snapshots_and_put_missing_values_last(tmp_path):
+    db_path = tmp_path / "test.db"
+    db = Database(str(db_path))
+    wallet_a = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    wallet_b = "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    data_date = "2026-09-06"
+    db.upsert_leaderboard_trackers([
+        {
+            "proxy_wallet": wallet_a,
+            "user_name": "snapshot-user",
+            "day_roi": -9.0,
+            "week_roi": -9.0,
+            "month_roi": -9.0,
+            "all_roi": -9.0,
+            "data_date": data_date,
+        },
+        {
+            "proxy_wallet": wallet_b,
+            "user_name": "missing-user",
+            "day_roi": 99.0,
+            "week_roi": 99.0,
+            "month_roi": 99.0,
+            "all_roi": 99.0,
+            "data_date": data_date,
+        },
+    ])
+    db.upsert_leaderboard_user_roi_snapshot({
+        "proxy_wallet": wallet_a,
+        "data_date": data_date,
+        "as_of_timestamp": 2_000_000_000,
+        "day_roi": 0.12,
+        "week_roi": 0.25,
+        "month_roi": 0.3,
+        "all_roi": 0.4,
+        "day_complete": True,
+        "week_complete": True,
+        "month_complete": True,
+        "all_complete": True,
+        "day_calculable": True,
+        "week_calculable": True,
+        "month_calculable": True,
+        "all_calculable": True,
+        "roi_data_source": "activity_hourly_cashflow",
+    })
+    for wallet in (wallet_a, wallet_b):
+        assert db.add_followed_account({"proxy_wallet": wallet, "status": "enabled"})
+
+    leaderboard = StatsService(str(db_path)).get_leaderboard_trackers(
+        data_date=data_date,
+        sort_by="day_roi",
+        sort_dir="desc",
+    )
+    followed = db.list_followed_accounts(sort_by="day_roi", sort_dir="desc")
+
+    assert [item["proxy_wallet"] for item in leaderboard["items"]] == [wallet_a, wallet_b]
+    assert leaderboard["items"][0]["day_roi"] == 0.12
+    assert leaderboard["items"][0]["roi_data_source"] == "activity_hourly_cashflow"
+    assert leaderboard["items"][1]["day_roi"] is None
+    assert [item["proxy_wallet"] for item in followed["items"]] == [wallet_a, wallet_b]
+    assert followed["items"][0]["all_roi"] == 0.4
+    assert followed["items"][1]["all_roi"] is None
+
+    db.upsert_leaderboard_user_roi_snapshot({
+        "proxy_wallet": wallet_a,
+        "data_date": data_date,
+        "as_of_timestamp": 2_000_000_001,
+        "day_roi": 0.12,
+        "week_roi": 0.25,
+        "month_roi": 0.3,
+        "all_roi": 0.4,
+        "day_complete": False,
+        "week_complete": True,
+        "month_complete": True,
+        "all_complete": True,
+        "day_calculable": True,
+        "week_calculable": True,
+        "month_calculable": True,
+        "all_calculable": True,
+    })
+    assert StatsService(str(db_path)).get_leaderboard_trackers(
+        data_date=data_date,
+        min_day_roi=0.05,
+    )["total"] == 0
+    assert db.list_followed_accounts(min_day_roi=0.05)["total"] == 0

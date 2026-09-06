@@ -6,6 +6,7 @@
 
 import os
 import threading
+import time
 import traceback
 import uuid
 from datetime import datetime, timezone
@@ -736,6 +737,13 @@ def _fmt_leaderboard_record(record: Dict) -> Dict:
             return float(v)
         except (ValueError, TypeError):
             return 0.0
+    def to_optional_float(v):
+        if v is None or v == "":
+            return None
+        try:
+            return float(v)
+        except (ValueError, TypeError):
+            return None
     def to_int(v):
         if v is None:
             return 0
@@ -752,16 +760,26 @@ def _fmt_leaderboard_record(record: Dict) -> Dict:
         "profile_image": record.get("profile_image", ""),
         "day_vol": to_float(record.get("day_vol")),
         "day_pnl": to_float(record.get("day_pnl")),
-        "day_roi": to_float(record.get("day_roi")),
+        "day_roi": to_optional_float(record.get("day_roi")),
         "week_vol": to_float(record.get("week_vol")),
         "week_pnl": to_float(record.get("week_pnl")),
-        "week_roi": to_float(record.get("week_roi")),
+        "week_roi": to_optional_float(record.get("week_roi")),
         "month_vol": to_float(record.get("month_vol")),
         "month_pnl": to_float(record.get("month_pnl")),
-        "month_roi": to_float(record.get("month_roi")),
+        "month_roi": to_optional_float(record.get("month_roi")),
         "all_vol": to_float(record.get("all_vol")),
         "all_pnl": to_float(record.get("all_pnl")),
-        "all_roi": to_float(record.get("all_roi")),
+        "all_roi": to_optional_float(record.get("all_roi")),
+        "day_roi_complete": bool(record.get("day_roi_complete")),
+        "week_roi_complete": bool(record.get("week_roi_complete")),
+        "month_roi_complete": bool(record.get("month_roi_complete")),
+        "all_roi_complete": bool(record.get("all_roi_complete")),
+        "day_roi_calculable": bool(record.get("day_roi_calculable")),
+        "week_roi_calculable": bool(record.get("week_roi_calculable")),
+        "month_roi_calculable": bool(record.get("month_roi_calculable")),
+        "all_roi_calculable": bool(record.get("all_roi_calculable")),
+        "roi_data_source": record.get("roi_data_source") or "activity_hourly_cashflow",
+        "roi_as_of": record.get("roi_as_of"),
         "total_predictions": to_int(record.get("total_predictions")),
         "active_positions": to_int(record.get("active_positions")),
         "position_value": to_float(record.get("position_value")),
@@ -798,7 +816,13 @@ def _update_local_pnl_and_score(db, wallet: str, metrics: Dict[str, Any]) -> Dic
         result["errors"].append(msg)
     try:
         from webapp.routers.account_score import score_wallet_from_metrics
-        score_wallet_from_metrics(wallet, metrics or {})
+        from webapp.services.account_activity_roi import apply_roi_snapshot_to_metrics
+
+        local_metrics = apply_roi_snapshot_to_metrics(
+            metrics or {},
+            db.get_leaderboard_user_roi_snapshot(wallet),
+        )
+        score_wallet_from_metrics(wallet, local_metrics)
         result["score_updated"] = True
     except Exception as exc:
         msg = f"自动评分失败: {exc}"
@@ -926,8 +950,15 @@ async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
             if entry is None:
                 return JSONResponse(status_code=500, content={"code": 1, "msg": "同步账号数据失败"})
             db.insert_leaderboard_trackers([entry])
-            _update_local_pnl_and_score(db, wallet, entry)
             record = db.get_leaderboard_tracker(wallet) or entry
+
+        roi_sync_error = ""
+        try:
+            from webapp.services.account_activity_roi import sync_and_calculate_wallet_activity_rois
+
+            sync_and_calculate_wallet_activity_rois(db, wallet)
+        except Exception as exc:
+            roi_sync_error = str(exc)
 
         ok = db.add_followed_account({
             "proxy_wallet": wallet,
@@ -941,7 +972,15 @@ async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
         if not ok:
             return JSONResponse(status_code=500, content={"code": 1, "msg": "新增关注账号失败"})
         _update_local_pnl_and_score(db, wallet, record)
-        return {"code": 0, "msg": "已新增关注账号", "data": {"existed": False, "wallet": wallet}}
+        return {
+            "code": 0,
+            "msg": "已新增关注账号" if not roi_sync_error else "已新增关注账号，ROI 同步暂未完成",
+            "data": {
+                "existed": False,
+                "wallet": wallet,
+                "roi_sync_error": roi_sync_error,
+            },
+        }
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
@@ -1078,6 +1117,7 @@ def _trim_inspect_account_tasks():
 
 
 def _run_inspect_account_task(wallet: str, task_id: str):
+    started_at = time.perf_counter()
     try:
         from webapp.routers import polymarket_stats
         from src.utils.database import Database
@@ -1086,6 +1126,10 @@ def _run_inspect_account_task(wallet: str, task_id: str):
             CLOSED_POSITION_RECORD_LIMIT,
             PolymarketHistoryApi,
             _sync_wallet,
+        )
+        from webapp.services.account_activity_roi import (
+            apply_activity_rois_to_recent_stats,
+            calculate_wallet_activity_rois,
         )
 
         with _inspect_account_lock:
@@ -1122,7 +1166,29 @@ def _run_inspect_account_task(wallet: str, task_id: str):
             positions,
             closed_positions,
             now_timestamp=now_timestamp,
+            started_at=started_at,
         )
+        roi_result = history_sync.get("roi")
+        if roi_result is None and hasattr(history_db, "get_leaderboard_user_activity_hourly_sync_state"):
+            roi_result = calculate_wallet_activity_rois(
+                history_db,
+                wallet,
+                as_of_timestamp=now_timestamp,
+                save_snapshot=True,
+            )
+        if roi_result:
+            recent_rois = apply_activity_rois_to_recent_stats(recent_rois, roi_result)
+            stats["activity_total_roi"] = roi_result.get("all_roi")
+            stats["activity_total_roi_calculable"] = bool(roi_result.get("all_calculable"))
+            stats["roi_data_source"] = roi_result.get("roi_data_source")
+            stats["roi_as_of"] = roi_result.get("roi_as_of")
+            stats["roi_status"] = {
+                period: {
+                    "complete": bool(roi_result.get(f"{period}_complete")),
+                    "calculable": bool(roi_result.get(f"{period}_calculable")),
+                }
+                for period in ("day", "week", "month", "all")
+            }
         tracker = history_db.get_leaderboard_tracker(wallet) or {}
         if not stats.get("user_name"):
             stats["user_name"] = str(tracker.get("user_name") or "")
@@ -1143,6 +1209,7 @@ def _run_inspect_account_task(wallet: str, task_id: str):
                     (history_sync.get("activity") or {}).get("aggregate_positions") or 0
                 ),
                 "activity_history_complete": bool(history_sync.get("activity_history_complete")),
+                "roi_history_complete": bool(history_sync.get("roi_history_complete")),
                 "closed_positions_stored": int((history_sync.get("closed_positions") or {}).get("stored") or 0),
             },
         }
@@ -1558,6 +1625,14 @@ def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
         if entry is None:
             return {"code": 1, "http_status": 500, "msg": "刷新账号数据失败"}
 
+        from webapp.services.account_activity_roi import (
+            apply_roi_snapshot_to_metrics,
+            sync_and_calculate_wallet_activity_rois,
+        )
+
+        roi_sync = sync_and_calculate_wallet_activity_rois(db, wallet)
+        entry = apply_roi_snapshot_to_metrics(entry, roi_sync.get("roi"))
+
         if not entry.get("user_name") and followed.get("user_name"):
             entry["user_name"] = followed.get("user_name", "")
             entry["position_value"] = _fetch_position_value(entry["user_name"])
@@ -1577,6 +1652,10 @@ def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
 
         score_update = _update_local_pnl_and_score(db, wallet, entry)
         record = db.get_leaderboard_tracker(wallet) or entry
+        record = apply_roi_snapshot_to_metrics(
+            record,
+            db.get_leaderboard_user_roi_snapshot(wallet),
+        )
         return {
             "code": 0,
             "msg": "账号已刷新",
@@ -1584,6 +1663,7 @@ def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
                 "wallet": wallet,
                 "record": _fmt_leaderboard_record(record),
                 "score_update": score_update,
+                "roi_sync": roi_sync.get("sync") or {},
             },
         }
     except Exception as e:
@@ -1619,6 +1699,12 @@ async def leaderboard_tracker_query_account(
         # 1. 先查数据库
         record = db.get_leaderboard_tracker(wallet, data_date)
         if record:
+            from webapp.services.account_activity_roi import apply_roi_snapshot_to_metrics
+
+            record = apply_roi_snapshot_to_metrics(
+                record,
+                db.get_leaderboard_user_roi_snapshot(wallet, data_date),
+            )
             return {"code": 0, "data": _fmt_leaderboard_record(record), "source": "db"}
 
         # 2. 不存在则采集
@@ -1628,6 +1714,14 @@ async def leaderboard_tracker_query_account(
                 "code": 1, "msg": "采集数据失败，请检查网络连接",
             })
 
+        from webapp.services.account_activity_roi import (
+            apply_roi_snapshot_to_metrics,
+            sync_and_calculate_wallet_activity_rois,
+        )
+
+        roi_sync = sync_and_calculate_wallet_activity_rois(db, wallet)
+        entry = apply_roi_snapshot_to_metrics(entry, roi_sync.get("roi"))
+
         # 3. 写入数据库
         db.insert_leaderboard_trackers([entry])
         _update_local_pnl_and_score(db, wallet, entry)
@@ -1636,10 +1730,14 @@ async def leaderboard_tracker_query_account(
         today = beijing_today()
         record = db.get_leaderboard_tracker(wallet, today)
         if record:
+            record = apply_roi_snapshot_to_metrics(
+                record,
+                db.get_leaderboard_user_roi_snapshot(wallet, today),
+            )
             return {"code": 0, "data": _fmt_leaderboard_record(record), "source": "api"}
         # 兜底返回 entry
         entry["data_date"] = today
-        return {"code": 0, "data": entry, "source": "api"}
+        return {"code": 0, "data": _fmt_leaderboard_record(entry), "source": "api"}
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})

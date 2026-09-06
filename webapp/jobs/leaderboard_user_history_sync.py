@@ -420,14 +420,24 @@ def _sync_wallet_locked(
         raise RuntimeError("activity 聚合初始迁移尚未完成，历史同步暂不可用")
 
     activity_state = db.get_leaderboard_user_activity_sync_state(wallet)
+    hourly_state = db.get_leaderboard_user_activity_hourly_sync_state(wallet)
+    hourly_initialized = bool(
+        int(hourly_state.get("checked_through_timestamp") or 0)
+        or hourly_state.get("last_success_at")
+        or hourly_state.get("backfill_complete")
+    )
     result["activity_history_truncated"] = not bool(activity_state["backfill_complete"])
     try:
         earliest_timestamp = 0
         checked_through = int(activity_state.get("checked_through_timestamp") or 0)
-        if checked_through:
+        hourly_checked_through = int(hourly_state.get("checked_through_timestamp") or 0)
+        sync_cursors = [
+            value for value in (checked_through, hourly_checked_through) if value > 0
+        ]
+        if sync_cursors:
             earliest_timestamp = max(
                 1,
-                checked_through - INCREMENTAL_OVERLAP_SECONDS,
+                min(sync_cursors) - INCREMENTAL_OVERLAP_SECONDS,
             )
         activity_rows, activity_limited = fetch_recent_activity(
             api,
@@ -448,6 +458,18 @@ def _sync_wallet_locked(
             backfill_before = 0
             backfill_complete = True
 
+        initialize_hourly_from_same_rows = not hourly_initialized and not checked_through
+        hourly_complete = (
+            not activity_limited
+            if initialize_hourly_from_same_rows
+            else bool(hourly_state.get("backfill_complete"))
+        )
+        hourly_backfill_before = (
+            max(0, min(fetched_timestamps) - 1)
+            if initialize_hourly_from_same_rows and activity_limited and fetched_timestamps
+            else int(hourly_state.get("backfill_before_timestamp") or 0)
+        )
+
         activity_result = db.upsert_leaderboard_user_activity(
             wallet,
             activity_records,
@@ -457,48 +479,61 @@ def _sync_wallet_locked(
             checked_through_timestamp=now_timestamp,
             backfill_before_timestamp=backfill_before,
             backfill_complete=backfill_complete,
+            write_hourly=hourly_initialized or initialize_hourly_from_same_rows,
+            hourly_checked_through_timestamp=now_timestamp,
+            hourly_backfill_before_timestamp=hourly_backfill_before,
+            hourly_backfill_complete=hourly_complete,
+            hourly_history_truncated=(
+                activity_limited
+                if initialize_hourly_from_same_rows
+                else bool(hourly_state.get("history_truncated"))
+            ),
         )
 
-        if not backfill_complete and backfill_before > 0:
-            backfill_rows, backfill_limited = fetch_activity_before(
+        if not hourly_initialized and not initialize_hourly_from_same_rows:
+            hourly_rows, hourly_limited = fetch_recent_activity(
                 api,
                 wallet,
-                backfill_before,
                 activity_limit,
+                now_timestamp=now_timestamp,
+                earliest_timestamp=0,
             )
-            backfill_records = _dedupe_records([
-                normalize_activity(row) for row in backfill_rows
+            hourly_records = _dedupe_records([
+                normalize_activity(row) for row in hourly_rows
             ])
-            backfill_timestamps = [
+            hourly_timestamps = [
                 int(record.get("timestamp") or 0)
-                for record in backfill_records
+                for record in hourly_records
                 if int(record.get("timestamp") or 0) > 0
             ]
-            next_backfill_before = (
-                max(0, min(backfill_timestamps) - 1)
-                if backfill_limited and backfill_timestamps
-                else 0
-            )
-            backfill_result = db.upsert_leaderboard_user_activity(
+            hourly_result = db.upsert_leaderboard_user_activity_hourly(
                 wallet,
-                backfill_records,
-                max_records=activity_limit,
-                history_truncated=bool(activity_state["history_truncated"] or backfill_limited),
-                storage_mode=activity_storage_mode(),
-                backfill_before_timestamp=next_backfill_before,
-                backfill_complete=not backfill_limited,
+                hourly_records,
+                checked_through_timestamp=now_timestamp,
+                backfill_before_timestamp=(
+                    max(0, min(hourly_timestamps) - 1)
+                    if hourly_limited and hourly_timestamps else 0
+                ),
+                backfill_complete=not hourly_limited,
+                history_truncated=hourly_limited,
             )
-            activity_result["received"] += int(backfill_result.get("received") or 0)
-            activity_result["inserted"] += int(backfill_result.get("inserted") or 0)
-            activity_result["stored"] = int(backfill_result.get("stored") or 0)
-            activity_result["aggregate_positions"] = int(
-                backfill_result.get("aggregate_positions") or 0
-            )
-            backfill_complete = not backfill_limited
+            activity_result["hourly_inserted"] = int(hourly_result.get("inserted") or 0)
+            activity_result["hourly_stored"] = int(hourly_result.get("stored") or 0)
+            activity_result["hourly_history_truncated"] = bool(hourly_limited)
+        else:
+            activity_result["hourly_history_truncated"] = not hourly_complete
 
         result["activity"] = activity_result
         result["activity_history_truncated"] = not backfill_complete
         result["activity_history_complete"] = backfill_complete
+        refreshed_hourly_state = db.get_leaderboard_user_activity_hourly_sync_state(wallet)
+        result["roi_history_truncated"] = bool(
+            refreshed_hourly_state.get("history_truncated")
+        )
+        result["roi_history_complete"] = bool(
+            refreshed_hourly_state.get("backfill_complete")
+            and not refreshed_hourly_state.get("history_truncated")
+        )
     except Exception as exc:
         result["errors"].append(f"交易记录: {exc}")
 
@@ -522,6 +557,19 @@ def _sync_wallet_locked(
         result["closed_history_truncated"] = bool(result["closed_positions"]["history_truncated"])
     except Exception as exc:
         result["errors"].append(f"结束持仓: {exc}")
+
+    if not any(str(error).startswith("交易记录:") for error in result["errors"]):
+        try:
+            from webapp.services.account_activity_roi import calculate_wallet_activity_rois
+
+            result["roi"] = calculate_wallet_activity_rois(
+                db,
+                wallet,
+                as_of_timestamp=now_timestamp,
+                save_snapshot=True,
+            )
+        except Exception as exc:
+            result["errors"].append(f"ROI 快照: {exc}")
 
     return result
 
@@ -585,6 +633,7 @@ def sync_leaderboard_user_histories(
     })
 
     activity_truncated_wallets = set()
+    roi_truncated_wallets = set()
     closed_truncated_wallets = set()
     failed_wallets = set()
     activity_inserted = 0
@@ -623,13 +672,16 @@ def sync_leaderboard_user_histories(
             closed_inserted += int(closed_result.get("inserted") or 0)
             if wallet_result.get("activity_history_truncated"):
                 activity_truncated_wallets.add(wallet)
+            if wallet_result.get("roi_history_truncated"):
+                roi_truncated_wallets.add(wallet)
             if wallet_result.get("closed_history_truncated"):
                 closed_truncated_wallets.add(wallet)
             if wallet_result["errors"]:
                 failed_wallets.add(wallet)
                 errors.append({"wallet": wallet, "errors": wallet_result["errors"]})
 
-    oversized_wallets = activity_truncated_wallets | closed_truncated_wallets
+    activity_or_roi_truncated_wallets = activity_truncated_wallets | roi_truncated_wallets
+    oversized_wallets = activity_or_roi_truncated_wallets | closed_truncated_wallets
     result = {
         "status": "ok" if not failed_wallets else "warning",
         "total_users": len(target_wallets),
@@ -637,8 +689,10 @@ def sync_leaderboard_user_histories(
         "failed_users": len(failed_wallets),
         "activity_inserted": activity_inserted,
         "closed_positions_inserted": closed_inserted,
-        "activity_over_limit_users": len(activity_truncated_wallets),
-        "activity_backfill_pending_users": len(activity_truncated_wallets),
+        "activity_over_limit_users": len(activity_or_roi_truncated_wallets),
+        "activity_backfill_pending_users": len(activity_or_roi_truncated_wallets),
+        "activity_history_incomplete_users": len(activity_or_roi_truncated_wallets),
+        "roi_history_over_limit_users": len(roi_truncated_wallets),
         "closed_positions_over_limit_users": len(closed_truncated_wallets),
         "any_history_over_limit_users": len(oversized_wallets),
         "workers": worker_count,
@@ -648,7 +702,7 @@ def sync_leaderboard_user_histories(
     print(
         "[排行榜用户历史同步] 完成: "
         f"用户 {result['total_users']}，成功 {result['synced_users']}，失败 {result['failed_users']}；"
-        f"activity 历史仍在回填 {result['activity_backfill_pending_users']} 人，"
+        f"activity 历史不完整 {result['activity_history_incomplete_users']} 人，"
         f"结束持仓超 2 万 {result['closed_positions_over_limit_users']} 人，"
         f"任一项未完整 {result['any_history_over_limit_users']} 人。"
     )

@@ -21,6 +21,7 @@ from scripts.collect_leaderboard import (
 from src.utils.database import Database
 from src.utils.external_apis import DATA_CLOSED_POSITIONS_API
 from webapp.services.account_pnl import get_cached_account_pnl
+from webapp.services.account_activity_roi import apply_roi_snapshot_to_metrics
 
 router = APIRouter(tags=["account_score"])
 
@@ -162,9 +163,13 @@ def _fetch_closed_positions_count(wallet: str) -> Optional[int]:
     return None
 
 
-def _fetch_followed_position_history(wallet: str, limit: int = 30) -> List[Dict[str, Any]]:
-    db = Database()
-    conn = db._get_conn()
+def _fetch_followed_position_history(
+    wallet: str,
+    limit: int = 30,
+    db: Optional[Database] = None,
+) -> List[Dict[str, Any]]:
+    database = db or Database()
+    conn = database._get_conn()
     try:
         rows = conn.execute(
             """
@@ -184,26 +189,16 @@ def _fetch_followed_position_history(wallet: str, limit: int = 30) -> List[Dict[
         conn.close()
 
 
-def _fetch_tracker_roi_history(wallet: str, limit: int = 30) -> List[Dict[str, Any]]:
-    db = Database()
-    conn = db._get_conn()
+def _fetch_tracker_roi_history(
+    wallet: str,
+    limit: int = 30,
+    db: Optional[Database] = None,
+) -> List[Dict[str, Any]]:
     try:
-        rows = conn.execute(
-            """
-            SELECT day_roi, week_roi, month_roi, all_roi, data_date
-            FROM leaderboard_trackers
-            WHERE proxy_wallet = ?
-            ORDER BY data_date DESC, id DESC
-            LIMIT ?
-            """,
-            (wallet.lower(), limit),
-        ).fetchall()
-        return [dict(r) for r in rows]
+        return (db or Database()).list_leaderboard_user_roi_snapshots(wallet, limit=limit)
     except Exception as exc:
-        print(f"Fetch tracker ROI history failed: {wallet} {exc}")
+        print(f"Fetch ROI snapshot history failed: {wallet} {exc}")
         return []
-    finally:
-        conn.close()
 
 
 def _volatility(values: List[float]) -> Optional[float]:
@@ -222,6 +217,11 @@ def _extract_roi_history_values(history: List[Dict[str, Any]]) -> List[float]:
     rows.sort(key=lambda row: str(row.get("data_date") or row.get("created_at") or ""))
     values = []
     for row in rows:
+        if (
+            ("all_complete" in row or "all_calculable" in row)
+            and not (row.get("all_complete") and row.get("all_calculable"))
+        ):
+            continue
         raw = row.get("all_roi")
         if raw is None or raw == "":
             continue
@@ -335,10 +335,8 @@ def _merge_period_metrics(base: Dict[str, Any], wallet: str, fetch_missing: bool
             continue
         vol = _to_float(item.get("vol"))
         pnl = _to_float(item.get("pnl"))
-        roi = pnl / vol if vol else 0.0
         merged[fields[0]] = vol
         merged[fields[1]] = pnl
-        merged[fields[2]] = roi
         merged["user_name"] = item.get("userName") or merged.get("user_name", "")
         merged["profile_image"] = item.get("profileImage") or merged.get("profile_image", "")
     return merged
@@ -356,13 +354,18 @@ def _attach_local_pnl_metrics(metrics: Dict[str, Any], wallet: str, db: Optional
 
 def _build_metrics(wallet: str,
                    base_metrics: Optional[Dict[str, Any]] = None,
-                   fetch_missing: bool = True) -> Dict[str, Any]:
-    db = Database()
-    cached = db.get_leaderboard_tracker(wallet) or {}
+                   fetch_missing: bool = True,
+                   db: Optional[Database] = None) -> Dict[str, Any]:
+    database = db or Database()
+    cached = database.get_leaderboard_tracker(wallet) or {}
     metrics = dict(cached)
     if base_metrics:
         metrics.update({k: v for k, v in base_metrics.items() if v is not None})
     metrics = _merge_period_metrics(metrics, wallet, fetch_missing=fetch_missing)
+    metrics = apply_roi_snapshot_to_metrics(
+        metrics,
+        database.get_leaderboard_user_roi_snapshot(wallet),
+    )
 
     if fetch_missing and (
         _to_int(metrics.get("total_predictions")) <= 0
@@ -414,9 +417,9 @@ def _build_metrics(wallet: str,
         if closed_count is not None:
             metrics["closed_positions"] = closed_count
 
-    metrics["position_value_history"] = _fetch_followed_position_history(wallet)
-    metrics["roi_history"] = _fetch_tracker_roi_history(wallet)
-    _attach_local_pnl_metrics(metrics, wallet, db)
+    metrics["position_value_history"] = _fetch_followed_position_history(wallet, db=database)
+    metrics["roi_history"] = _fetch_tracker_roi_history(wallet, db=database)
+    _attach_local_pnl_metrics(metrics, wallet, database)
     metrics["created_events"] = None
     return metrics
 
@@ -427,6 +430,17 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
     week_roi = _to_float(metrics.get("week_roi"))
     month_roi = _to_float(metrics.get("month_roi"))
     all_roi = _to_float(metrics.get("all_roi"))
+    roi_available = {
+        period: (
+            bool(
+                metrics.get(f"{period}_roi_complete")
+                and metrics.get(f"{period}_roi_calculable")
+            )
+            if f"{period}_roi_complete" in metrics
+            else metrics.get(f"{period}_roi") not in (None, "")
+        )
+        for period in ("day", "week", "month", "all")
+    }
     total_profit = _to_float(metrics.get("total_profit") or metrics.get("all_pnl"))
     max_profit = _to_float(metrics.get("max_profit"))
     total_predictions = _to_int(metrics.get("total_predictions"))
@@ -441,12 +455,19 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
     roi_history = metrics.get("roi_history") or []
     roi_values = []
     for row in roi_history:
-        roi_values.extend([
-            _to_float(row.get("day_roi")),
-            _to_float(row.get("week_roi")),
-            _to_float(row.get("month_roi")),
-            _to_float(row.get("all_roi")),
-        ])
+        for period in ("day", "week", "month", "all"):
+            raw_roi = row.get(f"{period}_roi")
+            if raw_roi in (None, ""):
+                continue
+            if (
+                (f"{period}_complete" in row or f"{period}_calculable" in row)
+                and not (
+                    row.get(f"{period}_complete")
+                    and row.get(f"{period}_calculable")
+                )
+            ):
+                continue
+            roi_values.append(_to_float(raw_roi))
     roi_volatility = _volatility(roi_values)
 
     position_history = metrics.get("position_value_history") or []
@@ -477,10 +498,10 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
     )
 
     metric_defs = [
-        ("lifetime_roi", "生命周期ROI", lifetime_score, 18, all_roi != 0),
-        ("month_roi", "月ROI", _linear_score(month_roi, -0.15, 0.35), 12, month_roi != 0),
-        ("week_roi", "周ROI", _linear_score(week_roi, -0.12, 0.28), 10, week_roi != 0),
-        ("day_roi", "日ROI", _linear_score(day_roi, -0.10, 0.20), 5, day_roi != 0),
+        ("lifetime_roi", "生命周期ROI", lifetime_score, 18, roi_available["all"]),
+        ("month_roi", "月ROI", _linear_score(month_roi, -0.15, 0.35), 12, roi_available["month"]),
+        ("week_roi", "周ROI", _linear_score(week_roi, -0.12, 0.28), 10, roi_available["week"]),
+        ("day_roi", "日ROI", _linear_score(day_roi, -0.10, 0.20), 5, roi_available["day"]),
         ("active_positions", "生效持仓控制", _active_positions_score(active_positions), 6, active_positions > 0),
         ("closed_positions", "已结束持仓", _linear_score(_to_float(closed_positions), 0, 40), 5, closed_positions is not None),
         ("position_value", "持仓价值", _log_score(position_value, 50000), 8, position_value > 0),
@@ -518,7 +539,10 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
     penalty = _max_profit_dependency_penalty(max_profit, total_profit)
     expert_score = _clamp(base_score - _to_float(penalty.get("deduction")))
     negative_lifetime_exception = (
-        all_roi < 0
+        roi_available["all"]
+        and roi_available["month"]
+        and roi_available["week"]
+        and all_roi < 0
         and month_roi >= 0.5
         and week_roi >= 0.3
         and volatility_stability_score is not None
@@ -526,7 +550,7 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
         and roi_trend_score is not None
         and roi_trend_score >= 70
     )
-    if all_roi < 0:
+    if roi_available["all"] and all_roi < 0:
         # 长期亏损默认只保留很低的观察分；近期表现和稳定趋势同时成立时放宽，
         # 但仍限制上限，避免短期反弹掩盖生命周期亏损。
         expert_score = min(expert_score, 45.0 if negative_lifetime_exception else 15.0)
@@ -549,7 +573,7 @@ def calculate_account_score(metrics: Dict[str, Any]) -> Dict[str, Any]:
                 "生命周期ROI为负，但近期ROI、趋势和波动稳定性较好，保留有限观察分"
                 if negative_lifetime_exception
                 else "生命周期ROI为负，持续盈利能力不足，评分设置低上限"
-                if all_roi < 0
+                if roi_available["all"] and all_roi < 0
                 else ""
             ),
         },
@@ -582,22 +606,44 @@ def account_score_realtime(wallet: str = Query(..., min_length=4)):
 def score_wallet(wallet: str) -> Dict[str, Any]:
     """实时计算并保存单个钱包评分。"""
     wallet = (wallet or "").strip().lower()
-    metrics = _build_metrics(wallet, fetch_missing=True)
-    return score_wallet_from_metrics(wallet, metrics)
+    db = Database()
+    metrics = _build_metrics(wallet, fetch_missing=True, db=db)
+    return score_wallet_from_metrics(wallet, metrics, db=db)
 
 
-def score_wallet_from_metrics(wallet: str, metrics: Dict[str, Any]) -> Dict[str, Any]:
+def score_wallet_from_metrics(
+    wallet: str,
+    metrics: Dict[str, Any],
+    *,
+    db: Optional[Database] = None,
+) -> Dict[str, Any]:
     """使用本地已有指标计算并保存评分，不额外拉取排行榜/持仓/活动接口。"""
     wallet = (wallet or "").strip().lower()
-    metrics = _build_metrics(wallet, base_metrics=metrics, fetch_missing=False)
+    database = db or Database()
+    metrics = _build_metrics(
+        wallet,
+        base_metrics=metrics,
+        fetch_missing=False,
+        db=database,
+    )
     score = calculate_account_score(metrics)
     response_metrics = {
         "wallet": wallet,
         "user_name": metrics.get("user_name") or "",
-        "day_roi": _to_float(metrics.get("day_roi")),
-        "week_roi": _to_float(metrics.get("week_roi")),
-        "month_roi": _to_float(metrics.get("month_roi")),
-        "all_roi": _to_float(metrics.get("all_roi")),
+        "day_roi": metrics.get("day_roi"),
+        "week_roi": metrics.get("week_roi"),
+        "month_roi": metrics.get("month_roi"),
+        "all_roi": metrics.get("all_roi"),
+        "day_roi_complete": bool(metrics.get("day_roi_complete")),
+        "week_roi_complete": bool(metrics.get("week_roi_complete")),
+        "month_roi_complete": bool(metrics.get("month_roi_complete")),
+        "all_roi_complete": bool(metrics.get("all_roi_complete")),
+        "day_roi_calculable": bool(metrics.get("day_roi_calculable")),
+        "week_roi_calculable": bool(metrics.get("week_roi_calculable")),
+        "month_roi_calculable": bool(metrics.get("month_roi_calculable")),
+        "all_roi_calculable": bool(metrics.get("all_roi_calculable")),
+        "roi_data_source": metrics.get("roi_data_source"),
+        "roi_as_of": metrics.get("roi_as_of"),
         "active_positions": _to_int(metrics.get("active_positions")),
         "closed_positions": metrics.get("closed_positions"),
         "position_value": _to_float(metrics.get("position_value")),
@@ -618,7 +664,7 @@ def score_wallet_from_metrics(wallet: str, metrics: Dict[str, Any]) -> Dict[str,
         "score": score,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
-    Database().upsert_account_score({
+    database.upsert_account_score({
         "proxy_wallet": wallet,
         "metrics": response_metrics,
         "score": score,
@@ -632,17 +678,14 @@ def account_score_detail(wallet: str = Query(..., min_length=4)):
     wallet = (wallet or "").strip().lower()
     if not wallet.startswith("0x"):
         return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址不正确"})
-    record = Database().get_account_score(wallet)
+    db = Database()
+    record = db.get_account_score(wallet)
     if not record:
         return JSONResponse(status_code=404, content={"code": 1, "msg": "暂无评分，请先点击评分"})
+    refreshed = score_wallet_from_metrics(wallet, record.get("metrics") or {}, db=db)
     return {
         "code": 0,
-        "data": {
-            "wallet": wallet,
-            "metrics": record.get("metrics") or {},
-            "score": record.get("score") or {},
-            "generated_at": record.get("generated_at") or "",
-        },
+        "data": refreshed,
     }
 
 
@@ -662,11 +705,16 @@ def account_score_batch(payload: Dict[str, Any] = Body(...)):
     if len(wallets) > 500:
         return JSONResponse(status_code=400, content={"code": 1, "msg": "单次最多批量评分 500 个账号"})
 
+    db = Database()
     results = []
     errors = []
     for wallet in wallets:
         try:
-            results.append(score_wallet(wallet))
+            saved = db.get_account_score(wallet) or {}
+            metrics = dict(saved.get("metrics") or {})
+            tracker = db.get_leaderboard_tracker(wallet) or {}
+            metrics.update({key: value for key, value in tracker.items() if value is not None})
+            results.append(score_wallet_from_metrics(wallet, metrics, db=db))
         except Exception as exc:
             print(f"Batch score failed: {wallet} {exc}")
             errors.append({"wallet": wallet, "msg": str(exc)})
