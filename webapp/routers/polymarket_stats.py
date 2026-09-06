@@ -375,6 +375,125 @@ def aggregate(
     return rows, stats
 
 
+def aggregate_activity_summaries(
+    activity_aggregates: Iterable[dict[str, Any]],
+    rebate_summary: dict[str, Any],
+    unmatched_redeems: Iterable[dict[str, Any]],
+    positions: Iterable[dict[str, Any]],
+    closed_positions: Iterable[dict[str, Any]],
+) -> tuple[list[Bet], dict[str, Any]]:
+    """使用本地仓位级 activity 聚合生成与逐条 activity 相同口径的统计。"""
+    aggregate_rows = list(activity_aggregates)
+    bets: dict[str, Bet] = {}
+
+    for row in aggregate_rows:
+        buy_fills = int(row.get("buyFills") or 0)
+        if buy_fills <= 0:
+            continue
+        key = str(row.get("positionKey") or bet_key(row))
+        bets[key] = Bet(
+            key=key,
+            condition_id=str(row.get("conditionId") or ""),
+            asset=str(row.get("asset") or ""),
+            title=str(row.get("title") or ""),
+            outcome=str(row.get("outcome") or ""),
+            buy_fills=buy_fills,
+            buy_shares=decimal(row.get("buyShares")),
+            invested=decimal(row.get("investedUsdc")),
+        )
+
+    for row in aggregate_rows:
+        sell_fills = int(row.get("sellFills") or 0)
+        if sell_fills <= 0:
+            continue
+        bet = matching_bet(bets, row)
+        if bet:
+            bet.sell_fills += sell_fills
+            bet.sell_shares += decimal(row.get("sellShares"))
+            bet.sold_for += decimal(row.get("soldUsdc"))
+
+    for row in aggregate_rows:
+        redeem_count = int(row.get("redeemCount") or 0)
+        if redeem_count <= 0:
+            continue
+        bet = matching_bet(bets, row)
+        if bet:
+            bet.redeemed_for += decimal(row.get("redeemedUsdc"))
+            bet.settled = True
+            bet.settled_at = max(
+                bet.settled_at,
+                int(row.get("latestRedeemTimestamp") or 0),
+            )
+
+    unmatched_count = 0
+    estimated_redeem_profit = ZERO
+    for row_index, row in enumerate(unmatched_redeems):
+        bet = matching_bet(bets, row)
+        if bet:
+            bet.redeemed_for += decimal(row.get("usdcSize"))
+            bet.settled = True
+            bet.settled_at = max(bet.settled_at, row_timestamp(row))
+            continue
+        unmatched_count += 1
+        estimated_profit = decimal(row.get("usdcSize")) / Decimal("2")
+        estimated_redeem_profit += estimated_profit
+        key = f"estimated-redeem:{row.get('recordKey') or row_index}:{bet_key(row)}"
+        bets[key] = Bet(
+            key=key,
+            condition_id=str(row.get("conditionId") or ""),
+            asset=str(row.get("asset") or ""),
+            title=str(row.get("title") or "未匹配 REDEEM"),
+            outcome=str(row.get("outcome") or ""),
+            settled=True,
+            settled_at=row_timestamp(row),
+            estimated_profit=estimated_profit,
+            estimated=True,
+        )
+
+    for row in closed_positions:
+        bet = matching_bet(bets, row)
+        if bet:
+            bet.settled = True
+            bet.settled_at = max(bet.settled_at, row_timestamp(row))
+
+    for row in positions:
+        bet = matching_bet(bets, row)
+        if not bet:
+            continue
+        bet.current_value = decimal(row.get("currentValue"))
+        if bool(row.get("redeemable")):
+            bet.settled = True
+
+    rows = sorted(bets.values(), key=lambda bet: (bet.title, bet.outcome))
+    rebates = (
+        decimal(rebate_summary.get("makerRebateUsdc"))
+        + decimal(rebate_summary.get("takerRebateUsdc"))
+    )
+    invested = sum((bet.invested for bet in rows), ZERO)
+    returned = sum((bet.returned for bet in rows), ZERO)
+    current_value = sum((bet.current_value for bet in rows), ZERO)
+    pnl = returned + current_value - invested + estimated_redeem_profit
+    stats: dict[str, Any] = {
+        "bets": len(rows),
+        "trade_fills": sum(int(row.get("tradeFills") or 0) for row in aggregate_rows),
+        "buy_fills": sum(bet.buy_fills for bet in rows),
+        "sell_fills": sum(bet.sell_fills for bet in rows),
+        "wins": sum(bet.result == "盈利" for bet in rows),
+        "losses": sum(bet.result == "亏损" for bet in rows),
+        "flats": sum(bet.result == "持平" for bet in rows),
+        "open": sum(bet.result == "未结算" for bet in rows),
+        "invested": invested,
+        "returned": returned,
+        "current_value": current_value,
+        "pnl": pnl,
+        "rebates": rebates,
+        "pnl_with_rebates": pnl + rebates,
+        "unmatched_redeems": unmatched_count,
+        "estimated_redeem_profit": estimated_redeem_profit,
+    }
+    return rows, stats
+
+
 def calculate_recent_rois(
     bets: Iterable[Bet],
     now_timestamp: int | None = None,
@@ -438,6 +557,8 @@ def build_summary(
     profits = sorted((bet for bet in bets if bet.pnl > ZERO), key=lambda bet: bet.pnl, reverse=True)
     losses = sorted((bet for bet in bets if bet.pnl < ZERO), key=lambda bet: bet.pnl)
     return {
+        "data_source": str(stats.get("data_source") or "activity_raw"),
+        "history_complete": bool(stats.get("activity_history_complete")),
         "total_predictions": int(stats["bets"]),
         "total_volume": float(invested),
         "net_profit": float(pnl),
@@ -550,7 +671,19 @@ def fetch_wallet(api: DataApi, wallet: str) -> tuple[list[dict[str, Any]], ...]:
         page_size=500,
         offset_cap=5000,
     )
-    positions = api.paged(
+    positions = fetch_positions(api, wallet)
+    closed = api.paged(
+        "/closed-positions",
+        {"user": wallet, "sortBy": "TIMESTAMP", "sortDirection": "ASC"},
+        page_size=50,
+        offset_cap=100000,
+    )
+    return activity, positions, closed
+
+
+def fetch_positions(api: DataApi, wallet: str) -> list[dict[str, Any]]:
+    """只获取当前持仓，供本地历史统计补充未结算持仓现值。"""
+    return api.paged(
         "/positions",
         {
             "user": wallet,
@@ -562,13 +695,6 @@ def fetch_wallet(api: DataApi, wallet: str) -> tuple[list[dict[str, Any]], ...]:
         page_size=500,
         offset_cap=10000,
     )
-    closed = api.paged(
-        "/closed-positions",
-        {"user": wallet, "sortBy": "TIMESTAMP", "sortDirection": "ASC"},
-        page_size=50,
-        offset_cap=100000,
-    )
-    return activity, positions, closed
 
 
 def user_name_from_rows(*row_groups: Iterable[dict[str, Any]]) -> str:
@@ -586,6 +712,59 @@ def user_name_from_rows(*row_groups: Iterable[dict[str, Any]]) -> str:
     return ""
 
 
+def analyze_wallet_from_data(
+    wallet: str,
+    activity: Iterable[dict[str, Any]],
+    positions: Iterable[dict[str, Any]],
+    closed_positions: Iterable[dict[str, Any]],
+    now_timestamp: int | None = None,
+    *,
+    started_at: float | None = None,
+) -> tuple[list[Bet], dict[str, Any], dict[str, Any]]:
+    """使用已经准备好的数据执行统一统计逻辑。"""
+    started_at = time.perf_counter() if started_at is None else started_at
+    activity_rows = list(activity)
+    position_rows = list(positions)
+    closed_rows = list(closed_positions)
+    bets, stats = aggregate(activity_rows, position_rows, closed_rows)
+    stats["user_name"] = user_name_from_rows(activity_rows, position_rows, closed_rows)
+    stats["user_id"] = wallet
+    stats["data_source"] = "activity_raw"
+    stats["activity_history_complete"] = True
+    recent_rois = calculate_recent_rois(bets, now_timestamp)
+    stats["elapsed_seconds"] = time.perf_counter() - started_at
+    return bets, stats, recent_rois
+
+
+def analyze_wallet_from_aggregates(
+    wallet: str,
+    aggregate_bundle: dict[str, Any],
+    positions: Iterable[dict[str, Any]],
+    closed_positions: Iterable[dict[str, Any]],
+    now_timestamp: int | None = None,
+    *,
+    started_at: float | None = None,
+) -> tuple[list[Bet], dict[str, Any], dict[str, Any]]:
+    """使用本地 activity 聚合执行单账号统计，不读取原始 activity 表。"""
+    started_at = time.perf_counter() if started_at is None else started_at
+    position_rows = list(positions)
+    closed_rows = list(closed_positions)
+    bets, stats = aggregate_activity_summaries(
+        aggregate_bundle.get("positions") or [],
+        aggregate_bundle.get("rebates") or {},
+        aggregate_bundle.get("unmatched_redeems") or [],
+        position_rows,
+        closed_rows,
+    )
+    stats["user_name"] = user_name_from_rows(position_rows, closed_rows)
+    stats["user_id"] = wallet
+    stats["data_source"] = "activity_aggregate"
+    stats["activity_history_complete"] = bool(aggregate_bundle.get("history_complete"))
+    recent_rois = calculate_recent_rois(bets, now_timestamp)
+    stats["elapsed_seconds"] = time.perf_counter() - started_at
+    return bets, stats, recent_rois
+
+
 def analyze_wallet(
     wallet: str,
     api: DataApi | None = None,
@@ -596,12 +775,14 @@ def analyze_wallet(
         proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
         api = DataApi(DEFAULT_BASE_URL, proxy)
     activity, positions, closed = fetch_wallet(api, wallet)
-    bets, stats = aggregate(activity, positions, closed)
-    stats["user_name"] = user_name_from_rows(activity, positions, closed)
-    stats["user_id"] = wallet
-    recent_rois = calculate_recent_rois(bets, now_timestamp)
-    stats["elapsed_seconds"] = time.perf_counter() - started_at
-    return bets, stats, recent_rois
+    return analyze_wallet_from_data(
+        wallet,
+        activity,
+        positions,
+        closed,
+        now_timestamp,
+        started_at=started_at,
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:

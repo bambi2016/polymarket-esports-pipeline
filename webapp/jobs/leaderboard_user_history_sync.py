@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import os
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -20,6 +23,20 @@ CLOSED_POSITION_OFFSET_CAP = 100000
 ACTIVITY_WINDOW_SECONDS = 30 * 24 * 60 * 60
 INCREMENTAL_OVERLAP_SECONDS = 24 * 60 * 60
 REQUEST_TIMEOUT_SECONDS = 30
+HISTORY_SYNC_WORKERS = 10
+_WORKER_LOCAL = threading.local()
+_WALLET_LOCKS: Dict[str, threading.Lock] = {}
+_WALLET_LOCKS_GUARD = threading.Lock()
+
+
+def activity_storage_mode() -> str:
+    mode = os.getenv("POLYMARKET_ACTIVITY_STORAGE_MODE", "aggregate_only").strip().lower()
+    return mode if mode in {"dual_write", "aggregate_only"} else "aggregate_only"
+
+
+def _wallet_lock(wallet: str) -> threading.Lock:
+    with _WALLET_LOCKS_GUARD:
+        return _WALLET_LOCKS.setdefault(wallet, threading.Lock())
 
 
 def _number(value: Any) -> float:
@@ -306,6 +323,26 @@ def fetch_recent_activity(
     return rows[:max_records], False
 
 
+def fetch_activity_before(
+    api: PolymarketHistoryApi,
+    wallet: str,
+    end_timestamp: int,
+    max_records: int,
+) -> Tuple[List[Dict[str, Any]], bool]:
+    """读取历史回填游标之前的一批 activity，返回值按时间倒序。"""
+    if end_timestamp <= 0:
+        return [], False
+    target = max(1, int(max_records)) + 1
+    rows, limited = _fetch_activity_range(
+        api,
+        wallet,
+        1,
+        int(end_timestamp),
+        target,
+    )
+    return rows[:max_records], bool(limited or len(rows) > max_records)
+
+
 def fetch_recent_closed_positions(
     api: PolymarketHistoryApi,
     db,
@@ -356,16 +393,41 @@ def _sync_wallet(
     closed_position_limit: int,
     now_timestamp: Optional[int],
 ) -> Dict[str, Any]:
-    result: Dict[str, Any] = {"wallet": wallet, "errors": []}
+    with _wallet_lock(wallet):
+        return _sync_wallet_locked(
+            db,
+            api,
+            wallet,
+            activity_limit=activity_limit,
+            closed_position_limit=closed_position_limit,
+            now_timestamp=now_timestamp,
+        )
 
-    activity_state = db.get_leaderboard_user_history_state(wallet, "activity")
-    result["activity_history_truncated"] = bool(activity_state["history_truncated"])
+
+def _sync_wallet_locked(
+    db,
+    api: PolymarketHistoryApi,
+    wallet: str,
+    *,
+    activity_limit: int,
+    closed_position_limit: int,
+    now_timestamp: Optional[int],
+) -> Dict[str, Any]:
+    result: Dict[str, Any] = {"wallet": wallet, "errors": []}
+    now_timestamp = int(time.time()) if now_timestamp is None else int(now_timestamp)
+    migration_state = db.get_leaderboard_user_activity_migration_state()
+    if not migration_state.get("completed"):
+        raise RuntimeError("activity 聚合初始迁移尚未完成，历史同步暂不可用")
+
+    activity_state = db.get_leaderboard_user_activity_sync_state(wallet)
+    result["activity_history_truncated"] = not bool(activity_state["backfill_complete"])
     try:
         earliest_timestamp = 0
-        if activity_state["record_count"] and activity_state["latest_timestamp"]:
+        checked_through = int(activity_state.get("checked_through_timestamp") or 0)
+        if checked_through:
             earliest_timestamp = max(
                 1,
-                activity_state["latest_timestamp"] - INCREMENTAL_OVERLAP_SECONDS,
+                checked_through - INCREMENTAL_OVERLAP_SECONDS,
             )
         activity_rows, activity_limited = fetch_recent_activity(
             api,
@@ -375,13 +437,68 @@ def _sync_wallet(
             earliest_timestamp=earliest_timestamp,
         )
         activity_records = _dedupe_records([normalize_activity(row) for row in activity_rows])
-        result["activity"] = db.upsert_leaderboard_user_activity(
+        fetched_timestamps = [int(record.get("timestamp") or 0) for record in activity_records]
+        if checked_through:
+            backfill_before = int(activity_state.get("backfill_before_timestamp") or 0)
+            backfill_complete = bool(activity_state.get("backfill_complete"))
+        elif activity_limited and fetched_timestamps:
+            backfill_before = max(0, min(fetched_timestamps) - 1)
+            backfill_complete = False
+        else:
+            backfill_before = 0
+            backfill_complete = True
+
+        activity_result = db.upsert_leaderboard_user_activity(
             wallet,
             activity_records,
             max_records=activity_limit,
             history_truncated=bool(activity_state["history_truncated"] or activity_limited),
+            storage_mode=activity_storage_mode(),
+            checked_through_timestamp=now_timestamp,
+            backfill_before_timestamp=backfill_before,
+            backfill_complete=backfill_complete,
         )
-        result["activity_history_truncated"] = bool(result["activity"]["history_truncated"])
+
+        if not backfill_complete and backfill_before > 0:
+            backfill_rows, backfill_limited = fetch_activity_before(
+                api,
+                wallet,
+                backfill_before,
+                activity_limit,
+            )
+            backfill_records = _dedupe_records([
+                normalize_activity(row) for row in backfill_rows
+            ])
+            backfill_timestamps = [
+                int(record.get("timestamp") or 0)
+                for record in backfill_records
+                if int(record.get("timestamp") or 0) > 0
+            ]
+            next_backfill_before = (
+                max(0, min(backfill_timestamps) - 1)
+                if backfill_limited and backfill_timestamps
+                else 0
+            )
+            backfill_result = db.upsert_leaderboard_user_activity(
+                wallet,
+                backfill_records,
+                max_records=activity_limit,
+                history_truncated=bool(activity_state["history_truncated"] or backfill_limited),
+                storage_mode=activity_storage_mode(),
+                backfill_before_timestamp=next_backfill_before,
+                backfill_complete=not backfill_limited,
+            )
+            activity_result["received"] += int(backfill_result.get("received") or 0)
+            activity_result["inserted"] += int(backfill_result.get("inserted") or 0)
+            activity_result["stored"] = int(backfill_result.get("stored") or 0)
+            activity_result["aggregate_positions"] = int(
+                backfill_result.get("aggregate_positions") or 0
+            )
+            backfill_complete = not backfill_limited
+
+        result["activity"] = activity_result
+        result["activity_history_truncated"] = not backfill_complete
+        result["activity_history_complete"] = backfill_complete
     except Exception as exc:
         result["errors"].append(f"交易记录: {exc}")
 
@@ -409,6 +526,33 @@ def _sync_wallet(
     return result
 
 
+def _sync_wallet_worker(
+    db,
+    api: Optional[PolymarketHistoryApi],
+    wallet: str,
+    *,
+    activity_limit: int,
+    closed_position_limit: int,
+    now_timestamp: Optional[int],
+) -> Dict[str, Any]:
+    """在线程中同步一个钱包；真实请求为每个线程使用独立 Session。"""
+    if api is not None:
+        worker_api = api
+    else:
+        worker_api = getattr(_WORKER_LOCAL, "api", None)
+        if worker_api is None:
+            worker_api = PolymarketHistoryApi()
+            _WORKER_LOCAL.api = worker_api
+    return _sync_wallet(
+        db,
+        worker_api,
+        wallet,
+        activity_limit=activity_limit,
+        closed_position_limit=closed_position_limit,
+        now_timestamp=now_timestamp,
+    )
+
+
 def sync_leaderboard_user_histories(
     *,
     db=None,
@@ -417,13 +561,23 @@ def sync_leaderboard_user_histories(
     activity_limit: int = ACTIVITY_RECORD_LIMIT,
     closed_position_limit: int = CLOSED_POSITION_RECORD_LIMIT,
     now_timestamp: Optional[int] = None,
+    workers: int = HISTORY_SYNC_WORKERS,
 ) -> Dict[str, Any]:
-    """同步排行榜全部去重用户，并汇总超限与失败用户数量。"""
+    """并发同步排行榜全部去重用户，并汇总超限与失败用户数量。"""
     from src.utils.database import Database
 
     started_at = time.perf_counter()
     db = db or Database()
-    api = api or PolymarketHistoryApi()
+    migration_state = db.get_leaderboard_user_activity_migration_state()
+    if not migration_state.get("completed"):
+        return {
+            "status": "paused",
+            "reason": "activity_aggregate_migration_pending",
+            "msg": "activity 聚合初始迁移尚未完成，历史同步暂不可用",
+            "migration": migration_state,
+            "workers": max(1, int(workers or HISTORY_SYNC_WORKERS)),
+            "elapsed_seconds": round(time.perf_counter() - started_at, 3),
+        }
     target_wallets = sorted({
         str(wallet or "").strip().lower()
         for wallet in (wallets if wallets is not None else db.get_leaderboard_tracker_wallets())
@@ -437,27 +591,43 @@ def sync_leaderboard_user_histories(
     closed_inserted = 0
     errors = []
 
-    for index, wallet in enumerate(target_wallets, start=1):
-        print(f"[排行榜用户历史同步] {index}/{len(target_wallets)} {wallet}")
-        wallet_result = _sync_wallet(
-            db,
-            api,
-            wallet,
-            activity_limit=activity_limit,
-            closed_position_limit=closed_position_limit,
-            now_timestamp=now_timestamp,
-        )
-        activity_result = wallet_result.get("activity") or {}
-        closed_result = wallet_result.get("closed_positions") or {}
-        activity_inserted += int(activity_result.get("inserted") or 0)
-        closed_inserted += int(closed_result.get("inserted") or 0)
-        if wallet_result.get("activity_history_truncated"):
-            activity_truncated_wallets.add(wallet)
-        if wallet_result.get("closed_history_truncated"):
-            closed_truncated_wallets.add(wallet)
-        if wallet_result["errors"]:
-            failed_wallets.add(wallet)
-            errors.append({"wallet": wallet, "errors": wallet_result["errors"]})
+    worker_count = max(1, int(workers or HISTORY_SYNC_WORKERS))
+    completed = 0
+    with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="leaderboard-history") as executor:
+        futures = {
+            executor.submit(
+                _sync_wallet_worker,
+                db,
+                api,
+                wallet,
+                activity_limit=activity_limit,
+                closed_position_limit=closed_position_limit,
+                now_timestamp=now_timestamp,
+            ): wallet
+            for wallet in target_wallets
+        }
+        for future in as_completed(futures):
+            wallet = futures[future]
+            completed += 1
+            try:
+                wallet_result = future.result()
+            except Exception as exc:
+                wallet_result = {
+                    "wallet": wallet,
+                    "errors": [f"用户同步异常: {exc}"],
+                }
+            print(f"[排行榜用户历史同步] {completed}/{len(target_wallets)} {wallet}")
+            activity_result = wallet_result.get("activity") or {}
+            closed_result = wallet_result.get("closed_positions") or {}
+            activity_inserted += int(activity_result.get("inserted") or 0)
+            closed_inserted += int(closed_result.get("inserted") or 0)
+            if wallet_result.get("activity_history_truncated"):
+                activity_truncated_wallets.add(wallet)
+            if wallet_result.get("closed_history_truncated"):
+                closed_truncated_wallets.add(wallet)
+            if wallet_result["errors"]:
+                failed_wallets.add(wallet)
+                errors.append({"wallet": wallet, "errors": wallet_result["errors"]})
 
     oversized_wallets = activity_truncated_wallets | closed_truncated_wallets
     result = {
@@ -468,16 +638,18 @@ def sync_leaderboard_user_histories(
         "activity_inserted": activity_inserted,
         "closed_positions_inserted": closed_inserted,
         "activity_over_limit_users": len(activity_truncated_wallets),
+        "activity_backfill_pending_users": len(activity_truncated_wallets),
         "closed_positions_over_limit_users": len(closed_truncated_wallets),
         "any_history_over_limit_users": len(oversized_wallets),
+        "workers": worker_count,
         "errors": errors[:100],
         "elapsed_seconds": round(time.perf_counter() - started_at, 3),
     }
     print(
         "[排行榜用户历史同步] 完成: "
         f"用户 {result['total_users']}，成功 {result['synced_users']}，失败 {result['failed_users']}；"
-        f"交易记录超 10 万 {result['activity_over_limit_users']} 人，"
+        f"activity 历史仍在回填 {result['activity_backfill_pending_users']} 人，"
         f"结束持仓超 2 万 {result['closed_positions_over_limit_users']} 人，"
-        f"任一超限 {result['any_history_over_limit_users']} 人。"
+        f"任一项未完整 {result['any_history_over_limit_users']} 人。"
     )
     return result

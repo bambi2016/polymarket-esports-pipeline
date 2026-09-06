@@ -66,7 +66,7 @@ class ScheduledTaskManager:
         self.register(ScheduledTask(
             id="leaderboard_user_history_sync",
             name="热门跟单账号历史数据同步",
-            description="每天 09:00 按钱包去重排行榜用户，将交易记录和结束持仓增量保存到本地；每个用户最多保留最近10万条交易和2万条结束持仓。",
+            description="每天 09:00 使用 10 个线程同步排行榜用户；activity 原始记录与仓位汇总临时双写，历史按游标持续回填，结束持仓最多保留2万条。",
             default_cron="0 9 * * *",
             enabled=True,
             runner=self._run_leaderboard_user_history_sync,

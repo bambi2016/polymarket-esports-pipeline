@@ -2,9 +2,42 @@
 import sqlite3
 import json
 from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 from pathlib import Path
 from .config import config as cfg
+
+
+_ACTIVITY_AMOUNT_SCALE = Decimal("1000000")
+_ACTIVITY_OVERLAP_SECONDS = 24 * 60 * 60
+
+
+def _activity_micros(value: Any) -> int:
+    try:
+        amount = Decimal(str(value or 0)) * _ACTIVITY_AMOUNT_SCALE
+        return int(amount.quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, TypeError, ValueError):
+        return 0
+
+
+def _activity_units(value: Any) -> float:
+    return float(Decimal(int(value or 0)) / _ACTIVITY_AMOUNT_SCALE)
+
+
+def _activity_position_key(record: Dict[str, Any]) -> str:
+    condition_id = str(record.get("condition_id") or record.get("conditionId") or "")
+    asset = str(record.get("asset") or "")
+    if asset:
+        return f"{condition_id}|{asset}"
+    outcome = str(
+        record.get("outcome")
+        or record.get("outcome_index")
+        or record.get("outcomeIndex")
+        or ""
+    )
+    if condition_id or outcome:
+        return f"{condition_id}|outcome:{outcome}"
+    return f"unknown:{record.get('record_key') or ''}"
 
 
 class Database:
@@ -18,7 +51,9 @@ class Database:
         self._init_tables()
 
     def _get_conn(self):
-        conn = sqlite3.connect(self.db_path)
+        # 多个历史同步 worker 会并行写入；延长锁等待，避免瞬时并发导致 database is locked。
+        conn = sqlite3.connect(self.db_path, timeout=60.0)
+        conn.execute("PRAGMA busy_timeout = 60000")
         conn.row_factory = sqlite3.Row
         return conn
 
@@ -411,6 +446,129 @@ class Database:
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_wallet_market
             ON leaderboard_user_activity(proxy_wallet, condition_id, asset)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_aggregates (
+                proxy_wallet TEXT NOT NULL,
+                position_key TEXT NOT NULL,
+                condition_id TEXT DEFAULT '',
+                asset TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                slug TEXT DEFAULT '',
+                event_slug TEXT DEFAULT '',
+                icon TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                outcome_index INTEGER,
+                trade_fill_count INTEGER DEFAULT 0,
+                buy_fill_count INTEGER DEFAULT 0,
+                sell_fill_count INTEGER DEFAULT 0,
+                buy_shares_micros INTEGER DEFAULT 0,
+                sell_shares_micros INTEGER DEFAULT 0,
+                invested_usdc_micros INTEGER DEFAULT 0,
+                sold_usdc_micros INTEGER DEFAULT 0,
+                redeemed_usdc_micros INTEGER DEFAULT 0,
+                redeem_count INTEGER DEFAULT 0,
+                fee_paid_usdc_micros INTEGER DEFAULT 0,
+                fee_unknown_fill_count INTEGER DEFAULT 0,
+                first_timestamp INTEGER DEFAULT 0,
+                last_timestamp INTEGER DEFAULT 0,
+                latest_redeem_timestamp INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY(proxy_wallet, position_key)
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_aggregate_wallet_time
+            ON leaderboard_user_activity_aggregates(proxy_wallet, last_timestamp DESC)
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_aggregate_match
+            ON leaderboard_user_activity_aggregates(proxy_wallet, condition_id, outcome)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_rebates (
+                proxy_wallet TEXT PRIMARY KEY,
+                maker_rebate_count INTEGER DEFAULT 0,
+                maker_rebate_usdc_micros INTEGER DEFAULT 0,
+                taker_rebate_count INTEGER DEFAULT 0,
+                taker_rebate_usdc_micros INTEGER DEFAULT 0,
+                last_timestamp INTEGER DEFAULT 0,
+                updated_at TEXT DEFAULT (datetime('now'))
+            ) WITHOUT ROWID
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_unmatched_redeems (
+                proxy_wallet TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                condition_id TEXT DEFAULT '',
+                asset TEXT DEFAULT '',
+                title TEXT DEFAULT '',
+                outcome TEXT DEFAULT '',
+                outcome_index INTEGER,
+                usdc_size_micros INTEGER DEFAULT 0,
+                timestamp INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY(proxy_wallet, record_key)
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_unmatched_market
+            ON leaderboard_user_activity_unmatched_redeems(proxy_wallet, condition_id, outcome)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_sync_state (
+                proxy_wallet TEXT PRIMARY KEY,
+                checked_through_timestamp INTEGER DEFAULT 0,
+                latest_activity_timestamp INTEGER DEFAULT 0,
+                backfill_before_timestamp INTEGER DEFAULT 0,
+                backfill_complete INTEGER DEFAULT 0,
+                history_truncated INTEGER DEFAULT 0,
+                last_success_at TEXT DEFAULT '',
+                updated_at TEXT DEFAULT (datetime('now'))
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_seen_keys (
+                proxy_wallet TEXT NOT NULL,
+                record_key TEXT NOT NULL,
+                timestamp INTEGER DEFAULT 0,
+                created_at TEXT DEFAULT (datetime('now')),
+                PRIMARY KEY(proxy_wallet, record_key)
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_seen_wallet_time
+            ON leaderboard_user_activity_seen_keys(proxy_wallet, timestamp)
+        """)
+
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS leaderboard_user_activity_aggregation_migrations (
+                migration_key TEXT PRIMARY KEY,
+                snapshot_max_id INTEGER DEFAULT 0,
+                snapshot_timestamp INTEGER DEFAULT 0,
+                last_processed_id INTEGER DEFAULT 0,
+                processed_records INTEGER DEFAULT 0,
+                completed INTEGER DEFAULT 0,
+                started_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now')),
+                completed_at TEXT DEFAULT ''
+            ) WITHOUT ROWID
+        """)
+        cursor.execute("""
+            INSERT OR IGNORE INTO leaderboard_user_activity_aggregation_migrations (
+                migration_key, snapshot_max_id, snapshot_timestamp, completed, completed_at
+            )
+            SELECT 'activity_v1', 0,
+                   CASE WHEN COALESCE(MAX(id), 0) = 0
+                        THEN CAST(strftime('%s', 'now') AS INTEGER) ELSE 0 END,
+                   CASE WHEN COALESCE(MAX(id), 0) = 0 THEN 1 ELSE 0 END,
+                   CASE WHEN COALESCE(MAX(id), 0) = 0 THEN datetime('now') ELSE '' END
+            FROM leaderboard_user_activity
         """)
 
         cursor.execute("""
@@ -2132,6 +2290,312 @@ class Database:
         finally:
             conn.close()
 
+    @staticmethod
+    def _activity_raw_dict(record: Dict[str, Any]) -> Dict[str, Any]:
+        raw_data = record.get("raw_data") or {}
+        if isinstance(raw_data, dict):
+            return raw_data
+        try:
+            decoded = json.loads(raw_data)
+            return decoded if isinstance(decoded, dict) else {}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return {}
+
+    @staticmethod
+    def _activity_first_nonempty(record: Dict[str, Any], *keys: str) -> Any:
+        raw_data = Database._activity_raw_dict(record)
+        for source in (record, raw_data):
+            for key in keys:
+                value = source.get(key)
+                if value is not None and value != "":
+                    return value
+        return ""
+
+    @staticmethod
+    def _activity_empty_contribution(record: Dict[str, Any], position_key: str) -> Dict[str, Any]:
+        timestamp = int(record.get("timestamp") or 0)
+        return {
+            "position_key": position_key,
+            "condition_id": str(record.get("condition_id") or ""),
+            "asset": str(record.get("asset") or ""),
+            "title": str(record.get("title") or ""),
+            "slug": str(record.get("slug") or ""),
+            "event_slug": str(record.get("event_slug") or ""),
+            "icon": str(Database._activity_first_nonempty(record, "icon", "marketIcon") or ""),
+            "outcome": str(record.get("outcome") or ""),
+            "outcome_index": record.get("outcome_index"),
+            "trade_fill_count": 0,
+            "buy_fill_count": 0,
+            "sell_fill_count": 0,
+            "buy_shares_micros": 0,
+            "sell_shares_micros": 0,
+            "invested_usdc_micros": 0,
+            "sold_usdc_micros": 0,
+            "redeemed_usdc_micros": 0,
+            "redeem_count": 0,
+            "fee_paid_usdc_micros": 0,
+            "fee_unknown_fill_count": 0,
+            "first_timestamp": timestamp,
+            "last_timestamp": timestamp,
+            "latest_redeem_timestamp": 0,
+        }
+
+    @staticmethod
+    def _merge_activity_contribution(target: Dict[str, Any], source: Dict[str, Any]) -> None:
+        for key in (
+            "trade_fill_count", "buy_fill_count", "sell_fill_count",
+            "buy_shares_micros", "sell_shares_micros", "invested_usdc_micros",
+            "sold_usdc_micros", "redeemed_usdc_micros", "redeem_count",
+            "fee_paid_usdc_micros", "fee_unknown_fill_count",
+        ):
+            target[key] += int(source.get(key) or 0)
+        source_first = int(source.get("first_timestamp") or 0)
+        target_first = int(target.get("first_timestamp") or 0)
+        if source_first and (not target_first or source_first < target_first):
+            target["first_timestamp"] = source_first
+        target["last_timestamp"] = max(
+            int(target.get("last_timestamp") or 0),
+            int(source.get("last_timestamp") or 0),
+        )
+        target["latest_redeem_timestamp"] = max(
+            int(target.get("latest_redeem_timestamp") or 0),
+            int(source.get("latest_redeem_timestamp") or 0),
+        )
+        if int(source.get("last_timestamp") or 0) >= int(target.get("last_timestamp") or 0):
+            for key in ("condition_id", "asset", "title", "slug", "event_slug", "icon", "outcome"):
+                if source.get(key):
+                    target[key] = source[key]
+            if source.get("outcome_index") is not None:
+                target["outcome_index"] = source["outcome_index"]
+
+    @staticmethod
+    def _upsert_activity_contribution(
+        conn: sqlite3.Connection,
+        wallet: str,
+        contribution: Dict[str, Any],
+    ) -> None:
+        conn.execute("""
+            INSERT INTO leaderboard_user_activity_aggregates (
+                proxy_wallet, position_key, condition_id, asset, title, slug,
+                event_slug, icon, outcome, outcome_index, trade_fill_count,
+                buy_fill_count, sell_fill_count, buy_shares_micros,
+                sell_shares_micros, invested_usdc_micros, sold_usdc_micros,
+                redeemed_usdc_micros, redeem_count, fee_paid_usdc_micros,
+                fee_unknown_fill_count, first_timestamp, last_timestamp,
+                latest_redeem_timestamp
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(proxy_wallet, position_key) DO UPDATE SET
+                condition_id = CASE WHEN excluded.condition_id != '' THEN excluded.condition_id ELSE condition_id END,
+                asset = CASE WHEN excluded.asset != '' THEN excluded.asset ELSE asset END,
+                title = CASE WHEN excluded.title != '' THEN excluded.title ELSE title END,
+                slug = CASE WHEN excluded.slug != '' THEN excluded.slug ELSE slug END,
+                event_slug = CASE WHEN excluded.event_slug != '' THEN excluded.event_slug ELSE event_slug END,
+                icon = CASE WHEN excluded.icon != '' THEN excluded.icon ELSE icon END,
+                outcome = CASE WHEN excluded.outcome != '' THEN excluded.outcome ELSE outcome END,
+                outcome_index = COALESCE(excluded.outcome_index, outcome_index),
+                trade_fill_count = trade_fill_count + excluded.trade_fill_count,
+                buy_fill_count = buy_fill_count + excluded.buy_fill_count,
+                sell_fill_count = sell_fill_count + excluded.sell_fill_count,
+                buy_shares_micros = buy_shares_micros + excluded.buy_shares_micros,
+                sell_shares_micros = sell_shares_micros + excluded.sell_shares_micros,
+                invested_usdc_micros = invested_usdc_micros + excluded.invested_usdc_micros,
+                sold_usdc_micros = sold_usdc_micros + excluded.sold_usdc_micros,
+                redeemed_usdc_micros = redeemed_usdc_micros + excluded.redeemed_usdc_micros,
+                redeem_count = redeem_count + excluded.redeem_count,
+                fee_paid_usdc_micros = fee_paid_usdc_micros + excluded.fee_paid_usdc_micros,
+                fee_unknown_fill_count = fee_unknown_fill_count + excluded.fee_unknown_fill_count,
+                first_timestamp = CASE
+                    WHEN first_timestamp = 0 THEN excluded.first_timestamp
+                    WHEN excluded.first_timestamp = 0 THEN first_timestamp
+                    ELSE MIN(first_timestamp, excluded.first_timestamp)
+                END,
+                last_timestamp = MAX(last_timestamp, excluded.last_timestamp),
+                latest_redeem_timestamp = MAX(latest_redeem_timestamp, excluded.latest_redeem_timestamp),
+                updated_at = datetime('now')
+        """, (
+            wallet, contribution["position_key"], contribution["condition_id"],
+            contribution["asset"], contribution["title"], contribution["slug"],
+            contribution["event_slug"], contribution["icon"], contribution["outcome"],
+            contribution["outcome_index"], contribution["trade_fill_count"],
+            contribution["buy_fill_count"], contribution["sell_fill_count"],
+            contribution["buy_shares_micros"], contribution["sell_shares_micros"],
+            contribution["invested_usdc_micros"], contribution["sold_usdc_micros"],
+            contribution["redeemed_usdc_micros"], contribution["redeem_count"],
+            contribution["fee_paid_usdc_micros"], contribution["fee_unknown_fill_count"],
+            contribution["first_timestamp"], contribution["last_timestamp"],
+            contribution["latest_redeem_timestamp"],
+        ))
+
+    @staticmethod
+    def _find_activity_redeem_target(
+        conn: sqlite3.Connection,
+        wallet: str,
+        record: Dict[str, Any],
+    ) -> Optional[str]:
+        asset = str(record.get("asset") or "")
+        if not asset:
+            return None
+
+        row = conn.execute(
+            "SELECT position_key FROM leaderboard_user_activity_aggregates "
+            "WHERE proxy_wallet = ? AND position_key = ? AND buy_fill_count > 0",
+            (wallet, _activity_position_key(record)),
+        ).fetchone()
+        return str(row["position_key"]) if row else None
+
+    def _aggregate_activity_records(
+        self,
+        conn: sqlite3.Connection,
+        wallet: str,
+        records: List[Dict[str, Any]],
+    ) -> Dict[str, int]:
+        grouped: Dict[str, Dict[str, Any]] = {}
+        redeems: List[Dict[str, Any]] = []
+        maker_count = maker_amount = taker_count = taker_amount = rebate_timestamp = 0
+        changed_conditions = set()
+
+        for record in records:
+            activity_type = str(record.get("activity_type") or "").upper()
+            timestamp = int(record.get("timestamp") or 0)
+            if activity_type == "TRADE":
+                key = _activity_position_key(record)
+                item = self._activity_empty_contribution(record, key)
+                item["trade_fill_count"] = 1
+                side = str(record.get("side") or "").upper()
+                if side == "BUY":
+                    item["buy_fill_count"] = 1
+                    item["buy_shares_micros"] = _activity_micros(record.get("size"))
+                    item["invested_usdc_micros"] = _activity_micros(record.get("usdc_size"))
+                    if record.get("condition_id"):
+                        changed_conditions.add(str(record["condition_id"]))
+                elif side == "SELL":
+                    item["sell_fill_count"] = 1
+                    item["sell_shares_micros"] = _activity_micros(record.get("size"))
+                    item["sold_usdc_micros"] = _activity_micros(record.get("usdc_size"))
+                fee_value = self._activity_first_nonempty(
+                    record, "fee", "feeAmount", "fee_amount", "feePaid", "fee_paid"
+                )
+                if fee_value == "":
+                    item["fee_unknown_fill_count"] = 1
+                else:
+                    item["fee_paid_usdc_micros"] = _activity_micros(fee_value)
+                current = grouped.get(key)
+                if current is None:
+                    grouped[key] = item
+                else:
+                    self._merge_activity_contribution(current, item)
+            elif activity_type == "REDEEM":
+                redeems.append(record)
+            elif activity_type == "MAKER_REBATE":
+                maker_count += 1
+                maker_amount += _activity_micros(record.get("usdc_size"))
+                rebate_timestamp = max(rebate_timestamp, timestamp)
+            elif activity_type == "TAKER_REBATE":
+                taker_count += 1
+                taker_amount += _activity_micros(record.get("usdc_size"))
+                rebate_timestamp = max(rebate_timestamp, timestamp)
+
+        for contribution in grouped.values():
+            self._upsert_activity_contribution(conn, wallet, contribution)
+
+        unmatched_inserted = 0
+        for record in redeems:
+            target_key = self._find_activity_redeem_target(conn, wallet, record)
+            if target_key:
+                item = self._activity_empty_contribution(record, target_key)
+                item["redeemed_usdc_micros"] = _activity_micros(record.get("usdc_size"))
+                item["redeem_count"] = 1
+                item["latest_redeem_timestamp"] = int(record.get("timestamp") or 0)
+                self._upsert_activity_contribution(conn, wallet, item)
+                continue
+            before = conn.total_changes
+            conn.execute("""
+                INSERT OR IGNORE INTO leaderboard_user_activity_unmatched_redeems (
+                    proxy_wallet, record_key, condition_id, asset, title, outcome,
+                    outcome_index, usdc_size_micros, timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                wallet, str(record.get("record_key") or ""),
+                str(record.get("condition_id") or ""), str(record.get("asset") or ""),
+                str(record.get("title") or ""), str(record.get("outcome") or ""),
+                record.get("outcome_index"), _activity_micros(record.get("usdc_size")),
+                int(record.get("timestamp") or 0),
+            ))
+            unmatched_inserted += int(conn.total_changes > before)
+
+        if maker_count or taker_count:
+            conn.execute("""
+                INSERT INTO leaderboard_user_activity_rebates (
+                    proxy_wallet, maker_rebate_count, maker_rebate_usdc_micros,
+                    taker_rebate_count, taker_rebate_usdc_micros, last_timestamp
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(proxy_wallet) DO UPDATE SET
+                    maker_rebate_count = maker_rebate_count + excluded.maker_rebate_count,
+                    maker_rebate_usdc_micros = maker_rebate_usdc_micros + excluded.maker_rebate_usdc_micros,
+                    taker_rebate_count = taker_rebate_count + excluded.taker_rebate_count,
+                    taker_rebate_usdc_micros = taker_rebate_usdc_micros + excluded.taker_rebate_usdc_micros,
+                    last_timestamp = MAX(last_timestamp, excluded.last_timestamp),
+                    updated_at = datetime('now')
+            """, (wallet, maker_count, maker_amount, taker_count, taker_amount, rebate_timestamp))
+
+        reconciled = self._reconcile_activity_redeems(conn, wallet, changed_conditions)
+        return {
+            "positions_changed": len(grouped),
+            "unmatched_inserted": unmatched_inserted,
+            "unmatched_reconciled": reconciled,
+        }
+
+    def _reconcile_activity_redeems(
+        self,
+        conn: sqlite3.Connection,
+        wallet: str,
+        condition_ids: Optional[set] = None,
+    ) -> int:
+        sql = "SELECT * FROM leaderboard_user_activity_unmatched_redeems WHERE proxy_wallet = ?"
+        params: List[Any] = [wallet]
+        if condition_ids:
+            values = sorted(condition_ids)
+            sql += f" AND condition_id IN ({','.join('?' for _ in values)})"
+            params.extend(values)
+        elif condition_ids == set():
+            return 0
+        rows = conn.execute(sql, params).fetchall()
+        reconciled = 0
+        for row in rows:
+            record = dict(row)
+            target_key = self._find_activity_redeem_target(conn, wallet, record)
+            if not target_key:
+                continue
+            item = self._activity_empty_contribution(record, target_key)
+            item["redeemed_usdc_micros"] = int(record.get("usdc_size_micros") or 0)
+            item["redeem_count"] = 1
+            item["latest_redeem_timestamp"] = int(record.get("timestamp") or 0)
+            self._upsert_activity_contribution(conn, wallet, item)
+            conn.execute(
+                "DELETE FROM leaderboard_user_activity_unmatched_redeems "
+                "WHERE proxy_wallet = ? AND record_key = ?",
+                (wallet, record["record_key"]),
+            )
+            reconciled += 1
+        return reconciled
+
+    @staticmethod
+    def _activity_insert_values(wallet: str, record: Dict[str, Any], history_truncated: bool):
+        raw_data = record.get("raw_data", {})
+        if not isinstance(raw_data, str):
+            raw_data = json.dumps(raw_data or {}, ensure_ascii=False, sort_keys=True)
+        return (
+            wallet, str(record.get("record_key") or ""),
+            str(record.get("activity_type") or ""), str(record.get("side") or ""),
+            str(record.get("condition_id") or ""), str(record.get("asset") or ""),
+            str(record.get("title") or ""), str(record.get("slug") or ""),
+            str(record.get("event_slug") or ""), str(record.get("outcome") or ""),
+            record.get("outcome_index"), float(record.get("size") or 0),
+            float(record.get("usdc_size") or 0), float(record.get("price") or 0),
+            str(record.get("transaction_hash") or ""), int(record.get("timestamp") or 0),
+            raw_data, 1 if history_truncated else 0,
+        )
+
     def upsert_leaderboard_user_activity(
         self,
         proxy_wallet: str,
@@ -2139,50 +2603,47 @@ class Database:
         *,
         max_records: int = 100000,
         history_truncated: bool = False,
+        storage_mode: str = "dual_write",
+        checked_through_timestamp: Optional[int] = None,
+        backfill_before_timestamp: Optional[int] = None,
+        backfill_complete: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """保存交易活动并按钱包保留最新记录。"""
+        """原子写入原始 activity 和仓位聚合；max_records 仅保留为调用兼容参数。"""
+        del max_records
         wallet = str(proxy_wallet or "").strip().lower()
         if not wallet:
             raise ValueError("钱包地址不能为空")
-        values = []
-        for record in records or []:
-            record_key = str(record.get("record_key") or "").strip()
-            if not record_key:
-                continue
-            raw_data = record.get("raw_data", {})
-            if not isinstance(raw_data, str):
-                raw_data = json.dumps(raw_data or {}, ensure_ascii=False, sort_keys=True)
-            values.append((
-                wallet,
-                record_key,
-                str(record.get("activity_type") or ""),
-                str(record.get("side") or ""),
-                str(record.get("condition_id") or ""),
-                str(record.get("asset") or ""),
-                str(record.get("title") or ""),
-                str(record.get("slug") or ""),
-                str(record.get("event_slug") or ""),
-                str(record.get("outcome") or ""),
-                record.get("outcome_index"),
-                float(record.get("size") or 0),
-                float(record.get("usdc_size") or 0),
-                float(record.get("price") or 0),
-                str(record.get("transaction_hash") or ""),
-                int(record.get("timestamp") or 0),
-                raw_data,
-                1 if history_truncated else 0,
-            ))
+        mode = str(storage_mode or "dual_write").strip().lower()
+        if mode not in {"dual_write", "aggregate_only"}:
+            raise ValueError("activity storage_mode 仅支持 dual_write/aggregate_only")
+        unique_records = {
+            str(record.get("record_key") or "").strip(): record
+            for record in records or []
+            if str(record.get("record_key") or "").strip()
+        }
 
         conn = self._get_conn()
         try:
-            before_row = conn.execute(
-                "SELECT COUNT(*) AS cnt, COALESCE(MAX(history_truncated), 0) AS truncated "
-                "FROM leaderboard_user_activity WHERE proxy_wallet = ?",
-                (wallet,),
-            ).fetchone()
-            before_count = int(before_row["cnt"] or 0)
-            was_truncated = bool(before_row["truncated"])
-            if values:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = set()
+            keys = list(unique_records)
+            source_table = (
+                "leaderboard_user_activity"
+                if mode == "dual_write"
+                else "leaderboard_user_activity_seen_keys"
+            )
+            for start in range(0, len(keys), 800):
+                chunk = keys[start:start + 800]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = conn.execute(
+                    f"SELECT record_key FROM {source_table} WHERE proxy_wallet = ? "
+                    f"AND record_key IN ({placeholders})",
+                    (wallet, *chunk),
+                ).fetchall()
+                existing.update(str(row["record_key"]) for row in rows)
+            new_records = [record for key, record in unique_records.items() if key not in existing]
+
+            if mode == "dual_write" and new_records:
                 conn.executemany("""
                     INSERT INTO leaderboard_user_activity (
                         proxy_wallet, record_key, activity_type, side, condition_id,
@@ -2190,61 +2651,80 @@ class Database:
                         usdc_size, price, transaction_hash, timestamp, raw_data,
                         history_truncated
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(proxy_wallet, record_key) DO UPDATE SET
-                        activity_type = excluded.activity_type,
-                        side = excluded.side,
-                        condition_id = excluded.condition_id,
-                        asset = excluded.asset,
-                        title = excluded.title,
-                        slug = excluded.slug,
-                        event_slug = excluded.event_slug,
-                        outcome = excluded.outcome,
-                        outcome_index = excluded.outcome_index,
-                        size = excluded.size,
-                        usdc_size = excluded.usdc_size,
-                        price = excluded.price,
-                        transaction_hash = excluded.transaction_hash,
-                        timestamp = excluded.timestamp,
-                        raw_data = excluded.raw_data,
-                        history_truncated = MAX(
-                            leaderboard_user_activity.history_truncated,
-                            excluded.history_truncated
-                        ),
-                        updated_at = datetime('now')
-                """, values)
-            untrimmed_count = int(conn.execute(
-                "SELECT COUNT(*) AS cnt FROM leaderboard_user_activity WHERE proxy_wallet = ?",
+                """, [
+                    self._activity_insert_values(wallet, record, history_truncated)
+                    for record in new_records
+                ])
+
+            aggregate_result = self._aggregate_activity_records(conn, wallet, new_records)
+            if new_records:
+                conn.executemany("""
+                    INSERT OR IGNORE INTO leaderboard_user_activity_seen_keys (
+                        proxy_wallet, record_key, timestamp
+                    ) VALUES (?, ?, ?)
+                """, [
+                    (wallet, str(record.get("record_key") or ""), int(record.get("timestamp") or 0))
+                    for record in new_records
+                ])
+
+            latest_timestamp = max(
+                (int(record.get("timestamp") or 0) for record in new_records),
+                default=0,
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO leaderboard_user_activity_sync_state (proxy_wallet) VALUES (?)",
                 (wallet,),
-            ).fetchone()["cnt"])
-            overflow = untrimmed_count > max(1, int(max_records))
-            truncated = bool(history_truncated or was_truncated or overflow)
-            if overflow:
-                conn.execute("""
-                    DELETE FROM leaderboard_user_activity
-                    WHERE proxy_wallet = ? AND id IN (
-                        SELECT id FROM leaderboard_user_activity
-                        WHERE proxy_wallet = ?
-                        ORDER BY timestamp DESC, id DESC
-                        LIMIT -1 OFFSET ?
-                    )
-                """, (wallet, wallet, max(1, int(max_records))))
-            if truncated:
+            )
+            updates = [
+                "latest_activity_timestamp = MAX(latest_activity_timestamp, ?)",
+                "history_truncated = MAX(history_truncated, ?)",
+                "last_success_at = datetime('now')",
+                "updated_at = datetime('now')",
+            ]
+            params: List[Any] = [latest_timestamp, 1 if history_truncated else 0]
+            if checked_through_timestamp is not None:
+                updates.append("checked_through_timestamp = MAX(checked_through_timestamp, ?)")
+                params.append(max(0, int(checked_through_timestamp)))
+            if backfill_before_timestamp is not None:
+                updates.append("backfill_before_timestamp = ?")
+                params.append(max(0, int(backfill_before_timestamp)))
+            if backfill_complete is not None:
+                updates.append("backfill_complete = ?")
+                params.append(1 if backfill_complete else 0)
+            params.append(wallet)
+            conn.execute(
+                f"UPDATE leaderboard_user_activity_sync_state SET {', '.join(updates)} "
+                "WHERE proxy_wallet = ?",
+                params,
+            )
+            if checked_through_timestamp is not None:
                 conn.execute(
-                    "UPDATE leaderboard_user_activity SET history_truncated = 1 "
-                    "WHERE proxy_wallet = ?",
-                    (wallet,),
+                    "DELETE FROM leaderboard_user_activity_seen_keys "
+                    "WHERE proxy_wallet = ? AND timestamp < ?",
+                    (wallet, max(0, int(checked_through_timestamp) - _ACTIVITY_OVERLAP_SECONDS)),
                 )
             stored_count = int(conn.execute(
-                "SELECT COUNT(*) AS cnt FROM leaderboard_user_activity WHERE proxy_wallet = ?",
+                "SELECT COUNT(*) AS cnt FROM leaderboard_user_activity_aggregates "
+                "WHERE proxy_wallet = ?",
                 (wallet,),
             ).fetchone()["cnt"])
+            state_row = conn.execute(
+                "SELECT history_truncated FROM leaderboard_user_activity_sync_state WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
             conn.commit()
             return {
-                "received": len(values),
-                "inserted": max(0, untrimmed_count - before_count),
+                "received": len(unique_records),
+                "inserted": len(new_records),
                 "stored": stored_count,
-                "history_truncated": truncated,
+                "aggregate_positions": stored_count,
+                "history_truncated": bool(state_row["history_truncated"]),
+                "storage_mode": mode,
+                **aggregate_result,
             }
+        except Exception:
+            conn.rollback()
+            raise
         finally:
             conn.close()
 
@@ -2304,6 +2784,479 @@ class Database:
             return self._decode_leaderboard_history_rows(rows)
         finally:
             conn.close()
+
+    def get_leaderboard_user_activity_sync_state(self, proxy_wallet: str) -> Dict[str, Any]:
+        wallet = str(proxy_wallet or "").strip().lower()
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_sync_state WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            state = dict(row) if row else {
+                "proxy_wallet": wallet,
+                "checked_through_timestamp": 0,
+                "latest_activity_timestamp": 0,
+                "backfill_before_timestamp": 0,
+                "backfill_complete": 0,
+                "history_truncated": 0,
+                "last_success_at": "",
+            }
+            state["backfill_complete"] = bool(state.get("backfill_complete"))
+            state["history_truncated"] = bool(state.get("history_truncated"))
+            return state
+        finally:
+            conn.close()
+
+    def get_leaderboard_user_activity_migration_state(self) -> Dict[str, Any]:
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_aggregation_migrations "
+                "WHERE migration_key = 'activity_v1'"
+            ).fetchone()
+            result = dict(row) if row else {}
+            result["completed"] = bool(result.get("completed"))
+            return result
+        finally:
+            conn.close()
+
+    def prepare_leaderboard_user_activity_migration(self) -> Dict[str, Any]:
+        """在停写后锁定初始迁移快照；已处理过的迁移只允许续跑。"""
+        conn = self._get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            state = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_aggregation_migrations "
+                "WHERE migration_key = 'activity_v1'"
+            ).fetchone()
+            if not state:
+                raise RuntimeError("activity 聚合迁移状态不存在")
+            if bool(state["completed"]):
+                conn.commit()
+                return {**dict(state), "completed": True, "snapshot_refreshed": False}
+            if int(state["last_processed_id"] or 0) > 0 or int(state["processed_records"] or 0) > 0:
+                conn.commit()
+                return {**dict(state), "completed": False, "snapshot_refreshed": False}
+
+            aggregate_records = int(conn.execute("""
+                SELECT
+                    (SELECT COUNT(*) FROM leaderboard_user_activity_aggregates) +
+                    (SELECT COUNT(*) FROM leaderboard_user_activity_rebates) +
+                    (SELECT COUNT(*) FROM leaderboard_user_activity_unmatched_redeems)
+            """).fetchone()[0] or 0)
+            if aggregate_records:
+                raise RuntimeError(
+                    "activity 聚合表已有数据，不能在未处理状态下重新锁定快照"
+                )
+
+            snapshot = conn.execute("""
+                SELECT COALESCE(MAX(id), 0) AS max_id,
+                       CAST(strftime('%s', 'now') AS INTEGER) AS snapshot_timestamp
+                FROM leaderboard_user_activity
+            """).fetchone()
+            completed = int(snapshot["max_id"] or 0) == 0
+            conn.execute("""
+                UPDATE leaderboard_user_activity_aggregation_migrations
+                SET snapshot_max_id = ?, snapshot_timestamp = ?, last_processed_id = 0,
+                    processed_records = 0, completed = ?, started_at = datetime('now'),
+                    updated_at = datetime('now'),
+                    completed_at = CASE WHEN ? THEN datetime('now') ELSE '' END
+                WHERE migration_key = 'activity_v1'
+            """, (
+                int(snapshot["max_id"] or 0),
+                int(snapshot["snapshot_timestamp"] or 0),
+                1 if completed else 0,
+                1 if completed else 0,
+            ))
+            conn.commit()
+            return {
+                "migration_key": "activity_v1",
+                "snapshot_max_id": int(snapshot["max_id"] or 0),
+                "snapshot_timestamp": int(snapshot["snapshot_timestamp"] or 0),
+                "last_processed_id": 0,
+                "processed_records": 0,
+                "completed": completed,
+                "snapshot_refreshed": True,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def migrate_leaderboard_user_activity_batch(self, batch_size: int = 10000) -> Dict[str, Any]:
+        """把旧表快照的下一批记录聚合；不修改或删除任何旧记录。"""
+        batch_size = max(1, min(int(batch_size or 10000), 50000))
+        conn = self._get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            state = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_aggregation_migrations "
+                "WHERE migration_key = 'activity_v1'"
+            ).fetchone()
+            if not state:
+                raise RuntimeError("activity 聚合迁移状态不存在")
+            if bool(state["completed"]):
+                conn.commit()
+                return {**dict(state), "completed": True, "batch_records": 0}
+
+            rows = conn.execute("""
+                SELECT id, proxy_wallet, record_key, activity_type, side,
+                       condition_id, asset, title, slug, event_slug, outcome,
+                       outcome_index, size, usdc_size, price, transaction_hash,
+                       timestamp, raw_data, history_truncated
+                FROM leaderboard_user_activity
+                WHERE id > ? AND id <= ?
+                ORDER BY id ASC
+                LIMIT ?
+            """, (
+                int(state["last_processed_id"] or 0),
+                int(state["snapshot_max_id"] or 0),
+                batch_size,
+            )).fetchall()
+
+            by_wallet: Dict[str, List[Dict[str, Any]]] = {}
+            for row in rows:
+                record = dict(row)
+                wallet = str(record.pop("proxy_wallet") or "").lower()
+                record.pop("id", None)
+                by_wallet.setdefault(wallet, []).append(record)
+
+            aggregate_positions = unmatched_inserted = unmatched_reconciled = 0
+            overlap_cutoff = max(
+                0,
+                int(state["snapshot_timestamp"] or 0) - _ACTIVITY_OVERLAP_SECONDS,
+            )
+            for wallet, records in by_wallet.items():
+                result = self._aggregate_activity_records(conn, wallet, records)
+                aggregate_positions += result["positions_changed"]
+                unmatched_inserted += result["unmatched_inserted"]
+                unmatched_reconciled += result["unmatched_reconciled"]
+                recent_keys = [
+                    (wallet, str(record.get("record_key") or ""), int(record.get("timestamp") or 0))
+                    for record in records
+                    if int(record.get("timestamp") or 0) >= overlap_cutoff
+                ]
+                if recent_keys:
+                    conn.executemany("""
+                        INSERT OR IGNORE INTO leaderboard_user_activity_seen_keys (
+                            proxy_wallet, record_key, timestamp
+                        ) VALUES (?, ?, ?)
+                    """, recent_keys)
+
+                timestamps = [int(record.get("timestamp") or 0) for record in records]
+                positive_timestamps = [value for value in timestamps if value > 0]
+                earliest = min(positive_timestamps, default=0)
+                latest = max(timestamps, default=0)
+                truncated = any(bool(record.get("history_truncated")) for record in records)
+                conn.execute("""
+                    INSERT INTO leaderboard_user_activity_sync_state (
+                        proxy_wallet, latest_activity_timestamp,
+                        backfill_before_timestamp, history_truncated
+                    ) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(proxy_wallet) DO UPDATE SET
+                        latest_activity_timestamp = MAX(latest_activity_timestamp, excluded.latest_activity_timestamp),
+                        backfill_before_timestamp = CASE
+                            WHEN backfill_before_timestamp = 0 THEN excluded.backfill_before_timestamp
+                            WHEN excluded.backfill_before_timestamp = 0 THEN backfill_before_timestamp
+                            ELSE MIN(backfill_before_timestamp, excluded.backfill_before_timestamp)
+                        END,
+                        history_truncated = MAX(history_truncated, excluded.history_truncated),
+                        updated_at = datetime('now')
+                """, (wallet, latest, earliest, 1 if truncated else 0))
+
+            last_processed_id = int(rows[-1]["id"]) if rows else int(state["snapshot_max_id"] or 0)
+            completed = last_processed_id >= int(state["snapshot_max_id"] or 0)
+            conn.execute("""
+                UPDATE leaderboard_user_activity_aggregation_migrations
+                SET last_processed_id = ?,
+                    processed_records = processed_records + ?,
+                    completed = ?,
+                    updated_at = datetime('now'),
+                    completed_at = CASE WHEN ? THEN datetime('now') ELSE completed_at END
+                WHERE migration_key = 'activity_v1'
+            """, (last_processed_id, len(rows), 1 if completed else 0, 1 if completed else 0))
+            if completed:
+                snapshot_timestamp = int(state["snapshot_timestamp"] or 0)
+                conn.execute("""
+                    UPDATE leaderboard_user_activity_sync_state
+                    SET checked_through_timestamp = MAX(checked_through_timestamp, ?),
+                        backfill_complete = CASE WHEN history_truncated = 0 THEN 1 ELSE backfill_complete END,
+                        last_success_at = datetime('now'),
+                        updated_at = datetime('now')
+                """, (snapshot_timestamp,))
+            conn.commit()
+            return {
+                "migration_key": "activity_v1",
+                "snapshot_max_id": int(state["snapshot_max_id"] or 0),
+                "last_processed_id": last_processed_id,
+                "processed_records": int(state["processed_records"] or 0) + len(rows),
+                "batch_records": len(rows),
+                "aggregate_positions": aggregate_positions,
+                "unmatched_inserted": unmatched_inserted,
+                "unmatched_reconciled": unmatched_reconciled,
+                "completed": completed,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def rebuild_leaderboard_user_activity_aggregate_wallet(
+        self,
+        proxy_wallet: str,
+    ) -> Dict[str, Any]:
+        """Atomically rebuild one wallet's aggregates from its retained raw activity."""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            raise ValueError("钱包地址不能为空")
+
+        conn = self._get_conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = conn.execute("""
+                SELECT record_key, activity_type, side, condition_id, asset,
+                       title, slug, event_slug, outcome, outcome_index, size,
+                       usdc_size, price, transaction_hash, timestamp, raw_data,
+                       history_truncated
+                FROM leaderboard_user_activity
+                WHERE proxy_wallet = ?
+                ORDER BY id ASC
+            """, (wallet,)).fetchall()
+            records = [dict(row) for row in rows]
+
+            conn.execute(
+                "DELETE FROM leaderboard_user_activity_aggregates WHERE proxy_wallet = ?",
+                (wallet,),
+            )
+            conn.execute(
+                "DELETE FROM leaderboard_user_activity_rebates WHERE proxy_wallet = ?",
+                (wallet,),
+            )
+            conn.execute(
+                "DELETE FROM leaderboard_user_activity_unmatched_redeems WHERE proxy_wallet = ?",
+                (wallet,),
+            )
+            result = self._aggregate_activity_records(conn, wallet, records)
+            conn.commit()
+            return {
+                "wallet": wallet,
+                "records": len(records),
+                **result,
+            }
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def list_leaderboard_user_activity_aggregates(
+        self,
+        proxy_wallet: str,
+        *,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ) -> List[Dict[str, Any]]:
+        """返回仓位级 activity 汇总，金额字段恢复为普通 USDC/份额。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        sql = (
+            "SELECT * FROM leaderboard_user_activity_aggregates "
+            "WHERE proxy_wallet = ? ORDER BY last_timestamp DESC, position_key ASC"
+        )
+        params: List[Any] = [wallet]
+        if limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend([max(1, int(limit)), max(0, int(offset))])
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(sql, params).fetchall()
+            result = []
+            for row in rows:
+                item = dict(row)
+                buy_shares = _activity_units(item.pop("buy_shares_micros", 0))
+                sell_shares = _activity_units(item.pop("sell_shares_micros", 0))
+                invested = _activity_units(item.pop("invested_usdc_micros", 0))
+                sold = _activity_units(item.pop("sold_usdc_micros", 0))
+                redeemed = _activity_units(item.pop("redeemed_usdc_micros", 0))
+                fee_paid = _activity_units(item.pop("fee_paid_usdc_micros", 0))
+                item.update({
+                    "positionKey": item.pop("position_key"),
+                    "conditionId": item.pop("condition_id"),
+                    "eventSlug": item.pop("event_slug"),
+                    "outcomeIndex": item.pop("outcome_index"),
+                    "tradeFills": item.pop("trade_fill_count"),
+                    "buyFills": item.pop("buy_fill_count"),
+                    "sellFills": item.pop("sell_fill_count"),
+                    "buyShares": buy_shares,
+                    "sellShares": sell_shares,
+                    "investedUsdc": invested,
+                    "soldUsdc": sold,
+                    "redeemedUsdc": redeemed,
+                    "returnedUsdc": sold + redeemed,
+                    "netCashPnl": sold + redeemed - invested,
+                    "feePaidUsdc": fee_paid,
+                    "feeUnknownFills": item.pop("fee_unknown_fill_count"),
+                    "redeemCount": item.pop("redeem_count"),
+                    "firstTimestamp": item.pop("first_timestamp"),
+                    "lastTimestamp": item.pop("last_timestamp"),
+                    "latestRedeemTimestamp": item.pop("latest_redeem_timestamp"),
+                })
+                item["averageBuyPrice"] = invested / buy_shares if buy_shares else 0
+                result.append(item)
+            return result
+        finally:
+            conn.close()
+
+    def get_leaderboard_user_activity_aggregate_bundle(
+        self,
+        proxy_wallet: str,
+        *,
+        include_positions: bool = True,
+    ) -> Dict[str, Any]:
+        wallet = str(proxy_wallet or "").strip().lower()
+        conn = self._get_conn()
+        try:
+            rebate_row = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_rebates WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            redeem_rows = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_unmatched_redeems "
+                "WHERE proxy_wallet = ? ORDER BY timestamp ASC, record_key ASC",
+                (wallet,),
+            ).fetchall()
+            aggregate_totals_row = conn.execute(
+                "SELECT COUNT(*) AS cnt, "
+                "COALESCE(SUM(invested_usdc_micros), 0) AS invested, "
+                "COALESCE(SUM(sold_usdc_micros + redeemed_usdc_micros), 0) AS returned, "
+                "COALESCE(SUM(sold_usdc_micros + redeemed_usdc_micros - invested_usdc_micros), 0) AS net_cash_pnl "
+                "FROM leaderboard_user_activity_aggregates WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            aggregate_count = int(aggregate_totals_row["cnt"] or 0)
+            sync_row = conn.execute(
+                "SELECT * FROM leaderboard_user_activity_sync_state WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            migration_row = conn.execute(
+                "SELECT completed FROM leaderboard_user_activity_aggregation_migrations "
+                "WHERE migration_key = 'activity_v1'",
+            ).fetchone()
+        finally:
+            conn.close()
+
+        rebate = dict(rebate_row) if rebate_row else {}
+        rebates = {
+            "makerRebateCount": int(rebate.get("maker_rebate_count") or 0),
+            "makerRebateUsdc": _activity_units(rebate.get("maker_rebate_usdc_micros") or 0),
+            "takerRebateCount": int(rebate.get("taker_rebate_count") or 0),
+            "takerRebateUsdc": _activity_units(rebate.get("taker_rebate_usdc_micros") or 0),
+        }
+        unmatched = []
+        for row in redeem_rows:
+            item = dict(row)
+            unmatched.append({
+                "recordKey": item["record_key"],
+                "conditionId": item["condition_id"],
+                "asset": item["asset"],
+                "title": item["title"],
+                "outcome": item["outcome"],
+                "outcomeIndex": item["outcome_index"],
+                "usdcSize": _activity_units(item["usdc_size_micros"]),
+                "timestamp": item["timestamp"],
+            })
+        sync_state = dict(sync_row) if sync_row else {}
+        history_complete = bool(migration_row and migration_row["completed"]) and bool(
+            sync_state.get("backfill_complete")
+        )
+        return {
+            "positions": (
+                self.list_leaderboard_user_activity_aggregates(wallet)
+                if include_positions else []
+            ),
+            "rebates": rebates,
+            "unmatched_redeems": unmatched,
+            "aggregate_count": aggregate_count,
+            "totals": {
+                "investedUsdc": _activity_units(aggregate_totals_row["invested"]),
+                "returnedUsdc": _activity_units(aggregate_totals_row["returned"]),
+                "netCashPnl": _activity_units(aggregate_totals_row["net_cash_pnl"]),
+            },
+            "history_complete": history_complete,
+            "sync_state": sync_state,
+        }
+
+    def validate_leaderboard_user_activity_aggregates(self, proxy_wallet: str = "") -> Dict[str, Any]:
+        """比较旧表与新聚合表的可加总字段，不改变任何数据。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        where = "WHERE proxy_wallet = ?" if wallet else ""
+        params = (wallet,) if wallet else ()
+        conn = self._get_conn()
+        try:
+            raw = conn.execute(f"""
+                SELECT
+                    SUM(CASE WHEN activity_type = 'TRADE' THEN 1 ELSE 0 END) AS trade_fills,
+                    SUM(CASE WHEN activity_type = 'TRADE' AND side = 'BUY' THEN 1 ELSE 0 END) AS buy_fills,
+                    SUM(CASE WHEN activity_type = 'TRADE' AND side = 'SELL' THEN 1 ELSE 0 END) AS sell_fills,
+                    SUM(CASE WHEN activity_type = 'TRADE' AND side = 'BUY' THEN size ELSE 0 END) AS buy_shares,
+                    SUM(CASE WHEN activity_type = 'TRADE' AND side = 'SELL' THEN size ELSE 0 END) AS sell_shares,
+                    SUM(CASE WHEN activity_type = 'TRADE' AND side = 'BUY' THEN usdc_size ELSE 0 END) AS invested,
+                    SUM(CASE WHEN activity_type = 'TRADE' AND side = 'SELL' THEN usdc_size ELSE 0 END) AS sold,
+                    SUM(CASE WHEN activity_type = 'REDEEM' THEN usdc_size ELSE 0 END) AS redeemed,
+                    SUM(CASE WHEN activity_type IN ('MAKER_REBATE','TAKER_REBATE') THEN usdc_size ELSE 0 END) AS rebates
+                FROM leaderboard_user_activity {where}
+            """, params).fetchone()
+            aggregate = conn.execute(f"""
+                SELECT SUM(trade_fill_count) AS trade_fills,
+                       SUM(buy_fill_count) AS buy_fills,
+                       SUM(sell_fill_count) AS sell_fills,
+                       SUM(buy_shares_micros) AS buy_shares,
+                       SUM(sell_shares_micros) AS sell_shares,
+                       SUM(invested_usdc_micros) AS invested,
+                       SUM(sold_usdc_micros) AS sold,
+                       SUM(redeemed_usdc_micros) AS redeemed
+                FROM leaderboard_user_activity_aggregates {where}
+            """, params).fetchone()
+            unmatched = conn.execute(
+                f"SELECT SUM(usdc_size_micros) AS redeemed FROM "
+                f"leaderboard_user_activity_unmatched_redeems {where}",
+                params,
+            ).fetchone()
+            rebates = conn.execute(
+                f"SELECT SUM(maker_rebate_usdc_micros + taker_rebate_usdc_micros) AS rebates "
+                f"FROM leaderboard_user_activity_rebates {where}",
+                params,
+            ).fetchone()
+        finally:
+            conn.close()
+
+        raw_result = {key: raw[key] or 0 for key in raw.keys()}
+        aggregate_result = {
+            "trade_fills": int(aggregate["trade_fills"] or 0),
+            "buy_fills": int(aggregate["buy_fills"] or 0),
+            "sell_fills": int(aggregate["sell_fills"] or 0),
+            "buy_shares": _activity_units(aggregate["buy_shares"] or 0),
+            "sell_shares": _activity_units(aggregate["sell_shares"] or 0),
+            "invested": _activity_units(aggregate["invested"] or 0),
+            "sold": _activity_units(aggregate["sold"] or 0),
+            "redeemed": _activity_units(
+                int(aggregate["redeemed"] or 0) + int(unmatched["redeemed"] or 0)
+            ),
+            "rebates": _activity_units(rebates["rebates"] or 0),
+        }
+        differences = {
+            key: float(aggregate_result[key]) - float(raw_result[key])
+            for key in aggregate_result
+        }
+        return {
+            "wallet": wallet,
+            "raw": raw_result,
+            "aggregate": aggregate_result,
+            "differences": differences,
+            "matches": all(abs(value) < 0.000001 for value in differences.values()),
+        }
 
     def get_leaderboard_tracker_latest_insert_wallets(self, data_date: str = "") -> set:
         """返回仍带有“最新插入”标签的跟单追踪钱包集合。"""

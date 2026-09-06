@@ -4,6 +4,7 @@
 支持异步后台刷新任务，避免长时间阻塞前端。
 """
 
+import os
 import threading
 import traceback
 import uuid
@@ -1079,12 +1080,52 @@ def _trim_inspect_account_tasks():
 def _run_inspect_account_task(wallet: str, task_id: str):
     try:
         from webapp.routers import polymarket_stats
+        from src.utils.database import Database
+        from webapp.jobs.leaderboard_user_history_sync import (
+            ACTIVITY_RECORD_LIMIT,
+            CLOSED_POSITION_RECORD_LIMIT,
+            PolymarketHistoryApi,
+            _sync_wallet,
+        )
 
         with _inspect_account_lock:
             task = _inspect_account_tasks.get(wallet)
             enabled = bool(task.get("enabled")) if task and task.get("task_id") == task_id else False
 
-        bets, stats, recent_rois = polymarket_stats.analyze_wallet(wallet)
+        now_timestamp = int(datetime.now(timezone.utc).timestamp())
+        history_db = Database()
+        history_sync = _sync_wallet(
+            history_db,
+            PolymarketHistoryApi(),
+            wallet,
+            activity_limit=ACTIVITY_RECORD_LIMIT,
+            closed_position_limit=CLOSED_POSITION_RECORD_LIMIT,
+            now_timestamp=now_timestamp,
+        )
+        if history_sync.get("errors"):
+            raise RuntimeError("历史数据增量同步失败：" + "；".join(history_sync["errors"]))
+
+        activity_bundle = history_db.get_leaderboard_user_activity_aggregate_bundle(wallet)
+        closed_positions = history_db.list_leaderboard_user_closed_positions(
+            wallet,
+            limit=CLOSED_POSITION_RECORD_LIMIT,
+            offset=0,
+            sort_by="timestamp",
+            sort_dir="asc",
+        )
+        proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
+        stats_api = polymarket_stats.DataApi(polymarket_stats.DEFAULT_BASE_URL, proxy)
+        positions = polymarket_stats.fetch_positions(stats_api, wallet)
+        bets, stats, recent_rois = polymarket_stats.analyze_wallet_from_aggregates(
+            wallet,
+            activity_bundle,
+            positions,
+            closed_positions,
+            now_timestamp=now_timestamp,
+        )
+        tracker = history_db.get_leaderboard_tracker(wallet) or {}
+        if not stats.get("user_name"):
+            stats["user_name"] = str(tracker.get("user_name") or "")
         summary = polymarket_stats.build_summary(bets, stats, recent_rois)
         summary.update({"wallet": wallet, "enabled": enabled})
         with _inspect_account_print_lock:
@@ -1094,6 +1135,16 @@ def _run_inspect_account_task(wallet: str, task_id: str):
             "wallet": wallet,
             "enabled": enabled,
             "summary": summary,
+            "history_sync": {
+                "activity_inserted": int((history_sync.get("activity") or {}).get("inserted") or 0),
+                "closed_positions_inserted": int((history_sync.get("closed_positions") or {}).get("inserted") or 0),
+                "activity_stored": int((history_sync.get("activity") or {}).get("stored") or 0),
+                "activity_aggregate_positions": int(
+                    (history_sync.get("activity") or {}).get("aggregate_positions") or 0
+                ),
+                "activity_history_complete": bool(history_sync.get("activity_history_complete")),
+                "closed_positions_stored": int((history_sync.get("closed_positions") or {}).get("stored") or 0),
+            },
         }
         with _inspect_account_lock:
             task = _inspect_account_tasks.get(wallet)
@@ -1401,19 +1452,32 @@ async def followed_accounts_activity(
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
 ):
-    """从本地数据库查询指定账号的交易记录。"""
+    """从本地聚合表查询指定账号的交易仓位汇总。"""
     try:
         from src.utils.database import Database
 
         wallet = (wallet or "").strip().lower()
         if not wallet.startswith("0x"):
             return JSONResponse(status_code=400, content={"code": 1, "msg": "钱包地址格式无效"})
-        data = Database().list_leaderboard_user_activity(
+        db = Database()
+        data = db.list_leaderboard_user_activity_aggregates(
             wallet,
             limit=limit,
             offset=offset,
         )
-        return {"code": 0, "data": data}
+        bundle = db.get_leaderboard_user_activity_aggregate_bundle(
+            wallet,
+            include_positions=False,
+        )
+        return {
+            "code": 0,
+            "data": data,
+            "mode": "aggregated",
+            "data_source": "activity_aggregate",
+            "history_complete": bool(bundle.get("history_complete")),
+            "total": int(bundle.get("aggregate_count") or 0),
+            "summary": bundle.get("totals") or {},
+        }
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})

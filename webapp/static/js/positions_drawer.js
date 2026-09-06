@@ -287,7 +287,7 @@ function setPositionsTabUi(tab) {
         button.setAttribute('aria-selected', selected ? 'true' : 'false');
     });
     const active = tab === 'active';
-    document.getElementById('positionsRefreshBtn').title = active ? '刷新生效持仓' : (tab === 'closed' ? '刷新结束持仓' : '刷新交易记录');
+    document.getElementById('positionsRefreshBtn').title = active ? '刷新生效持仓' : (tab === 'closed' ? '刷新结束持仓' : '刷新交易仓位汇总');
     document.getElementById('positionOrderPanel').classList.toggle('d-none', !active);
     document.getElementById('positionOrderChartPanel').classList.toggle('d-none', !active);
     document.getElementById('positionsLoading').classList.toggle('d-none', !active);
@@ -309,7 +309,7 @@ function isPositionsDetailPage() {
 
 function positionsTabLabel(tab = currentPositionsTab) {
     if (tab === 'closed') return '结束持仓';
-    if (tab === 'activity') return '交易记录';
+    if (tab === 'activity') return '交易仓位汇总';
     return '生效持仓';
 }
 
@@ -346,9 +346,9 @@ function resetPositionsSummary(tab = currentPositionsTab) {
         currentLabel.textContent = '已实现盈亏（USDC）';
         buyLabel.textContent = '数量合计';
     } else if (tab === 'activity') {
-        countLabel.textContent = '交易记录';
-        currentLabel.textContent = '金额合计（USDC）';
-        buyLabel.textContent = '份额合计';
+        countLabel.textContent = '交易仓位';
+        currentLabel.textContent = '投资金额（USDC）';
+        buyLabel.textContent = '净现金收益（USDC）';
     } else {
         countLabel.textContent = '生效持仓';
         currentLabel.textContent = '当前价值（USDC）';
@@ -587,26 +587,37 @@ function updateActivePositionsSummary(items) {
     document.getElementById('positionsSummaryBuyValue').textContent = positionFmtFullMoney(buyValue);
 }
 
-function updateSubpagePositionsSummary(items, tab) {
+function updateSubpagePositionsSummary(items, tab, serverSummary = null) {
     let amountTotal = 0;
     let sizeTotal = 0;
     for (const item of items || []) {
         if (tab === 'closed') {
             amountTotal += parseUsdLikeValue(item?.realizedPnl ?? item?.realized_pnl ?? item?.realizedPnlUsd) || 0;
             sizeTotal += parseUsdLikeValue(item?.size ?? item?.quantity) || 0;
+        } else if (tab === 'activity') {
+            amountTotal += parseUsdLikeValue(item?.investedUsdc) || 0;
+            sizeTotal += parseUsdLikeValue(item?.netCashPnl) || 0;
         } else {
             amountTotal += parseUsdLikeValue(item?.usdcSize ?? item?.usdc_size ?? item?.amount) || 0;
             sizeTotal += parseUsdLikeValue(item?.size ?? item?.quantity ?? item?.shares) || 0;
         }
     }
-    const count = (items || []).length;
-    updatePositionsPanelChrome(tab, `共 ${count} 条记录`);
+    const count = tab === 'activity' && serverSummary
+        ? Number(serverSummary.total || 0)
+        : (items || []).length;
+    if (tab === 'activity' && serverSummary?.summary) {
+        amountTotal = parseUsdLikeValue(serverSummary.summary.investedUsdc) || 0;
+        sizeTotal = parseUsdLikeValue(serverSummary.summary.netCashPnl) || 0;
+    }
+    updatePositionsPanelChrome(tab, tab === 'activity' ? `共 ${count} 个交易仓位` : `共 ${count} 条记录`);
     document.getElementById('positionsSummaryCount').textContent = String(count);
     document.getElementById('positionsSummaryCurrentValue').textContent = positionFmtFullMoney(amountTotal);
-    document.getElementById('positionsSummaryBuyValue').textContent = sizeTotal.toLocaleString('zh-CN', {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    });
+    document.getElementById('positionsSummaryBuyValue').textContent = tab === 'activity'
+        ? positionFmtFullMoney(sizeTotal)
+        : sizeTotal.toLocaleString('zh-CN', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+        });
 }
 
 function hidePositionPanels() {
@@ -1347,18 +1358,21 @@ function getPolymarketMarketLink(item) {
 function renderPositionsActivityRows(items) {
     const list = document.getElementById('positionsActivityList');
     list.innerHTML = (items || []).map(item => {
-        const side = getActivitySide(item);
         const marketRaw = pickPositionText(item, ['title', 'question', 'market', 'slug'], '-');
         const outcome = pickPositionText(item, ['outcome', 'outcomeName', 'assetName', 'asset_name'], '-');
-        const price = formatActivityPrice(pickPositionText(item, ['price', 'avgPrice', 'avg_price', 'outcomePrice', 'outcome_price'], ''));
-        const shares = formatActivityShares(pickPositionText(item, ['size', 'quantity', 'shares'], ''));
-        const amount = formatActivityMoney(pickPositionText(item, ['usdcSize', 'usdc_size', 'amount', 'value'], ''));
-        const time = formatActivityRelativeTime(pickPositionText(item, ['timestamp', 'createdAt', 'created_at', 'time'], ''));
+        const price = formatActivityPrice(item?.averageBuyPrice);
+        const buyFills = Number(item?.buyFills || 0);
+        const sellFills = Number(item?.sellFills || 0);
+        const buyShares = formatActivityShares(item?.buyShares);
+        const invested = formatActivityMoney(item?.investedUsdc);
+        const returned = formatActivityMoney(item?.returnedUsdc);
+        const netCashPnl = parseUsdLikeValue(item?.netCashPnl) || 0;
+        const pnlClass = netCashPnl >= 0 ? 'buy' : 'loss';
+        const time = formatActivityRelativeTime(item?.lastTimestamp);
         const icon = String(item?.icon || item?.marketIcon || item?.market_icon || '').trim();
-        const link = getActivityLink(item);
         const marketLink = getPolymarketMarketLink(item);
         return `<div class="positions-activity-card">
-            <div class="positions-activity-side ${side.className}">${positionSafeText(side.label)}</div>
+            <div class="positions-activity-side other">汇总</div>
             <div class="positions-activity-icon-wrap">
                 ${icon ? `<img class="positions-activity-icon" src="${positionSafeText(icon)}" alt="" loading="lazy">` : `<div class="positions-activity-icon-placeholder">P</div>`}
             </div>
@@ -1370,15 +1384,16 @@ function renderPositionsActivityRows(items) {
                     </button>
                 </div>
                 <div class="positions-activity-detail">
-                    <span class="positions-activity-outcome ${side.className}">${positionSafeText(outcome)}${price ? ' ' + positionSafeText(price) : ''}</span>
-                    <span class="positions-activity-shares">${positionSafeText(shares)}</span>
+                    <span class="positions-activity-outcome neutral">${positionSafeText(outcome)}${price ? ' 平均 ' + positionSafeText(price) : ''}</span>
+                    <span class="positions-activity-shares">买入 ${buyFills} 次 / 卖出 ${sellFills} 次 · ${positionSafeText(buyShares)}</span>
                 </div>
             </div>
             <div class="positions-activity-right">
-                <div class="positions-activity-amount">${positionSafeText(amount)}</div>
+                <div class="positions-activity-amount">投资 ${positionSafeText(invested)}</div>
+                <div class="positions-activity-outcome ${pnlClass}">回款 ${positionSafeText(returned)} · 净现金 ${positionSafeText(formatActivityMoney(netCashPnl))}</div>
                 <div class="positions-activity-time">
                     <span>${positionSafeText(time)}</span>
-                    ${link ? `<a class="positions-activity-link" href="${positionSafeText(link)}" target="_blank" rel="noopener" title="打开详情"><i class="bi bi-box-arrow-up-right"></i></a>` : ''}
+                    ${marketLink ? `<a class="positions-activity-link" href="${positionSafeText(marketLink)}" target="_blank" rel="noopener" title="打开市场"><i class="bi bi-box-arrow-up-right"></i></a>` : ''}
                 </div>
             </div>
         </div>`;
@@ -1580,7 +1595,7 @@ async function loadPositionsSubpage(tab) {
         const result = await resp.json();
         if (result.code !== 0) throw new Error(result.msg || '加载记录失败');
         const items = Array.isArray(result.data) ? result.data : [];
-        updateSubpagePositionsSummary(items, tab);
+        updateSubpagePositionsSummary(items, tab, result);
         renderPositionsSubpageRows(items, tab);
         if (items.length) {
             if (tab === 'activity' || tab === 'closed') activityList.classList.remove('d-none');

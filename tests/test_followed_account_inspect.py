@@ -9,6 +9,8 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from src.utils import database as database_module
+from webapp.jobs import leaderboard_user_history_sync as history_sync
 from webapp.routers import leaderboard_tracker, polymarket_stats
 
 
@@ -60,6 +62,82 @@ def _bet_rows(condition_id, invested, returned, settled_at):
     ]
 
 
+class _LocalInspectDatabase:
+    def __init__(self, activity, closed_positions):
+        self.activity = activity
+        self.closed_positions = closed_positions
+
+    def get_leaderboard_user_activity_aggregate_bundle(self, wallet):
+        positions = {}
+        rebates = {"makerRebateUsdc": 0, "takerRebateUsdc": 0}
+        unmatched = []
+        for index, row in enumerate(self.activity):
+            if row.get("type") in {"MAKER_REBATE", "TAKER_REBATE"}:
+                key = "makerRebateUsdc" if row["type"] == "MAKER_REBATE" else "takerRebateUsdc"
+                rebates[key] += row.get("usdcSize") or 0
+                continue
+            position_key = polymarket_stats.bet_key(row)
+            item = positions.setdefault(position_key, {
+                "positionKey": position_key,
+                "conditionId": row.get("conditionId", ""),
+                "asset": row.get("asset", ""),
+                "title": row.get("title", ""),
+                "outcome": row.get("outcome", ""),
+                "tradeFills": 0,
+                "buyFills": 0,
+                "sellFills": 0,
+                "buyShares": 0,
+                "sellShares": 0,
+                "investedUsdc": 0,
+                "soldUsdc": 0,
+                "redeemedUsdc": 0,
+                "redeemCount": 0,
+                "latestRedeemTimestamp": 0,
+            })
+            if row.get("type") == "TRADE":
+                item["tradeFills"] += 1
+                if row.get("side") == "BUY":
+                    item["buyFills"] += 1
+                    item["buyShares"] += row.get("size") or 0
+                    item["investedUsdc"] += row.get("usdcSize") or 0
+                elif row.get("side") == "SELL":
+                    item["sellFills"] += 1
+                    item["sellShares"] += row.get("size") or 0
+                    item["soldUsdc"] += row.get("usdcSize") or 0
+            elif row.get("type") == "REDEEM":
+                if item["buyFills"]:
+                    item["redeemCount"] += 1
+                    item["redeemedUsdc"] += row.get("usdcSize") or 0
+                    item["latestRedeemTimestamp"] = max(
+                        item["latestRedeemTimestamp"], row.get("timestamp") or 0
+                    )
+                else:
+                    unmatched.append({**row, "recordKey": f"row-{index}"})
+        return {
+            "positions": list(positions.values()),
+            "rebates": rebates,
+            "unmatched_redeems": unmatched,
+            "history_complete": True,
+        }
+
+    def list_leaderboard_user_closed_positions(self, wallet, **kwargs):
+        return list(self.closed_positions)
+
+    def get_leaderboard_tracker(self, wallet):
+        return None
+
+
+def _patch_local_inspect(monkeypatch, activity, closed_positions, positions=None):
+    local_db = _LocalInspectDatabase(activity, closed_positions)
+    monkeypatch.setattr(database_module, "Database", lambda: local_db)
+    monkeypatch.setattr(
+        polymarket_stats,
+        "fetch_positions",
+        lambda api, wallet: list(positions or []),
+    )
+    return local_db
+
+
 def test_polymarket_stats_calculates_recent_settled_bet_rois():
     now = 2_000_000_000
     activity = []
@@ -97,20 +175,26 @@ def test_polymarket_stats_calculates_recent_settled_bet_rois():
 
 def test_inspect_account_runs_in_background_and_reuses_running_task(monkeypatch, capsys):
     wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
-    activity = _bet_rows("day", 100, 120, 2_000_000_000 - 60)
+    activity = _bet_rows("day", 100, 120, int(time.time()) - 60)
     bets, stats = polymarket_stats.aggregate(activity, [], [])
     recent_rois = polymarket_stats.calculate_recent_rois(bets, 2_000_000_000)
     calls = []
     started = threading.Event()
     release = threading.Event()
 
-    def fake_analyze_wallet(value):
+    _patch_local_inspect(monkeypatch, activity, [], [])
+
+    def fake_sync(db, api, value, **kwargs):
         calls.append(value)
         started.set()
         release.wait(timeout=2)
-        return bets, stats, recent_rois
+        return {
+            "errors": [],
+            "activity": {"inserted": 1, "stored": len(activity)},
+            "closed_positions": {"inserted": 0, "stored": 0},
+        }
 
-    monkeypatch.setattr(polymarket_stats, "analyze_wallet", fake_analyze_wallet)
+    monkeypatch.setattr(history_sync, "_sync_wallet", fake_sync)
 
     submitted_at = time.monotonic()
     result = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account({
@@ -157,18 +241,24 @@ def test_inspect_account_runs_different_wallets_concurrently(monkeypatch):
         "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c",
         "0x1111111111111111111111111111111111111111",
     ]
-    activity = _bet_rows("day", 100, 120, 2_000_000_000 - 60)
+    activity = _bet_rows("day", 100, 120, int(time.time()) - 60)
     bets, stats = polymarket_stats.aggregate(activity, [], [])
     recent_rois = polymarket_stats.calculate_recent_rois(bets, 2_000_000_000)
     started = {wallet: threading.Event() for wallet in wallets}
     release = threading.Event()
 
-    def fake_analyze_wallet(wallet):
+    _patch_local_inspect(monkeypatch, activity, [], [])
+
+    def fake_sync(db, api, wallet, **kwargs):
         started[wallet].set()
         release.wait(timeout=2)
-        return bets, dict(stats), dict(recent_rois)
+        return {
+            "errors": [],
+            "activity": {"inserted": 1, "stored": len(activity)},
+            "closed_positions": {"inserted": 0, "stored": 0},
+        }
 
-    monkeypatch.setattr(polymarket_stats, "analyze_wallet", fake_analyze_wallet)
+    monkeypatch.setattr(history_sync, "_sync_wallet", fake_sync)
 
     tasks = []
     for wallet in wallets:
@@ -190,10 +280,10 @@ def test_inspect_account_runs_different_wallets_concurrently(monkeypatch):
 def test_inspect_account_records_background_error(monkeypatch):
     wallet = "0x29b52d98ac9ef9414b04164246c95bc63d74cc6c"
 
-    def fake_analyze_wallet(_wallet):
+    def fake_sync(*args, **kwargs):
         raise RuntimeError("Polymarket 暂时不可用")
 
-    monkeypatch.setattr(polymarket_stats, "analyze_wallet", fake_analyze_wallet)
+    monkeypatch.setattr(history_sync, "_sync_wallet", fake_sync)
 
     result = asyncio.run(leaderboard_tracker.followed_accounts_inspect_account({
         "identifier": wallet,
