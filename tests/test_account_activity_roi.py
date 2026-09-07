@@ -4,9 +4,13 @@ from datetime import datetime
 from src.utils.database import Database
 from webapp.jobs import leaderboard_user_history_sync as history_sync
 from webapp.services.account_activity_roi import (
+    DEFAULT_RECENT_TRADES_ROI_N,
+    get_recent_trades_roi_n,
+    normalize_recent_trades_roi_n,
     SNAPSHOT_TIMEZONE,
     calculate_wallet_activity_rois,
 )
+from webapp.services.admin_store import AdminStore
 
 
 WALLET = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -155,6 +159,80 @@ def test_short_window_can_be_complete_when_total_history_is_truncated(tmp_path):
     assert math.isclose(result["week_roi"], 0.2)
     assert result["month_complete"] is False
     assert result["all_complete"] is False
+
+
+def test_recent_trades_roi_filters_unfinished_and_uses_settlement_time(tmp_path):
+    db = Database(str(tmp_path / "recent-trades.db"))
+    closed_by_redeem = [
+        _activity("redeem-buy", 100, side="BUY", amount=100),
+        _activity("redeem-close", 300, activity_type="REDEEM", amount=120),
+    ]
+    closed_by_redeem[1]["conditionId"] = closed_by_redeem[0]["conditionId"]
+    closed_by_redeem[1]["asset"] = closed_by_redeem[0]["asset"]
+    closed_by_position = [
+        _activity("closed-position-buy", 150, side="BUY", amount=200),
+        _activity("closed-position-sell", 180, side="SELL", amount=200),
+    ]
+    closed_by_position[1]["conditionId"] = closed_by_position[0]["conditionId"]
+    closed_by_position[1]["asset"] = closed_by_position[0]["asset"]
+    unfinished = [
+        _activity("unfinished-buy", 400, side="BUY", amount=1000),
+    ]
+    old_closed = [
+        _activity("old-buy", 50, side="BUY", amount=50),
+    ]
+    db.upsert_leaderboard_user_activity(
+        WALLET,
+        _records(closed_by_redeem + closed_by_position + unfinished + old_closed),
+        storage_mode="aggregate_only",
+        checked_through_timestamp=NOW,
+        backfill_complete=True,
+    )
+    closed_position = _records([closed_by_position[0]])[0]
+    db.upsert_leaderboard_user_closed_positions(WALLET, [{
+        "record_key": closed_position["record_key"],
+        "condition_id": closed_position["condition_id"],
+        "asset": closed_position["asset"],
+        "timestamp": 200,
+        "raw_data": {"timestamp": 200},
+    }])
+    old_position = _records([old_closed[0]])[0]
+    db.upsert_leaderboard_user_closed_positions(WALLET, [{
+        "record_key": old_position["record_key"],
+        "condition_id": old_position["condition_id"],
+        "asset": old_position["asset"],
+        "timestamp": 100,
+        "raw_data": {"timestamp": 100},
+    }])
+
+    result = db.calculate_recent_trades_roi(WALLET, recent_n=2)
+
+    # 只取赎回时间 300 和结束持仓时间 200 的两条，未结束和更早仓位不参与。
+    assert result["recent_trades_count"] == 2
+    assert result["recent_trades_invested"] == 300_000_000
+    assert result["recent_trades_returned"] == 320_000_000
+    assert result["recent_trades_profit"] == 20_000_000
+    assert math.isclose(result["recent_trades_roi"], 20 / 300)
+
+
+def test_recent_trades_roi_setting_defaults_persists_and_rejects_invalid_values(tmp_path):
+    store = AdminStore(str(tmp_path / "admin.db"))
+
+    assert get_recent_trades_roi_n(store) == DEFAULT_RECENT_TRADES_ROI_N
+    assert normalize_recent_trades_roi_n("20") == 20
+    store.set_app_setting("account_lists.recent_trades_roi_n", "20")
+    assert get_recent_trades_roi_n(store) == 20
+
+    for invalid in ("0", "-1", "1.5", "", "701", "abc"):
+        try:
+            normalize_recent_trades_roi_n(invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"expected invalid recent N: {invalid}")
+
+    assert normalize_recent_trades_roi_n("1") == 1
+    assert normalize_recent_trades_roi_n("700") == 700
 
 
 def test_hourly_failure_rolls_back_all_activity_writes(tmp_path, monkeypatch):

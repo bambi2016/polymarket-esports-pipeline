@@ -118,6 +118,28 @@
         margin-left: 0.22rem;
         font-size: 0.72rem;
     }
+    .editable-roi-header {
+        cursor: text;
+        border-bottom: 1px dashed #94a3b8;
+    }
+    .recent-roi-header-editor {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.2rem;
+        white-space: nowrap;
+    }
+    .recent-roi-header-editor input {
+        width: 3.2rem;
+        min-width: 3.2rem;
+        padding: 0.1rem 0.25rem;
+        text-align: center;
+    }
+    .recent-roi-header-editor button {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        line-height: 1;
+    }
     .name-privacy-toggle {
         min-width: 52px;
         padding: 0.14rem 0.42rem;
@@ -467,6 +489,7 @@
                 <col class="col-roi">
                 <col class="col-roi">
                 <col class="col-roi">
+                <col class="col-roi">
                 <col class="col-views">
                 <col class="col-money">
                 <col class="col-money">
@@ -513,6 +536,7 @@
                     <th>
                         <div class="range-filter"><input type="number" class="form-control form-control-sm" id="posMax" min="0" step="10" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="posMin" min="0" step="10" placeholder="最小值"></div>
                     </th>
+                    <th></th>
                     <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxDayRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" placeholder="最小值"></div></th>
                     <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxWeekRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" placeholder="最小值"></div></th>
                     <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMonthRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" placeholder="最小值"></div></th>
@@ -570,6 +594,10 @@
                         </span>
                     </th>
                     <th class="sortable" onclick="sortBy('active_positions')">生效持仓 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-active_positions"></i></th>
+                    <th class="sortable" onclick="sortBy('recent_trades_roi')">
+                        <span id="recentTradesRoiHeaderText" class="editable-roi-header" onclick="startRecentTradesRoiEdit(event)">最近30单ROI</span>
+                        <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-recent_trades_roi"></i>
+                    </th>
                     <th class="sortable" onclick="sortBy('day_roi')">日ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-day_roi"></i></th>
                     <th class="sortable" onclick="sortBy('week_roi')">周ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-week_roi"></i></th>
                     <th class="sortable" onclick="sortBy('month_roi')">月ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-month_roi"></i></th>
@@ -588,7 +616,7 @@
                 </tr>
             </thead>
             <tbody id="followTableBody">
-                <tr><td colspan="23" class="text-center text-muted py-4">加载中...</td></tr>
+                <tr><td colspan="24" class="text-center text-muted py-4">加载中...</td></tr>
             </tbody>
         </table>
     </div>
@@ -658,6 +686,8 @@ let currentSort = { by: 'position_value', dir: 'desc' };
 let namePrivacyEnabled = false;
 let activeFollowEditCell = null;
 let selectedFollowedWallet = '';
+let recentTradesRoiN = 30;
+let recentTradesRoiHeaderEditing = false;
 
 function fmtAddr(addr) {
     if (!addr) return '-';
@@ -690,6 +720,75 @@ function maskAccountName(name) {
 
 function displayAccountName(name) {
     return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function renderRecentTradesRoiHeader() {
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    if (!header || recentTradesRoiHeaderEditing) return;
+    header.textContent = `最近${recentTradesRoiN}单ROI`;
+}
+
+function startRecentTradesRoiEdit(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (recentTradesRoiHeaderEditing) return;
+    recentTradesRoiHeaderEditing = true;
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    if (!header) return;
+    header.innerHTML = `<span class="recent-roi-header-editor">
+        <input type="number" min="1" max="700" step="1" value="${recentTradesRoiN}" aria-label="最近交易 ROI 单数">
+        <button type="button" class="btn btn-sm btn-primary" title="保存" aria-label="保存" onclick="saveRecentTradesRoiN(event)"><i class="bi bi-check-lg"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" title="取消" aria-label="取消" onclick="cancelRecentTradesRoiEdit(event)"><i class="bi bi-x-lg"></i></button>
+    </span>`;
+    const input = header.querySelector('input');
+    input.focus();
+    input.select();
+    input.addEventListener('keydown', (keyEvent) => {
+        if (keyEvent.key === 'Enter') saveRecentTradesRoiN(keyEvent);
+        if (keyEvent.key === 'Escape') cancelRecentTradesRoiEdit(keyEvent);
+    });
+}
+
+function cancelRecentTradesRoiEdit(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    recentTradesRoiHeaderEditing = false;
+    renderRecentTradesRoiHeader();
+}
+
+async function saveRecentTradesRoiN(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    const input = header ? header.querySelector('input') : null;
+    const value = input ? Number(input.value) : NaN;
+    if (!Number.isInteger(value) || value < 1 || value > 700) {
+        showStatus('最近交易 ROI 单数必须是 1-700 的整数', 'warning');
+        if (input) input.focus();
+        return;
+    }
+    if (input) input.disabled = true;
+    try {
+        const resp = await fetch('/api/account-lists/recent-trades-roi/settings', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({n: value}),
+        });
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '保存失败');
+        recentTradesRoiN = Number(result.data.recent_trades_roi_n) || value;
+        recentTradesRoiHeaderEditing = false;
+        renderRecentTradesRoiHeader();
+        showStatus(`已保存：最近${recentTradesRoiN}单ROI`, 'success');
+        await loadFollowedAccounts();
+    } catch (error) {
+        showStatus('保存最近交易 ROI 单数失败: ' + error.message, 'danger');
+        if (input) input.disabled = false;
+    }
 }
 
 function applyFollowedRowSelection() {
@@ -1100,8 +1199,10 @@ function roiClass(r) {
 }
 
 function roiCell(item, period, strong = false) {
-    const value = item ? item[period + '_roi'] : null;
-    const complete = Boolean(item && item[period + '_roi_complete']);
+    const value = item ? item[period === 'recent_trades' ? 'recent_trades_roi' : period + '_roi'] : null;
+    const complete = period === 'recent_trades'
+        ? true
+        : Boolean(item && item[period + '_roi_complete']);
     const warning = complete
         ? ''
         : '<i class="bi bi-exclamation-triangle-fill text-warning ms-1" title="历史数据不完整" aria-label="历史数据不完整"></i>';
@@ -1277,20 +1378,22 @@ async function loadFollowedAccounts() {
 
         const items = result.data?.items || [];
         currentFollowedItems = items;
+        recentTradesRoiN = Number(result.data?.recent_trades_roi_n) || 30;
+        renderRecentTradesRoiHeader();
         const total = result.data?.total || 0;
         document.getElementById('followCount').textContent = '共 ' + total + ' 个账号';
 
         renderFollowedRows(items);
     } catch (e) {
         currentFollowedItems = [];
-        tbody.innerHTML = '<tr><td colspan="23" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="24" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
     }
 }
 
 function renderFollowedRows(items) {
     const tbody = document.getElementById('followTableBody');
     if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="23" class="text-center text-muted py-4">暂无关注账号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="24" class="text-center text-muted py-4">暂无关注账号</td></tr>';
         return;
     }
 
@@ -1347,6 +1450,7 @@ function renderFollowedRows(items) {
             ${renderNoteCell(wallet, item.note)}
             <td>${fmtMoney(item.position_value)}</td>
             <td>${fmtPositions(item.active_positions)}</td>
+            <td>${roiCell(item, 'recent_trades')}</td>
             <td>${roiCell(item, 'day')}</td>
             <td>${roiCell(item, 'week')}</td>
             <td>${roiCell(item, 'month')}</td>

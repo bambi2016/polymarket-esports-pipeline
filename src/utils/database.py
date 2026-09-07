@@ -635,6 +635,12 @@ class Database:
                 week_roi REAL,
                 month_roi REAL,
                 all_roi REAL,
+                recent_trades_roi_n INTEGER DEFAULT 30,
+                recent_trades_roi REAL,
+                recent_trades_count INTEGER DEFAULT 0,
+                recent_trades_invested INTEGER DEFAULT 0,
+                recent_trades_returned INTEGER DEFAULT 0,
+                recent_trades_profit INTEGER DEFAULT 0,
                 day_complete INTEGER DEFAULT 0,
                 week_complete INTEGER DEFAULT 0,
                 month_complete INTEGER DEFAULT 0,
@@ -648,6 +654,22 @@ class Database:
                 PRIMARY KEY(proxy_wallet, data_date)
             ) WITHOUT ROWID
         """)
+        # 兼容已有数据库：最近 N 单 ROI 作为现有 ROI 快照的扩展字段保存。
+        cursor.execute("PRAGMA table_info(leaderboard_user_roi_snapshots)")
+        roi_snapshot_cols = {r[1] for r in cursor.fetchall()}
+        roi_snapshot_migrations = {
+            "recent_trades_roi_n": "INTEGER DEFAULT 30",
+            "recent_trades_roi": "REAL",
+            "recent_trades_count": "INTEGER DEFAULT 0",
+            "recent_trades_invested": "INTEGER DEFAULT 0",
+            "recent_trades_returned": "INTEGER DEFAULT 0",
+            "recent_trades_profit": "INTEGER DEFAULT 0",
+        }
+        for column, column_type in roi_snapshot_migrations.items():
+            if column not in roi_snapshot_cols:
+                cursor.execute(
+                    f"ALTER TABLE leaderboard_user_roi_snapshots ADD COLUMN {column} {column_type}"
+                )
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_leaderboard_roi_snapshots_date
             ON leaderboard_user_roi_snapshots(data_date, proxy_wallet)
@@ -3272,16 +3294,24 @@ class Database:
                 INSERT INTO leaderboard_user_roi_snapshots (
                     proxy_wallet, data_date, as_of_timestamp,
                     day_roi, week_roi, month_roi, all_roi,
+                    recent_trades_roi_n, recent_trades_roi, recent_trades_count,
+                    recent_trades_invested, recent_trades_returned, recent_trades_profit,
                     day_complete, week_complete, month_complete, all_complete,
                     day_calculable, week_calculable, month_calculable, all_calculable,
                     roi_data_source, calculated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                 ON CONFLICT(proxy_wallet, data_date) DO UPDATE SET
                     as_of_timestamp = excluded.as_of_timestamp,
                     day_roi = excluded.day_roi,
                     week_roi = excluded.week_roi,
                     month_roi = excluded.month_roi,
                     all_roi = excluded.all_roi,
+                    recent_trades_roi_n = excluded.recent_trades_roi_n,
+                    recent_trades_roi = excluded.recent_trades_roi,
+                    recent_trades_count = excluded.recent_trades_count,
+                    recent_trades_invested = excluded.recent_trades_invested,
+                    recent_trades_returned = excluded.recent_trades_returned,
+                    recent_trades_profit = excluded.recent_trades_profit,
                     day_complete = excluded.day_complete,
                     week_complete = excluded.week_complete,
                     month_complete = excluded.month_complete,
@@ -3297,6 +3327,12 @@ class Database:
                 wallet, data_date, int(snapshot.get("as_of_timestamp") or 0),
                 snapshot.get("day_roi"), snapshot.get("week_roi"),
                 snapshot.get("month_roi"), snapshot.get("all_roi"),
+                int(snapshot.get("recent_trades_roi_n") or 30),
+                snapshot.get("recent_trades_roi"),
+                int(snapshot.get("recent_trades_count") or 0),
+                int(snapshot.get("recent_trades_invested") or 0),
+                int(snapshot.get("recent_trades_returned") or 0),
+                int(snapshot.get("recent_trades_profit") or 0),
                 1 if snapshot.get("day_complete") else 0,
                 1 if snapshot.get("week_complete") else 0,
                 1 if snapshot.get("month_complete") else 0,
@@ -3308,6 +3344,79 @@ class Database:
                 str(snapshot.get("roi_data_source") or "activity_hourly_cashflow"),
             ))
             conn.commit()
+        finally:
+            conn.close()
+
+    def calculate_recent_trades_roi(
+        self,
+        proxy_wallet: str,
+        recent_n: int = 30,
+    ) -> Dict[str, Any]:
+        """按本地已结束仓位汇总计算最近 N 单 ROI，不访问外部接口。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        n = max(1, min(int(recent_n or 30), 700))
+        if not wallet:
+            return {
+                "recent_trades_roi_n": n,
+                "recent_trades_roi": None,
+                "recent_trades_count": 0,
+                "recent_trades_invested": 0,
+                "recent_trades_returned": 0,
+                "recent_trades_profit": 0,
+            }
+
+        conn = self._get_conn()
+        try:
+            rows = conn.execute(
+                """
+                SELECT
+                    a.invested_usdc_micros,
+                    a.sold_usdc_micros,
+                    a.redeemed_usdc_micros,
+                    a.last_timestamp,
+                    a.position_key,
+                    CASE
+                        WHEN COALESCE(a.latest_redeem_timestamp, 0) > 0
+                            THEN a.latest_redeem_timestamp
+                        ELSE COALESCE((
+                            SELECT MAX(cp.timestamp)
+                            FROM leaderboard_user_closed_positions cp
+                            WHERE cp.proxy_wallet = a.proxy_wallet
+                              AND cp.condition_id = a.condition_id
+                              AND cp.asset = a.asset
+                        ), 0)
+                    END AS settled_timestamp
+                FROM leaderboard_user_activity_aggregates a
+                WHERE a.proxy_wallet = ?
+                  AND (
+                      COALESCE(a.redeem_count, 0) > 0
+                      OR EXISTS (
+                          SELECT 1
+                          FROM leaderboard_user_closed_positions cp
+                          WHERE cp.proxy_wallet = a.proxy_wallet
+                            AND cp.condition_id = a.condition_id
+                            AND cp.asset = a.asset
+                      )
+                  )
+                ORDER BY settled_timestamp DESC, a.last_timestamp DESC, a.position_key DESC
+                LIMIT ?
+                """,
+                (wallet, n),
+            ).fetchall()
+            invested = sum(int(row["invested_usdc_micros"] or 0) for row in rows)
+            returned = sum(
+                int(row["sold_usdc_micros"] or 0) + int(row["redeemed_usdc_micros"] or 0)
+                for row in rows
+            )
+            profit = returned - invested
+            return {
+                "recent_trades_roi_n": n,
+                "recent_trades_roi": (profit / invested) if invested > 0 else None,
+                "recent_trades_count": len(rows),
+                "recent_trades_invested": invested,
+                "recent_trades_returned": returned,
+                "recent_trades_profit": profit,
+            }
         finally:
             conn.close()
 
@@ -3327,6 +3436,14 @@ class Database:
         for period in ("day", "week", "month", "all"):
             result[f"{period}_complete"] = bool(result.get(f"{period}_complete"))
             result[f"{period}_calculable"] = bool(result.get(f"{period}_calculable"))
+        result["recent_trades_roi_n"] = int(result.get("recent_trades_roi_n") or 30)
+        for field in (
+            "recent_trades_count",
+            "recent_trades_invested",
+            "recent_trades_returned",
+            "recent_trades_profit",
+        ):
+            result[field] = int(result.get(field) or 0)
         return result
 
     def get_leaderboard_user_roi_snapshot(
@@ -4718,6 +4835,7 @@ class Database:
                 "week_roi": "rs.week_roi",
                 "month_roi": "rs.month_roi",
                 "all_roi": "rs.all_roi",
+                "recent_trades_roi": "rs.recent_trades_roi",
                 "join_time": "COALESCE(lt.join_time, '')",
                 "max_trade_amount": "COALESCE(lt.max_trade_amount, 0)",
                 "core_median_amount": "COALESCE(lt.core_median_amount, 0)",
@@ -4725,7 +4843,7 @@ class Database:
             }
             sort_expr = sort_fields.get(sort_by, sort_fields["position_value"])
             sort_direction = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
-            if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi"}:
+            if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi", "recent_trades_roi"}:
                 order_sql = (
                     f"CASE WHEN {sort_expr} IS NULL THEN 1 ELSE 0 END ASC, "
                     f"{sort_expr} {sort_direction}, fa.created_at DESC, fa.id DESC"
@@ -4781,6 +4899,12 @@ class Database:
                     rs.week_roi AS week_roi,
                     rs.month_roi AS month_roi,
                     rs.all_roi AS all_roi,
+                    rs.recent_trades_roi AS recent_trades_roi,
+                    COALESCE(rs.recent_trades_roi_n, 30) AS recent_trades_roi_n,
+                    COALESCE(rs.recent_trades_count, 0) AS recent_trades_count,
+                    COALESCE(rs.recent_trades_invested, 0) AS recent_trades_invested,
+                    COALESCE(rs.recent_trades_returned, 0) AS recent_trades_returned,
+                    COALESCE(rs.recent_trades_profit, 0) AS recent_trades_profit,
                     COALESCE(rs.day_complete, 0) AS day_roi_complete,
                     COALESCE(rs.week_complete, 0) AS week_roi_complete,
                     COALESCE(rs.month_complete, 0) AS month_roi_complete,

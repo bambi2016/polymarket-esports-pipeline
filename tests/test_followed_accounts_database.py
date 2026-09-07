@@ -145,6 +145,12 @@ def test_business_lists_use_roi_snapshots_and_put_missing_values_last(tmp_path):
         "week_roi": 0.25,
         "month_roi": 0.3,
         "all_roi": 0.4,
+        "recent_trades_roi_n": 30,
+        "recent_trades_roi": 0.2,
+        "recent_trades_count": 30,
+        "recent_trades_invested": 1000000,
+        "recent_trades_returned": 1200000,
+        "recent_trades_profit": 200000,
         "day_complete": True,
         "week_complete": True,
         "month_complete": True,
@@ -172,6 +178,21 @@ def test_business_lists_use_roi_snapshots_and_put_missing_values_last(tmp_path):
     assert [item["proxy_wallet"] for item in followed["items"]] == [wallet_a, wallet_b]
     assert followed["items"][0]["all_roi"] == 0.4
     assert followed["items"][1]["all_roi"] is None
+
+    recent_leaderboard = StatsService(str(db_path)).get_leaderboard_trackers(
+        data_date=data_date,
+        sort_by="recent_trades_roi",
+        sort_dir="desc",
+    )
+    recent_followed = db.list_followed_accounts(
+        sort_by="recent_trades_roi",
+        sort_dir="desc",
+    )
+    assert [item["proxy_wallet"] for item in recent_leaderboard["items"]] == [wallet_a, wallet_b]
+    assert recent_leaderboard["items"][0]["recent_trades_roi"] == 0.2
+    assert recent_leaderboard["items"][0]["recent_trades_count"] == 30
+    assert [item["proxy_wallet"] for item in recent_followed["items"]] == [wallet_a, wallet_b]
+    assert recent_followed["items"][0]["recent_trades_roi"] == 0.2
 
     db.upsert_leaderboard_user_roi_snapshot({
         "proxy_wallet": wallet_a,

@@ -22,8 +22,15 @@ from fastapi.responses import JSONResponse
 from src.utils.external_apis import (
     GAMMA_MARKETS_BY_SLUG_API,
 )
-from webapp.settings import POLYMARKET_WALLET_ADDRESS
+from webapp.settings import ADMIN_DB_PATH, POLYMARKET_WALLET_ADDRESS
 from webapp.services.account_pnl import get_or_fetch_account_pnl, normalize_interval
+from webapp.services.account_activity_roi import (
+    DEFAULT_RECENT_TRADES_ROI_N,
+    RECENT_TRADES_ROI_SETTING_KEY,
+    get_recent_trades_roi_n,
+    normalize_recent_trades_roi_n,
+)
+from webapp.services.admin_store import AdminStore
 
 try:
     from src.utils.slug_type import classify_slug
@@ -35,6 +42,7 @@ router = APIRouter()
 
 templates = None
 stats_service = None
+admin_store = None
 
 # ── 后台任务状态管理 ──
 _refresh_lock = threading.Lock()
@@ -60,10 +68,47 @@ _INSPECT_ACCOUNT_TASK_LIMIT = 200
 """
 
 
-def init(_templates, _stats_service):
-    global templates, stats_service
+def init(_templates, _stats_service, _admin_store=None):
+    global templates, stats_service, admin_store
     templates = _templates
     stats_service = _stats_service
+    admin_store = _admin_store
+
+
+def _get_admin_store():
+    global admin_store
+    if admin_store is None:
+        admin_store = AdminStore(db_path=ADMIN_DB_PATH)
+    return admin_store
+
+
+def _recent_trades_roi_settings() -> Dict[str, Any]:
+    store = _get_admin_store()
+    return {
+        "recent_trades_roi_n": get_recent_trades_roi_n(store),
+        "min": 1,
+        "max": 700,
+        "key": RECENT_TRADES_ROI_SETTING_KEY,
+    }
+
+
+@router.get("/api/account-lists/recent-trades-roi/settings", tags=["account_lists"])
+async def recent_trades_roi_settings():
+    return {"code": 0, "data": _recent_trades_roi_settings()}
+
+
+@router.post("/api/account-lists/recent-trades-roi/settings", tags=["account_lists"])
+async def update_recent_trades_roi_settings(payload: Dict[str, Any] = Body(default={} )):
+    try:
+        value = payload.get("n") if isinstance(payload, dict) else None
+        recent_n = normalize_recent_trades_roi_n(value)
+        _get_admin_store().set_app_setting(RECENT_TRADES_ROI_SETTING_KEY, str(recent_n))
+        return {"code": 0, "data": _recent_trades_roi_settings(), "msg": "最近交易 ROI 单数已保存"}
+    except ValueError as exc:
+        return JSONResponse(status_code=400, content={"code": 1, "msg": str(exc)})
+    except Exception as exc:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(exc)})
 
 
 @router.get("/api/current-wallet", tags=["config"])
@@ -384,6 +429,7 @@ async def leaderboard_tracker_list(
             max_core_median_amount=max_core_median_amount,
             tracker_tag=tracker_tag,
         )
+        data["recent_trades_roi_n"] = get_recent_trades_roi_n(_get_admin_store())
         return {"code": 0, "data": data}
     except Exception as e:
         traceback.print_exc()
@@ -918,6 +964,7 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
             min_core_median_amount=min_core_median_amount,
             max_core_median_amount=max_core_median_amount,
         )
+        data["recent_trades_roi_n"] = get_recent_trades_roi_n(_get_admin_store())
         return {"code": 0, "data": data}
     except Exception as e:
         traceback.print_exc()

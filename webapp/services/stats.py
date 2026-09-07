@@ -79,7 +79,7 @@ class StatsService:
                 data_date = row["data_date"] if row else ""
 
             # 排序字段白名单
-            allowed_sort = {"day_roi", "week_roi", "month_roi", "all_roi",
+            allowed_sort = {"day_roi", "week_roi", "month_roi", "all_roi", "recent_trades_roi",
                 "day_vol", "week_vol", "month_vol", "all_vol",
                 "day_pnl", "week_pnl", "month_pnl", "all_pnl",
                 "total_predictions", "active_positions",
@@ -210,7 +210,7 @@ class StatsService:
                     "rs.day_roi DESC, rs.all_roi DESC"
                 )
             else:
-                if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi"}:
+                if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi", "recent_trades_roi"}:
                     order_sql = (
                         f"CASE WHEN rs.{sort_by} IS NULL THEN 1 ELSE 0 END ASC, "
                         f"rs.{sort_by} {dir_sql}"
@@ -230,6 +230,12 @@ class StatsService:
                         rs.week_roi AS snapshot_week_roi,
                         rs.month_roi AS snapshot_month_roi,
                         rs.all_roi AS snapshot_all_roi,
+                        rs.recent_trades_roi,
+                        rs.recent_trades_roi_n,
+                        rs.recent_trades_count,
+                        rs.recent_trades_invested,
+                        rs.recent_trades_returned,
+                        rs.recent_trades_profit,
                         rs.day_complete, rs.week_complete, rs.month_complete, rs.all_complete,
                         rs.day_calculable, rs.week_calculable,
                         rs.month_calculable, rs.all_calculable,

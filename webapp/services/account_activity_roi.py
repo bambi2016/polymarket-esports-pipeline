@@ -10,11 +10,46 @@ from typing import Any, Dict, Optional
 
 ROI_DATA_SOURCE = "activity_hourly_cashflow"
 SNAPSHOT_TIMEZONE = ZoneInfo("Asia/Shanghai")
+RECENT_TRADES_ROI_SETTING_KEY = "account_lists.recent_trades_roi_n"
+DEFAULT_RECENT_TRADES_ROI_N = 30
+MIN_RECENT_TRADES_ROI_N = 1
+MAX_RECENT_TRADES_ROI_N = 700
 _PERIOD_HOURS = {
     "day": 24,
     "week": 168,
     "month": 720,
 }
+
+
+def normalize_recent_trades_roi_n(value: Any) -> int:
+    """校验最近 N 单配置，统一限制为 1-700 的整数。"""
+    try:
+        text = str(value).strip()
+        if not text or not text.isdigit():
+            raise ValueError
+        number = int(text)
+    except (TypeError, ValueError):
+        raise ValueError("最近交易 ROI 单数必须是 1-700 的整数")
+    if number < MIN_RECENT_TRADES_ROI_N or number > MAX_RECENT_TRADES_ROI_N:
+        raise ValueError("最近交易 ROI 单数必须是 1-700 的整数")
+    return number
+
+
+def get_recent_trades_roi_n(admin_store=None) -> int:
+    """读取共享配置；配置库不可用或配置缺失时使用默认值。"""
+    try:
+        if admin_store is None:
+            from webapp.services.admin_store import AdminStore
+            from webapp.settings import ADMIN_DB_PATH
+
+            admin_store = AdminStore(db_path=ADMIN_DB_PATH)
+        raw = admin_store.get_app_setting(
+            RECENT_TRADES_ROI_SETTING_KEY,
+            str(DEFAULT_RECENT_TRADES_ROI_N),
+        )
+        return normalize_recent_trades_roi_n(raw)
+    except Exception:
+        return DEFAULT_RECENT_TRADES_ROI_N
 
 
 def _cashflow_micros(totals: Dict[str, int]) -> int:
@@ -59,12 +94,18 @@ def calculate_wallet_activity_rois(
     *,
     as_of_timestamp: Optional[int] = None,
     save_snapshot: bool = False,
+    recent_trades_roi_n: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """只读本地小时聚合，计算日、周、月和全部现金流 ROI。"""
+    """只读本地聚合，计算日、周、月、全部和最近 N 单现金流 ROI。"""
     wallet = str(proxy_wallet or "").strip().lower()
     if not wallet:
         raise ValueError("钱包地址不能为空")
     as_of = int(time.time()) if as_of_timestamp is None else int(as_of_timestamp)
+    recent_n = (
+        get_recent_trades_roi_n()
+        if recent_trades_roi_n is None
+        else normalize_recent_trades_roi_n(recent_trades_roi_n)
+    )
     end_hour = (max(0, as_of) // 3600) * 3600
     state = db.get_leaderboard_user_activity_hourly_sync_state(wallet)
 
@@ -75,6 +116,7 @@ def calculate_wallet_activity_rois(
         "as_of_timestamp": as_of,
         "ignored_activity_count": 0,
         "periods": {},
+        "recent_trades_roi_n": recent_n,
     }
     for period, hours in _PERIOD_HOURS.items():
         start_hour = end_hour - (hours - 1) * 3600
@@ -134,6 +176,9 @@ def calculate_wallet_activity_rois(
     }
     result["ignored_activity_count"] = int(all_totals.get("ignored_count") or 0)
 
+    recent_trades = db.calculate_recent_trades_roi(wallet, recent_n)
+    result.update(recent_trades)
+
     if save_snapshot:
         save_wallet_roi_snapshot(db, result)
     return result
@@ -148,6 +193,14 @@ def save_wallet_roi_snapshot(db, roi_result: Dict[str, Any]) -> Dict[str, Any]:
         "data_date": datetime.fromtimestamp(as_of, tz=SNAPSHOT_TIMEZONE).date().isoformat(),
         "as_of_timestamp": as_of,
         "roi_data_source": ROI_DATA_SOURCE,
+        "recent_trades_roi_n": int(
+            roi_result.get("recent_trades_roi_n") or DEFAULT_RECENT_TRADES_ROI_N
+        ),
+        "recent_trades_roi": roi_result.get("recent_trades_roi"),
+        "recent_trades_count": int(roi_result.get("recent_trades_count") or 0),
+        "recent_trades_invested": int(roi_result.get("recent_trades_invested") or 0),
+        "recent_trades_returned": int(roi_result.get("recent_trades_returned") or 0),
+        "recent_trades_profit": int(roi_result.get("recent_trades_profit") or 0),
     }
     for period in ("day", "week", "month", "all"):
         snapshot[f"{period}_roi"] = roi_result.get(f"{period}_roi")
@@ -213,6 +266,12 @@ def apply_roi_snapshot_to_metrics(
             merged[f"{period}_roi"] = None
             merged[f"{period}_roi_complete"] = False
             merged[f"{period}_roi_calculable"] = False
+        merged["recent_trades_roi_n"] = DEFAULT_RECENT_TRADES_ROI_N
+        merged["recent_trades_roi"] = None
+        merged["recent_trades_count"] = 0
+        merged["recent_trades_invested"] = 0
+        merged["recent_trades_returned"] = 0
+        merged["recent_trades_profit"] = 0
         merged["roi_data_source"] = ROI_DATA_SOURCE
         merged["roi_as_of"] = None
         merged["roi_history_complete"] = False
@@ -221,6 +280,14 @@ def apply_roi_snapshot_to_metrics(
         merged[f"{period}_roi"] = snapshot.get(f"{period}_roi")
         merged[f"{period}_roi_complete"] = bool(snapshot.get(f"{period}_complete"))
         merged[f"{period}_roi_calculable"] = bool(snapshot.get(f"{period}_calculable"))
+    merged["recent_trades_roi_n"] = int(
+        snapshot.get("recent_trades_roi_n") or DEFAULT_RECENT_TRADES_ROI_N
+    )
+    merged["recent_trades_roi"] = snapshot.get("recent_trades_roi")
+    merged["recent_trades_count"] = int(snapshot.get("recent_trades_count") or 0)
+    merged["recent_trades_invested"] = int(snapshot.get("recent_trades_invested") or 0)
+    merged["recent_trades_returned"] = int(snapshot.get("recent_trades_returned") or 0)
+    merged["recent_trades_profit"] = int(snapshot.get("recent_trades_profit") or 0)
     merged["roi_data_source"] = str(snapshot.get("roi_data_source") or ROI_DATA_SOURCE)
     merged["roi_as_of"] = int(snapshot.get("as_of_timestamp") or 0)
     merged["roi_history_complete"] = bool(snapshot.get("all_complete"))

@@ -81,7 +81,11 @@ async def lifespan(app: FastAPI):
     container.templates = _build_templates()
 
     # 注入到各路由模块
-    leaderboard_tracker.init(container.templates, container.stats_service)
+    leaderboard_tracker.init(
+        container.templates,
+        container.stats_service,
+        container.admin_store,
+    )
     market_management.init(container.templates)
     positions_management.init(container.templates)
     scheduled_tasks.init(container.scheduled_task_manager, container.templates)
