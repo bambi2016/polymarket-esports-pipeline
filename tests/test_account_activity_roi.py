@@ -215,6 +215,36 @@ def test_recent_trades_roi_filters_unfinished_and_uses_settlement_time(tmp_path)
     assert math.isclose(result["recent_trades_roi"], 20 / 300)
 
 
+def test_recent_trades_roi_includes_partial_sales_by_sold_share_cost_basis(tmp_path):
+    db = Database(str(tmp_path / "partial-sale.db"))
+    rows = [
+        _activity("buy", 100, side="BUY", amount=30),
+        _activity("partial-sell", 200, side="SELL", amount=20),
+    ]
+    for row in rows[1:]:
+        row["conditionId"] = rows[0]["conditionId"]
+        row["asset"] = rows[0]["asset"]
+    rows[0]["usdcSize"] = 30
+    rows[1]["usdcSize"] = 30
+    db.upsert_leaderboard_user_activity(
+        WALLET,
+        _records(rows),
+        storage_mode="aggregate_only",
+        checked_through_timestamp=NOW,
+        backfill_complete=True,
+    )
+
+    result = db.calculate_recent_trades_roi(WALLET, recent_n=30)
+
+    # 20 of 30 shares are sold. Their proportional cost is 20 USDC,
+    # so the realized ROI is (30 - 20) / 20 = 50%.
+    assert result["recent_trades_count"] == 1
+    assert result["recent_trades_invested"] == 20_000_000
+    assert result["recent_trades_returned"] == 30_000_000
+    assert result["recent_trades_profit"] == 10_000_000
+    assert math.isclose(result["recent_trades_roi"], 0.5)
+
+
 def test_recent_trades_roi_setting_defaults_persists_and_rejects_invalid_values(tmp_path):
     store = AdminStore(str(tmp_path / "admin.db"))
 

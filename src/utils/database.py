@@ -3352,7 +3352,7 @@ class Database:
         proxy_wallet: str,
         recent_n: int = 30,
     ) -> Dict[str, Any]:
-        """按本地已结束仓位汇总计算最近 N 单 ROI，不访问外部接口。"""
+        """按本地已实现份额汇总计算最近 N 单 ROI，不访问外部接口。"""
         wallet = str(proxy_wallet or "").strip().lower()
         n = max(1, min(int(recent_n or 30), 700))
         if not wallet:
@@ -3373,23 +3373,46 @@ class Database:
                     a.invested_usdc_micros,
                     a.sold_usdc_micros,
                     a.redeemed_usdc_micros,
+                    a.buy_shares_micros,
+                    a.sell_shares_micros,
+                    a.redeem_count,
                     a.last_timestamp,
                     a.position_key,
                     CASE
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM leaderboard_user_closed_positions cp
+                            WHERE cp.proxy_wallet = a.proxy_wallet
+                              AND cp.condition_id = a.condition_id
+                              AND cp.asset = a.asset
+                        ) THEN 1
+                        ELSE 0
+                    END AS has_closed_position,
+                    CASE
                         WHEN COALESCE(a.latest_redeem_timestamp, 0) > 0
                             THEN a.latest_redeem_timestamp
-                        ELSE COALESCE((
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM leaderboard_user_closed_positions cp
+                            WHERE cp.proxy_wallet = a.proxy_wallet
+                              AND cp.condition_id = a.condition_id
+                              AND cp.asset = a.asset
+                        ) THEN COALESCE((
                             SELECT MAX(cp.timestamp)
                             FROM leaderboard_user_closed_positions cp
                             WHERE cp.proxy_wallet = a.proxy_wallet
                               AND cp.condition_id = a.condition_id
                               AND cp.asset = a.asset
-                        ), 0)
+                        ), a.last_timestamp)
+                        WHEN COALESCE(a.sell_shares_micros, 0) > 0
+                            THEN a.last_timestamp
+                        ELSE 0
                     END AS settled_timestamp
                 FROM leaderboard_user_activity_aggregates a
                 WHERE a.proxy_wallet = ?
                   AND (
                       COALESCE(a.redeem_count, 0) > 0
+                      OR COALESCE(a.sell_shares_micros, 0) > 0
                       OR EXISTS (
                           SELECT 1
                           FROM leaderboard_user_closed_positions cp
@@ -3403,16 +3426,45 @@ class Database:
                 """,
                 (wallet, n),
             ).fetchall()
-            invested = sum(int(row["invested_usdc_micros"] or 0) for row in rows)
-            returned = sum(
-                int(row["sold_usdc_micros"] or 0) + int(row["redeemed_usdc_micros"] or 0)
-                for row in rows
-            )
+            invested = 0
+            returned = 0
+            realized_rows = 0
+            for row in rows:
+                position_invested = int(row["invested_usdc_micros"] or 0)
+                sold = int(row["sold_usdc_micros"] or 0)
+                redeemed = int(row["redeemed_usdc_micros"] or 0)
+                buy_shares = int(row["buy_shares_micros"] or 0)
+                sell_shares = int(row["sell_shares_micros"] or 0)
+                is_fully_closed = bool(
+                    int(row["redeem_count"] or 0) > 0
+                    or int(row["has_closed_position"] or 0) > 0
+                )
+
+                if is_fully_closed:
+                    # Resolution/redeem closes the remaining shares as well.
+                    realized_invested = position_invested
+                    realized_returned = sold + redeemed
+                elif sell_shares > 0 and buy_shares > 0 and position_invested > 0:
+                    # A partial sell realizes only the sold shares. Allocate
+                    # the original cost basis proportionally to those shares.
+                    realized_shares = min(sell_shares, buy_shares)
+                    realized_invested = (
+                        position_invested * realized_shares // buy_shares
+                    )
+                    realized_returned = sold
+                else:
+                    continue
+
+                if realized_invested <= 0:
+                    continue
+                invested += realized_invested
+                returned += realized_returned
+                realized_rows += 1
             profit = returned - invested
             return {
                 "recent_trades_roi_n": n,
                 "recent_trades_roi": (profit / invested) if invested > 0 else None,
-                "recent_trades_count": len(rows),
+                "recent_trades_count": realized_rows,
                 "recent_trades_invested": invested,
                 "recent_trades_returned": returned,
                 "recent_trades_profit": profit,
