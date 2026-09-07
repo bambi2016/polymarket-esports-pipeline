@@ -1851,18 +1851,43 @@ function getPositionConditionId(pos) {
 }
 
 function getPositionAssetId(pos) {
-    return normalizePositionId(pos?.asset ?? pos?.token_id ?? pos?.tokenId ?? pos?.clob_token_id);
+    return normalizePositionId(
+        pos?.asset
+        ?? pos?.asset_id
+        ?? pos?.token_id
+        ?? pos?.tokenId
+        ?? pos?.clob_token_id
+        ?? pos?.clobTokenId
+    );
 }
 
 function fmtOwnHoldingAvgPrice(value) {
-    const price = parseFloat(value);
+    const price = parsePositionPrice(value);
     if (!Number.isFinite(price)) return '-';
     return (price * 100).toFixed(1) + '%';
 }
 
+function parsePositionPrice(value) {
+    if (value == null || value === '') return null;
+    const text = String(value).trim();
+    if (!text) return null;
+    const parsed = parseFloat(text.replace(/[$,\s]/g, ''));
+    if (!Number.isFinite(parsed)) return null;
+    if (text.includes('%')) return parsed / 100;
+    return parsed;
+}
+
 function getPositionAvgPriceValue(pos) {
-    const value = parseFloat(pos?.avgPrice ?? pos?.avg_price ?? pos?.averagePrice ?? pos?.average_price);
-    return Number.isFinite(value) ? value : null;
+    return parsePositionPrice(
+        pos?.avgPrice
+        ?? pos?.avg_price
+        ?? pos?.averagePrice
+        ?? pos?.average_price
+        ?? pos?.averageBuyPrice
+        ?? pos?.average_buy_price
+        ?? pos?.entryPrice
+        ?? pos?.entry_price
+    );
 }
 
 function getPositionSizeValue(pos) {
@@ -1880,10 +1905,28 @@ function renderOwnHoldingShareRatioHtml(pos, match) {
 }
 
 function renderOwnHoldingSlippageHtml(pos, match, reverse) {
-    if (reverse) return '';
+    if (reverse) {
+        console.debug('[持仓v] 反向持仓不展示滑点', {
+            conditionId: getPositionConditionId(pos),
+            targetAsset: getPositionAssetId(pos),
+            ownAsset: getPositionAssetId(match),
+        });
+        return '';
+    }
     const targetAvgPrice = getPositionAvgPriceValue(pos);
     const ownAvgPrice = getPositionAvgPriceValue(match);
-    if (targetAvgPrice == null || ownAvgPrice == null || targetAvgPrice === 0) return '';
+    if (targetAvgPrice == null || ownAvgPrice == null || targetAvgPrice === 0) {
+        console.debug('[持仓v] 滑点暂无法计算', {
+            conditionId: getPositionConditionId(pos),
+            targetAsset: getPositionAssetId(pos),
+            ownAsset: getPositionAssetId(match),
+            targetAvgPrice,
+            ownAvgPrice,
+            targetPosition: pos,
+            ownPosition: match,
+        });
+        return '<span class="position-own-holding-slippage-missing" title="缺少可计算的平均买入价格">滑点 -</span>';
+    }
     const diffRatio = (targetAvgPrice - ownAvgPrice) / targetAvgPrice;
     const cls = diffRatio >= 0 ? 'position-own-holding-slippage-positive' : 'position-own-holding-slippage-negative';
     return `<span class="${cls}">滑点 ${positionSafeText(fmtPctValue(diffRatio))}</span>`;
@@ -1902,7 +1945,7 @@ function renderOwnHoldingDetails(pos) {
     return matches.map(match => {
         const amount = parseUsdLikeValue(match?.initialValue ?? match?.initial_value);
         const amountText = amount == null ? '-' : positionFmtFullMoney(amount);
-        const avgText = fmtOwnHoldingAvgPrice(match?.avgPrice ?? match?.avg_price);
+        const avgText = fmtOwnHoldingAvgPrice(getPositionAvgPriceValue(match));
         const curText = fmtOwnHoldingAvgPrice(match?.curPrice ?? match?.cur_price ?? match?.currentPrice ?? match?.current_price);
         const matchAsset = getPositionAssetId(match);
         const reverse = rowAsset && matchAsset && rowAsset !== matchAsset;
@@ -1913,8 +1956,8 @@ function renderOwnHoldingDetails(pos) {
             <span>金额 ${positionSafeText(amountText)}</span>
             <span>均价： ${positionSafeText(avgText)} </span>
             <span>当前价格 ${positionSafeText(curText)}</span>
+            ${slippageHtml}
             ${shareRatioHtml}
-            
             ${reverse ? '<span class="position-own-holding-reverse">反向</span>' : ''}
         </div>`;
     }).join('');

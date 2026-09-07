@@ -1208,6 +1208,11 @@ a.positions-activity-market:hover {
         font-weight: 800;
         white-space: nowrap;
     }
+    .position-own-holding-slippage-missing {
+        color: #6c757d;
+        font-weight: 700;
+        white-space: nowrap;
+    }
     .position-rise {
         color: #198754;
         background: #eaf7ef;
