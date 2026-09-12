@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "polymarket-esports-pipeline"
+version = "0.1.0"
+description = "Polymarket esports data pipeline with 3-stage prediction"
+requires-python = ">=3.9"
+
+[tool.setuptools.packages.find]
+where = ["src"]

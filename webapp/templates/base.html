@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Polymarket 数据后台{% endblock %}</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="shortcut icon" type="image/svg+xml" href="/static/favicon.svg">
+    <meta name="theme-color" content="#0b1220">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/user_diagnostic.css?v=20260913b">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <style>
+        :root {
+            --sidebar-width: 240px;
+            --sidebar-bg: #1a1d23;
+            --sidebar-hover: #2a2d35;
+            --sidebar-active: #0d6efd;
+            --topbar-height: 56px;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background: #f5f6fa;
+            min-height: 100vh;
+        }
+        /* ── 侧边栏 ── */
+        .sidebar {
+            position: fixed; top: 0; left: 0; bottom: 0;
+            width: var(--sidebar-width);
+            background: var(--sidebar-bg);
+            color: #adb5bd;
+            z-index: 1000;
+            display: flex; flex-direction: column;
+            transition: transform 0.2s;
+        }
+        .sidebar-brand {
+            height: var(--topbar-height);
+            display: flex; align-items: center; padding: 0 1.25rem;
+            font-size: 1.1rem; font-weight: 600; color: #fff;
+            border-bottom: 1px solid #2a2d35;
+            gap: 0.5rem;
+        }
+        .sidebar-brand i { font-size: 1.3rem; color: #0d6efd; }
+        .sidebar-nav { flex: 1; overflow-y: auto; padding: 0.75rem 0; }
+        .sidebar-nav .nav-item {
+            display: flex; align-items: center; gap: 0.75rem;
+            padding: 0.65rem 1.25rem; margin: 0.125rem 0.5rem; border-radius: 0.5rem;
+            color: #adb5bd; text-decoration: none; font-size: 0.925rem;
+            transition: all 0.15s;
+        }
+        .sidebar-nav .nav-item:hover { background: var(--sidebar-hover); color: #e9ecef; }
+        .sidebar-nav .nav-item.active { background: var(--sidebar-active); color: #fff; }
+        .sidebar-nav .nav-item i { font-size: 1.1rem; width: 1.25rem; text-align: center; }
+        .sidebar-footer {
+            padding: 0.75rem 1.25rem; border-top: 1px solid #2a2d35;
+            font-size: 0.75rem; color: #6c757d;
+        }
+        /* ── 主内容区 ── */
+        .main-content {
+            margin-left: var(--sidebar-width);
+            min-height: 100vh;
+        }
+        body.no-sidebar .sidebar {
+            display: none;
+        }
+        body.no-sidebar .main-content {
+            margin-left: 0;
+        }
+        .topbar {
+            height: var(--topbar-height);
+            background: #fff;
+            border-bottom: 1px solid #e9ecef;
+            display: flex; align-items: center; padding: 0 1.5rem;
+            position: sticky; top: 0; z-index: 999;
+        }
+        .topbar-title { font-size: 1.1rem; font-weight: 600; color: #212529; }
+        .page-body { padding: 1.5rem; }
+        /* ── 通用卡片 ── */
+        .card { border: none; border-radius: 0.75rem; box-shadow: 0 1px 3px rgba(0,0,0,0.08); margin-bottom: 1.25rem; }
+        .card-header {
+            background: transparent; border-bottom: 1px solid #e9ecef;
+            padding: 1rem 1.25rem; font-weight: 600; font-size: 0.95rem;
+        }
+        /* ── 状态徽章 ── */
+        .badge-status { font-size: 0.8rem; padding: 0.3em 0.65em; border-radius: 0.5rem; }
+        .badge-status.pending { background: #fff3cd; color: #856404; }
+        .badge-status.running { background: #cce5ff; color: #004085; }
+        .badge-status.success { background: #d4edda; color: #155724; }
+        .badge-status.failed  { background: #f8d7da; color: #721c24; }
+        .btn:not(.btn-close),
+        button:not(.btn-close) {
+            transition:
+                background-color 0.14s ease,
+                border-color 0.14s ease,
+                color 0.14s ease,
+                box-shadow 0.12s ease,
+                filter 0.12s ease,
+                transform 0.08s ease;
+        }
+        .btn:not(.btn-close):not(:disabled):not(.disabled):active,
+        button:not(.btn-close):not(:disabled):not(.disabled):active,
+        .btn:not(.btn-close).app-button-pressed,
+        button:not(.btn-close).app-button-pressed {
+            transform: translateY(1px) scale(0.96);
+            filter: brightness(0.68) saturate(1.35);
+            box-shadow: inset 0 3px 8px rgba(0, 0, 0, 0.36), 0 0 0 3px rgba(13, 110, 253, 0.2) !important;
+        }
+        .btn:not(.btn-close).app-button-clicked,
+        button:not(.btn-close).app-button-clicked {
+            filter: brightness(0.76) saturate(1.3);
+            box-shadow: 0 0 0 4px rgba(13, 110, 253, 0.26) !important;
+        }
+        .btn-primary:not(:disabled):not(.disabled):hover {
+            background-color: #003b95;
+            border-color: #00317c;
+            color: #fff;
+        }
+        .btn-success:not(:disabled):not(.disabled):hover {
+            background-color: #0f5132;
+            border-color: #0a3622;
+            color: #fff;
+        }
+        .btn-secondary:not(:disabled):not(.disabled):hover {
+            background-color: #343a40;
+            border-color: #212529;
+            color: #fff;
+        }
+        .btn-danger:not(:disabled):not(.disabled):hover {
+            background-color: #8f1522;
+            border-color: #78111d;
+            color: #fff;
+        }
+        .btn-outline-primary:not(:disabled):not(.disabled):hover,
+        .btn-outline-secondary:not(:disabled):not(.disabled):hover,
+        .btn-outline-success:not(:disabled):not(.disabled):hover {
+            background-color: #003b95;
+            border-color: #00317c;
+            color: #fff;
+        }
+        .btn-outline-danger:not(:disabled):not(.disabled):hover {
+            background-color: #8f1522;
+            border-color: #78111d;
+            color: #fff;
+        }
+        /* ── 响应式 ── */
+        @media (max-width: 768px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .main-content { margin-left: 0; }
+        }
+        /* ── 统计卡片 ── */
+        .stat-card {
+            background: #fff; border-radius: 0.75rem; padding: 1.25rem;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+            transition: transform 0.15s;
+        }
+        .stat-card:hover { transform: translateY(-2px); }
+        .stat-card .stat-value { font-size: 1.75rem; font-weight: 700; color: #212529; }
+        .stat-card .stat-label { font-size: 0.85rem; color: #6c757d; margin-top: 0.25rem; }
+        .stat-card .stat-icon { font-size: 2rem; opacity: 0.15; position: absolute; right: 1rem; top: 1rem; }
+        .stat-card { position: relative; }
+        /* ── 进度条动画 ── */
+        .progress-running { animation: progressPulse 1.5s ease-in-out infinite; }
+        @keyframes progressPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .app-toast-stack {
+            position: fixed;
+            top: calc(var(--topbar-height) + 196px);
+            right: 16px;
+            z-index: 3000;
+            width: min(360px, calc(100vw - 32px));
+            pointer-events: none;
+        }
+        .app-toast {
+            pointer-events: auto;
+            margin-bottom: 0.5rem;
+            border-radius: 8px;
+            border-left-width: 4px;
+            box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16);
+            font-size: 0.86rem;
+            padding: 0.62rem 0.8rem;
+        }
+        .app-toast .btn-close {
+            padding: 0.7rem;
+            font-size: 0.72rem;
+        }
+	    </style>
+    {% block extra_head %}{% endblock %}
+</head>
+<body class="{% if hide_sidebar %}no-sidebar{% endif %}">
+    {% if not hide_sidebar %}
+    <!-- 侧边栏 -->
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-brand">
+            <i class="bi bi-graph-up-arrow"></i>
+            <span>Polymarket 数据后台</span>
+        </div>
+        <nav class="sidebar-nav">
+            <a href="/leaderboard-tracker" class="nav-item {% if active_page == 'leaderboard_tracker' %}active{% endif %}">
+                <i class="bi bi-people-fill"></i> 跟单追踪
+            </a>
+            <a href="/followed-accounts" class="nav-item {% if active_page == 'followed_accounts' %}active{% endif %}">
+                <i class="bi bi-star-fill"></i> 关注账号
+            </a>
+            <a href="/market-management" class="nav-item {% if active_page == 'market_management' %}active{% endif %}">
+                <i class="bi bi-calendar-event-fill"></i> 市场管理
+            </a>
+            <a href="/market-management/realtime-prices" class="nav-item {% if active_page == 'market_realtime_prices' %}active{% endif %}">
+                <i class="bi bi-broadcast-pin"></i> 实时价格曲线
+            </a>
+            <a href="/market-management/history-prices" class="nav-item {% if active_page == 'market_history_prices' %}active{% endif %}">
+                <i class="bi bi-activity"></i> 历史价格曲线
+            </a>
+            <a href="/positions-management" class="nav-item {% if active_page == 'positions_management' %}active{% endif %}">
+                <i class="bi bi-briefcase-fill"></i> 持仓管理
+            </a>
+            <a href="/scheduled-tasks" class="nav-item {% if active_page == 'scheduled_tasks' %}active{% endif %}">
+                <i class="bi bi-clock-history"></i> 定时任务
+            </a>
+        </nav>
+        <div class="sidebar-footer">
+            <i class="bi bi-info-circle"></i> v1.0.0
+        </div>
+    </aside>
+    {% endif %}
+
+    <!-- 主内容 -->
+    <div class="main-content">
+        <header class="topbar">
+            {% if not hide_sidebar %}
+            <button class="btn btn-sm btn-outline-secondary d-md-none me-2" onclick="document.getElementById('sidebar').classList.toggle('open')">
+                <i class="bi bi-list"></i>
+            </button>
+            {% endif %}
+            <span class="topbar-title">{% block topbar_title %}概览{% endblock %}</span>
+            <div class="ms-auto d-flex align-items-center gap-2">
+                <input class="form-control form-control-sm" id="userDiagnosticInput" type="text" placeholder="钱包地址或用户链接" aria-label="钱包地址或 Polymarket 用户链接">
+                <button class="btn btn-sm btn-outline-primary user-diagnostic-trigger" type="button" onclick="openUserDiagnostic(event)">
+                    <i class="bi bi-search me-1"></i>用户诊断
+                </button>
+            </div>
+        </header>
+        <main class="page-body">
+            {% block content %}{% endblock %}
+        </main>
+	    </div>
+        {% include 'partials/user_diagnostic_modal.html' %}
+	    <div class="app-toast-stack" id="appToastStack" aria-live="polite" aria-atomic="true"></div>
+
+	    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+	    <script>
+	        let activeFeedbackButton = null;
+
+	        function getFeedbackButton(target) {
+	            if (!target || !target.closest) return null;
+	            const button = target.closest('button:not(.btn-close), a.btn:not(.btn-close)');
+	            if (!button || button.disabled || button.classList.contains('disabled') || button.getAttribute('aria-disabled') === 'true') {
+	                return null;
+	            }
+	            return button;
+	        }
+
+	        function releaseButtonFeedback(button, clicked = false) {
+	            if (!button) return;
+	            button.classList.remove('app-button-pressed');
+	            if (clicked) {
+	                button.classList.add('app-button-clicked');
+	                clearTimeout(button._appButtonFeedbackTimer);
+	                button._appButtonFeedbackTimer = setTimeout(() => {
+	                    button.classList.remove('app-button-clicked');
+	                }, 180);
+	            }
+	        }
+
+	        document.addEventListener('pointerdown', (event) => {
+	            const button = getFeedbackButton(event.target);
+	            if (!button) return;
+	            activeFeedbackButton = button;
+	            button.classList.add('app-button-pressed');
+	        });
+	        document.addEventListener('pointerup', () => {
+	            releaseButtonFeedback(activeFeedbackButton, true);
+	            activeFeedbackButton = null;
+	        });
+	        document.addEventListener('pointercancel', () => {
+	            releaseButtonFeedback(activeFeedbackButton);
+	            activeFeedbackButton = null;
+	        });
+	        document.addEventListener('keydown', (event) => {
+	            if (event.key !== 'Enter' && event.key !== ' ') return;
+	            const button = getFeedbackButton(event.target);
+	            if (!button) return;
+	            activeFeedbackButton = button;
+	            button.classList.add('app-button-pressed');
+	        });
+	        document.addEventListener('keyup', (event) => {
+	            if (event.key !== 'Enter' && event.key !== ' ') return;
+	            releaseButtonFeedback(activeFeedbackButton || getFeedbackButton(event.target), true);
+	            activeFeedbackButton = null;
+	        });
+
+	        window.showToast = function(message, type = 'success', options = {}) {
+	            const stack = document.getElementById('appToastStack');
+	            if (!stack) return null;
+	            const variant = {
+	                success: 'success',
+	                info: 'info',
+	                warning: 'warning',
+	                danger: 'danger',
+	                error: 'danger',
+	            }[type] || 'info';
+	            const id = options.id ? 'toast-' + options.id : '';
+	            let toast = id ? document.getElementById(id) : null;
+	            if (!toast) {
+	                toast = document.createElement('div');
+	                if (id) toast.id = id;
+	                toast.setAttribute('role', variant === 'danger' ? 'alert' : 'status');
+	                toast.innerHTML = '<div class="d-flex align-items-start gap-2">'
+	                    + '<div class="toast-message flex-grow-1"></div>'
+	                    + '<button type="button" class="btn-close ms-auto" aria-label="关闭"></button>'
+	                    + '</div>';
+	                toast.querySelector('.btn-close').addEventListener('click', () => toast.remove());
+	                stack.appendChild(toast);
+	            }
+	            toast.className = 'alert alert-' + variant + ' app-toast';
+	            toast.querySelector('.toast-message').textContent = message || '';
+	            if (toast._hideTimer) clearTimeout(toast._hideTimer);
+	            const delay = options.delay ?? (variant === 'danger' ? 6000 : variant === 'warning' ? 4500 : 3000);
+	            if (delay > 0) {
+	                toast._hideTimer = setTimeout(() => toast.remove(), delay);
+	            }
+	            return toast;
+	        };
+	    </script>
+        <script src="/static/js/user_diagnostic.js?v=20260913b"></script>
+	    {% block extra_scripts %}{% endblock %}
+	</body>
+</html>

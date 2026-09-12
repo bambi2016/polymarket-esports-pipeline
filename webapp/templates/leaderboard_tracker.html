@@ -1,0 +1,1976 @@
+{% extends "base.html" %}
+{% block title %}热门跟单账号追踪 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}热门跟单账号追踪{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="/static/css/positions_drawer.css">
+<link rel="stylesheet" href="/static/css/account_score.css">
+<style>
+    .tracker-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .tracker-top {
+        display: grid;
+        grid-template-columns: minmax(220px, 1fr) minmax(440px, auto) minmax(360px, 1.2fr);
+        gap: 1rem;
+        align-items: center;
+        padding: 1rem 1.25rem;
+        border-bottom: 1px solid #e9ecef;
+    }
+    .tracker-title-line {
+        display: flex;
+        align-items: baseline;
+        gap: 0.65rem;
+        flex-wrap: wrap;
+        min-width: 0;
+    }
+    .tracker-title {
+        color: #1f2937;
+        font-size: 1.18rem;
+        font-weight: 700;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+    .tracker-updated {
+        color: #6c757d;
+        font-size: 0.78rem;
+        white-space: nowrap;
+    }
+    .tracker-actions {
+        display: flex;
+        justify-content: center;
+        gap: 0.5rem;
+        align-items: center;
+    }
+    .tracker-actions .btn {
+        min-width: 96px;
+        font-weight: 600;
+    }
+    .tracker-main-action {
+        min-width: 112px !important;
+        min-height: 36px;
+        padding: 0.42rem 1rem;
+        font-size: 0.86rem;
+    }
+    .tracker-search {
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
+    }
+    .account-search-group {
+        flex: 1 1 360px;
+        max-width: 430px;
+    }
+    .account-search-group .form-control {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        font-size: 0.75rem;
+    }
+    .date-select {
+        flex: 0 0 120px;
+    }
+    .today-refresh {
+        flex: 0 0 auto;
+        white-space: nowrap;
+    }
+    .tracker-status-area {
+        padding: 0 1.25rem;
+    }
+    .tracker-status-message {
+        margin: 0.75rem 0 0;
+    }
+    .tracker-table-wrap {
+        overflow-x: auto;
+    }
+    .tracker-table {
+        min-width: 1910px;
+        margin-bottom: 0;
+        font-size: 0.78rem;
+        border-color: #e7eaf0;
+    }
+    .tracker-table col.col-rank { width: 46px; }
+    .tracker-table col.col-op { width: 104px; }
+    .tracker-table col.col-score { width: 86px; }
+    .tracker-table col.col-name { width: 220px; }
+    .tracker-table col.col-number { width: 96px; }
+    .tracker-table col.col-money { width: 106px; }
+    .tracker-table col.col-roi { width: 88px; }
+    .tracker-table col.col-tags { width: 132px; }
+    .tracker-table col.col-date { width: 116px; }
+    .tracker-table col.col-views { width: 96px; }
+    .tracker-table th,
+    .tracker-table td {
+        padding: 0.42rem 0.38rem;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .tracker-table tbody tr.tracker-row-selected > td {
+        background-color: #fff3cd !important;
+    }
+    .tracker-table tbody tr.tracker-row-selected:hover > td {
+        background-color: #ffe8a3 !important;
+    }
+    .tracker-table tbody tr.tracker-row-selected > td:first-child {
+        box-shadow: inset 4px 0 0 #f59f00;
+    }
+    .filter-row th {
+        background: #fff;
+        border-bottom: 1px solid #dfe5ee;
+        padding: 0.38rem 0.28rem 0.45rem;
+        vertical-align: bottom;
+    }
+    .header-row th {
+        background: #f8fafc;
+        color: #4b5563;
+        border-bottom: 1px solid #dfe5ee;
+        font-weight: 600;
+    }
+    .result-count {
+        display: inline-flex;
+        align-items: center;
+        min-height: 50px;
+        color: #1f2937;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    .name-filter-cell {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        min-height: 50px;
+    }
+    .name-filter-cell .form-control {
+        min-width: 0;
+        min-height: 24px;
+        padding: 0.12rem 0.3rem;
+        border-radius: 6px;
+        font-size: 0.68rem;
+    }
+    .name-privacy-toggle {
+        min-width: 52px;
+        padding: 0.14rem 0.42rem;
+        font-size: 0.7rem;
+        white-space: nowrap;
+    }
+    .range-filter {
+        display: grid;
+        grid-template-rows: 24px 24px;
+        gap: 0.18rem;
+    }
+    .tag-filter {
+        display: grid;
+        grid-template-rows: 24px 24px;
+        gap: 0.18rem;
+    }
+    .range-filter .form-select,
+    .range-filter .form-control,
+    .tag-filter .form-select,
+    .tag-filter .btn,
+    .single-filter .form-control {
+        min-height: 24px;
+        padding: 0.12rem 0.3rem;
+        border-radius: 6px;
+        font-size: 0.68rem;
+    }
+    .range-filter .form-control[type="date"] {
+        min-width: 0;
+    }
+    .single-filter .filter-label {
+        display: block;
+        color: #6c757d;
+        font-size: 0.7rem;
+        font-weight: 500;
+        margin-bottom: 0.25rem;
+    }
+    .ratio-badge {
+        font-size: 0.72rem;
+        padding: 0.15em 0.38em;
+        border-radius: 0.4rem;
+        display: inline-block;
+        min-width: 3.4rem;
+        text-align: center;
+    }
+    .ratio-high { background: #d4edda; color: #155724; }
+    .ratio-mid { background: #fff3cd; color: #856404; }
+    .ratio-low { background: #f8d7da; color: #721c24; }
+    .tracker-tag {
+        display: inline-block;
+        margin: 0 0.12rem 0.12rem 0;
+        padding: 0.12rem 0.34rem;
+        border-radius: 999px;
+        background: #eef2ff;
+        color: #3730a3;
+        font-size: 0.68rem;
+        font-weight: 600;
+        line-height: 1.2;
+    }
+    .tracker-tag.is-new {
+        background: #fff7ed;
+        color: #c2410c;
+    }
+    .tracker-account {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        vertical-align: middle;
+    }
+    .account-name-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+    .tracker-avatar {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        object-fit: cover;
+        background: #eef2f7;
+        flex: 0 0 auto;
+    }
+    .tracker-op-cell {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.28rem;
+        width: 100%;
+    }
+    .tracker-op-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 8px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 1;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
+    .tracker-op-btn:hover {
+        transform: translateY(-1px);
+        border-color: #00317c;
+        background: #003b95;
+        color: #fff;
+    }
+    .tracker-op-hold-btn {
+        border: 0;
+        background: #fff7db;
+        color: #8a5a00;
+        font-size: 0.9rem;
+        font-weight: 800;
+        box-shadow: none;
+    }
+    .tracker-op-hold-btn:hover {
+        background: #f3dc96;
+        color: #fff;
+    }
+    .tracker-op-star-btn {
+        border: 1px solid #e5e7eb;
+        background: #fff;
+        color: #d97706;
+        font-size: 0.92rem;
+    }
+    .tracker-op-star-btn.is-followed {
+        border-color: #fde68a;
+        background: #fff7db;
+        color: #facc15;
+    }
+    .tracker-op-star-btn.is-followed:hover {
+        border-color: #b91c1c;
+        background: #b91c1c;
+        color: #fff;
+    }
+    .user-link {
+        font-size: 0.8rem;
+        max-width: 15ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: inline-block;
+        vertical-align: middle;
+    }
+    .copy-profile-btn {
+        width: 20px;
+        height: 20px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #d7e3f3;
+        border-radius: 5px;
+        background: #fff;
+        color: #64748b;
+        padding: 0;
+        font-size: 0.68rem;
+        flex: 0 0 auto;
+    }
+    .copy-profile-btn:hover {
+        background: #003b95;
+        border-color: #00317c;
+        color: #fff;
+    }
+    .name-col { min-width: 198px; }
+    .profit-pos { color: #155724; font-weight: 600; }
+    .profit-neg { color: #721c24; }
+    .sortable {
+        cursor: pointer;
+        user-select: none;
+    }
+    .sortable:hover { background: #f0f0f0; }
+    .sortable i { margin-left: 0.25rem; font-size: 0.75rem; }
+    .editable-roi-header {
+        cursor: text;
+        border-bottom: 1px dashed #94a3b8;
+    }
+    .recent-roi-header-editor {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.2rem;
+        white-space: nowrap;
+    }
+    .recent-roi-header-editor input {
+        width: 3.2rem;
+        min-width: 3.2rem;
+        padding: 0.1rem 0.25rem;
+        text-align: center;
+    }
+    .recent-roi-header-editor button {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        line-height: 1;
+    }
+    .position-header-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.28rem;
+    }
+    .position-refresh-btn {
+        width: 22px;
+        height: 22px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #cfe2ff;
+        border-radius: 5px;
+        background: #f8fbff;
+        color: #0d6efd;
+        padding: 0;
+        font-size: 0.74rem;
+    }
+    .position-refresh-btn:hover {
+        background: #003b95;
+        border-color: #00317c;
+        color: #fff;
+    }
+    .position-refresh-btn:disabled {
+        opacity: 0.62;
+        cursor: wait;
+    }
+    .refresh-btn:disabled { opacity: 0.6; }
+    .refresh-spinner { display: none; }
+    .refresh-btn:disabled .refresh-spinner { display: inline-block; }
+    .refresh-btn:disabled .refresh-text { display: none; }
+    .roi-header { font-size: 0.75rem; white-space: nowrap; }
+    @media (max-width: 1200px) {
+        .tracker-top {
+            grid-template-columns: 1fr;
+        }
+        .tracker-actions {
+            justify-content: flex-start;
+        }
+        .tracker-search {
+            justify-content: flex-start;
+            flex-wrap: wrap;
+        }
+        .account-search-group {
+            max-width: none;
+        }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="tracker-panel">
+    <div class="tracker-top">
+        <div class="tracker-title-line">
+            <span class="tracker-title">🏆跟单账号追踪</span>
+            <span class="tracker-updated" id="dataDate">数据更新时间：2026-08-16 21:51:42</span>
+        </div>
+        <div class="tracker-actions">
+            <button class="btn btn-sm btn-primary tracker-main-action" type="button" onclick="loadEvents()">查询</button>
+            <button class="btn btn-sm btn-secondary tracker-main-action" type="button" onclick="resetFilters()">重置</button>
+            <select class="form-select form-select-sm date-select" id="dateFilter" onchange="loadEvents()">
+                <option value="">最新日期</option>
+            </select>
+            <button class="btn btn-sm btn-primary refresh-btn today-refresh" id="refreshBtn" onclick="openRefreshModal()">
+                <span class="refresh-spinner">
+                    <span class="spinner-border spinner-border-sm me-1" role="status"></span>
+                </span>
+                <span class="refresh-text"><i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据</span>
+            </button>
+        </div>
+        <div class="tracker-search">
+            <div class="input-group input-group-sm account-search-group">
+                <input type="text" class="form-control" id="accountSearch" placeholder="请输入如 0x9d84ce0306f8551e02efef1">
+                <button class="btn btn-outline-primary" type="button" onclick="queryAccount()" id="queryBtn">查询</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="tracker-status-area" id="trackerStatusArea"></div>
+    <div class="d-flex align-items-center gap-3 my-2">
+        <label class="mb-0"><input type="checkbox" id="selectAllTrackerRows" onchange="toggleAllTrackerRows(this.checked)"> 当前页全选</label>
+        <button type="button" class="btn btn-sm btn-outline-danger" id="deleteTrackerRowsBtn" onclick="deleteSelectedTrackerRows()" disabled>批量删除（0）</button>
+    </div>
+
+    <div class="tracker-table-wrap">
+        <table class="table table-hover align-middle tracker-table">
+            <colgroup>
+                <col class="col-rank">
+                <col class="col-op">
+                <col class="col-score">
+                <col class="col-name">
+                <col class="col-tags">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-money">
+                <col class="col-number">
+                <col class="col-views">
+                <col class="col-number">
+                <col class="col-money">
+                <col class="col-money">
+                <col class="col-date">
+                <col class="col-money">
+                <col class="col-money">
+            </colgroup>
+            <thead>
+                <tr class="filter-row">
+                    <th>
+                        <span class="result-count" id="queryResultCount">查询结果：5</span>
+                    </th>
+                    <th></th>
+                    <th>
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="batchTrackerScoreBtn" title="批量评分当前页" onclick="batchScoreTrackerAccounts(event)">批量</button>
+                    </th>
+                    <th>
+                        <div class="name-filter-cell">
+                            <input type="text" class="form-control form-control-sm" id="trackerUserNameFilter" placeholder="用户名" onkeydown="if(event.key==='Enter') loadEvents()">
+                            <button class="btn btn-sm btn-outline-secondary name-privacy-toggle" type="button" id="trackerNamePrivacyBtn" onclick="toggleNamePrivacy()">加密</button>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="tag-filter">
+                            <button class="btn btn-sm btn-outline-warning" type="button" onclick="clearCurrentLatestInsertTags()">
+                                清除新增标签
+                            </button>
+                            <select class="form-select form-select-sm" id="trackerTag">
+                                <option value="">全部标签</option>
+                                <option value="日排行">日排行</option>
+                                <option value="周排行">周排行</option>
+                                <option value="月排行">月排行</option>
+                                <option value="最新插入">最新插入</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxDayRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minDayRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxWeekRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minWeekRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxMonthRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minMonthRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxAllRoi">
+                                <option value="">最大值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minAllRoi">
+                                <option value="">最小值</option>
+                                <option value="0">0%</option>
+                                <option value="0.01">1%</option>
+                                <option value="0.03">3%</option>
+                                <option value="0.05">5%</option>
+                                <option value="0.1">10%</option>
+                                <option value="0.2">20%</option>
+                                <option value="0.5">50%</option>
+                                <option value="1">100%</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="number" class="form-control form-control-sm" id="maxPositionValue" min="0" step="1000" placeholder="最大值">
+                            <input type="number" class="form-control form-control-sm" id="minPositionValue" min="0" step="1000" placeholder="最小值">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="posMax">
+                                <option value="">最大值</option>
+                                <option value="1">1</option>
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="50">50</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="posMin">
+                                <option value="">最小值</option>
+                                <option value="1">1</option>
+                                <option value="5">5</option>
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="50">50</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" list="viewsOptions" placeholder="最大值">
+                            <input type="number" class="form-control form-control-sm" id="viewsMin" min="0" step="1000" list="viewsOptions" placeholder="最小值">
+                            <datalist id="viewsOptions">
+                                <option value="1000" label="1,000"></option>
+                                <option value="5000" label="5,000"></option>
+                                <option value="10000" label="1万"></option>
+                                <option value="20000" label="2万"></option>
+                                <option value="50000" label="5万"></option>
+                                <option value="100000" label="10万"></option>
+                            </datalist>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="predMax">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="3000">3,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">10,000</option>
+                                <option value="30000">30,000</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="predMin">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="3000">3,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">10,000</option>
+                                <option value="30000">30,000</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxMaxProfit">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minMaxProfit">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxTotalProfit">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minTotalProfit">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="date" class="form-control form-control-sm" id="joinBefore" title="加入时间最大值">
+                            <input type="date" class="form-control form-control-sm" id="joinAfter" title="加入时间最小值">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxMaxTradeAmount">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minMaxTradeAmount">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <select class="form-select form-select-sm" id="maxCoreMedianAmount">
+                                <option value="">最大值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                            <select class="form-select form-select-sm" id="minCoreMedianAmount">
+                                <option value="">最小值</option>
+                                <option value="100">100</option>
+                                <option value="500">500</option>
+                                <option value="1000">1,000</option>
+                                <option value="5000">5,000</option>
+                                <option value="10000">1万</option>
+                                <option value="50000">5万</option>
+                                <option value="100000">10万</option>
+                                <option value="500000">50万</option>
+                            </select>
+                        </div>
+                    </th>
+                </tr>
+                <tr class="header-row">
+                    <th>#</th>
+                    <th>操作</th>
+                    <th class="sortable" onclick="sortBy('account_score')">评分 <i class="bi bi-arrow-down-up" id="sortIcon-account_score"></i></th>
+                    <th class="name-col">用户名</th>
+                    <th>标签</th>
+                    <th class="sortable roi-header" onclick="sortBy('recent_trades_roi')">
+                        <span id="recentTradesRoiHeaderText" class="editable-roi-header" onclick="startRecentTradesRoiEdit(event)">最近30单ROI</span>
+                        <i class="bi bi-arrow-down-up" id="sortIcon-recent_trades_roi"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('day_roi')">
+                        <span id="dayRoiHeaderText">日ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-day_roi"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('week_roi')">
+                        <span id="weekRoiHeaderText">周ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-week_roi"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('month_roi')">
+                        <span id="monthRoiHeaderText">月ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-month_roi"></i>
+                    </th>
+                    <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
+                        <span id="allRoiHeaderText">全部ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('position_value')">
+                        <span class="position-header-cell">
+                            <span>持仓价值 <i class="bi bi-arrow-down-up" id="sortIcon-position_value"></i></span>
+                            <button type="button" class="position-refresh-btn" id="refreshTrackerPositionBtn" title="批量刷新当前列表持仓价值" onclick="refreshPositionValues(event)">
+                                <i class="bi bi-arrow-clockwise"></i>
+                            </button>
+                        </span>
+                    </th>
+                    <th class="sortable" onclick="sortBy('active_positions')">
+                        生效持仓 <i class="bi bi-arrow-down-up" id="sortIcon-active_positions"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('profile_views')">
+                        浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('total_predictions')">
+                        总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-total_predictions"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('max_profit')">
+                        最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('total_profit')">
+                        总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('join_time')">
+                        加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('max_trade_amount')">
+                        近100笔最大额 <i class="bi bi-arrow-down-up" id="sortIcon-max_trade_amount"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('core_median_amount')">
+                        核心中位金额 <i class="bi bi-arrow-down-up" id="sortIcon-core_median_amount"></i>
+                    </th>
+                </tr>
+            </thead>
+            <tbody id="tableBody">
+                <tr><td colspan="19" class="text-center text-muted py-4">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- 确认执行弹窗 -->
+<div class="modal fade" id="refreshModal" tabindex="-1" aria-labelledby="refreshModalLabel" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="refreshModalLabel">确认获取最新数据</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <div class="alert alert-warning">
+                    <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                    这个过程可能要消耗数分钟，确定执行吗？
+                </div>
+                <label class="form-label mt-3">请选择查询前多少个用户：</label>
+                <div class="row g-2">
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">日排名</span>
+                            <input type="number" class="form-control" id="topNDay" min="0" max="500" value="150">
+                            <span class="input-group-text">个</span>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">星期排名</span>
+                            <input type="number" class="form-control" id="topNWeek" min="0" max="500" value="20">
+                            <span class="input-group-text">个</span>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">月排名</span>
+                            <input type="number" class="form-control" id="topNMonth" min="0" max="500" value="20">
+                            <span class="input-group-text">个</span>
+                        </div>
+                    </div>
+                    <div class="col-12">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text">全部排名</span>
+                            <input type="number" class="form-control" id="topNAll" min="0" max="5000" value="0">
+                            <span class="input-group-text">个（0=不查询）</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="confirmRefreshBtn" onclick="confirmRefresh()">确定执行</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 账号查询结果弹窗 -->
+<div class="modal fade" id="accountResultModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">账号查询结果</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body" id="accountResultBody">
+                <!-- 动态填充 -->
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">关闭</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% include "partials/positions_drawer.html" %}
+{% include "partials/account_score_modal.html" %}
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/js/positions_drawer.js"></script>
+<script src="/static/js/account_score.js"></script>
+<script>
+// ── 状态 ──
+let currentSort = { by: 'day_roi', dir: 'desc' };
+let currentTrackerItems = [];
+let currentTrackerDataDate = '';
+let namePrivacyEnabled = false;
+let selectedTrackerWallet = '';
+let recentTradesRoiN = 30;
+let recentTradesRoiHeaderEditing = false;
+const roiHeaderLabels = {
+    dayRoiHeaderText: ['日ROI', 'r**'],
+    weekRoiHeaderText: ['周ROI', 'z**'],
+    monthRoiHeaderText: ['月ROI', 'y**'],
+    allRoiHeaderText: ['全部ROI', 'q**'],
+};
+
+// ── 工具函数 ──
+function fmtAddr(addr) {
+    if (!addr) return '-';
+    return addr.slice(0, 6) + '...' + addr.slice(-4);
+}
+
+function safeText(v) {
+    return String(v || '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[ch]));
+}
+
+function maskAccountName(name) {
+    const text = String(name || '').trim();
+    if (!text || text === '-') return text || '-';
+    if (text.length <= 2) return text[0] + '*';
+    if (text.length <= 4) return text[0] + '**' + text.slice(-1);
+    return text.slice(0, 2) + '***' + text.slice(-2);
+}
+
+function displayAccountName(name) {
+    return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function applyTrackerRowSelection() {
+    document.querySelectorAll('#tableBody tr[data-wallet]').forEach(row => {
+        row.classList.toggle('tracker-row-selected', String(row.dataset.wallet || '').toLowerCase() === selectedTrackerWallet);
+    });
+}
+
+function selectTrackerRow(wallet) {
+    selectedTrackerWallet = String(wallet || '').toLowerCase();
+    applyTrackerRowSelection();
+}
+
+function renderTrackerScoreCell(wallet) {
+    const item = currentTrackerItems.find(row => String(row.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase());
+    return window.AccountScoreUI ? window.AccountScoreUI.renderScoreCell(wallet, item) : '<span class="text-muted">-</span>';
+}
+
+async function scoreTrackerAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    selectTrackerRow(wallet);
+    if (!window.AccountScoreUI) return;
+    await window.AccountScoreUI.fetchScore(wallet, {
+        rerender: () => renderTrackerRows(currentTrackerItems),
+    }).catch(() => {});
+}
+
+async function batchScoreTrackerAccounts(event) {
+    if (event) event.stopPropagation();
+    const wallets = currentTrackerItems.map(item => item.proxy_wallet).filter(Boolean);
+    if (!wallets.length) {
+        showTrackerStatus('当前页面没有可评分的账号', 'warning');
+        return;
+    }
+    const btn = document.getElementById('batchTrackerScoreBtn');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    }
+    try {
+        const data = await window.AccountScoreUI.batchScore(wallets, {
+            rerender: () => renderTrackerRows(currentTrackerItems),
+        });
+        showTrackerStatus(`批量评分完成：成功 ${data.success} 个，失败 ${data.failed} 个`, data.failed ? 'warning' : 'success');
+        await loadEvents();
+    } catch (e) {
+        showTrackerStatus('批量评分失败: ' + e.message, 'danger');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+        }
+    }
+}
+
+function updatePrivacyHeaders() {
+    Object.entries(roiHeaderLabels).forEach(([id, labels]) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = namePrivacyEnabled ? labels[1] : labels[0];
+    });
+}
+
+function toggleNamePrivacy() {
+    namePrivacyEnabled = !namePrivacyEnabled;
+    const btn = document.getElementById('trackerNamePrivacyBtn');
+    if (btn) btn.textContent = namePrivacyEnabled ? '显示全名' : '加密';
+    updatePrivacyHeaders();
+    renderTrackerRows(currentTrackerItems);
+}
+
+function renderRecentTradesRoiHeader() {
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    if (!header || recentTradesRoiHeaderEditing) return;
+    header.textContent = `最近${recentTradesRoiN}单ROI`;
+}
+
+function startRecentTradesRoiEdit(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (recentTradesRoiHeaderEditing) return;
+    recentTradesRoiHeaderEditing = true;
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    if (!header) return;
+    header.innerHTML = `<span class="recent-roi-header-editor">
+        <input type="number" min="1" max="700" step="1" value="${recentTradesRoiN}" aria-label="最近交易 ROI 单数">
+        <button type="button" class="btn btn-sm btn-primary" title="保存" aria-label="保存" onclick="saveRecentTradesRoiN(event)"><i class="bi bi-check-lg"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" title="取消" aria-label="取消" onclick="cancelRecentTradesRoiEdit(event)"><i class="bi bi-x-lg"></i></button>
+    </span>`;
+    const input = header.querySelector('input');
+    input.focus();
+    input.select();
+    input.addEventListener('keydown', (keyEvent) => {
+        if (keyEvent.key === 'Enter') saveRecentTradesRoiN(keyEvent);
+        if (keyEvent.key === 'Escape') cancelRecentTradesRoiEdit(keyEvent);
+    });
+}
+
+function cancelRecentTradesRoiEdit(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    recentTradesRoiHeaderEditing = false;
+    renderRecentTradesRoiHeader();
+}
+
+async function saveRecentTradesRoiN(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    const input = header ? header.querySelector('input') : null;
+    const value = input ? Number(input.value) : NaN;
+    if (!Number.isInteger(value) || value < 1 || value > 700) {
+        showTrackerStatus('最近交易 ROI 单数必须是 1-700 的整数', 'warning');
+        if (input) input.focus();
+        return;
+    }
+    if (input) input.disabled = true;
+    try {
+        const resp = await fetch('/api/account-lists/recent-trades-roi/settings', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({n: value}),
+        });
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '保存失败');
+        recentTradesRoiN = Number(result.data.recent_trades_roi_n) || value;
+        recentTradesRoiHeaderEditing = false;
+        renderRecentTradesRoiHeader();
+        showTrackerStatus(`已保存：最近${recentTradesRoiN}单ROI`, 'success');
+        await loadEvents();
+    } catch (error) {
+        showTrackerStatus('保存最近交易 ROI 单数失败: ' + error.message, 'danger');
+        if (input) input.disabled = false;
+    }
+}
+
+async function copyTextToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
+}
+
+async function copyProfileUrl(wallet, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const url = encodeURIComponent(wallet || '');
+    try {
+        await copyTextToClipboard(url);
+        showTrackerStatus('已复制账号地址', 'success', { id: 'copyProfileUrl' });
+    } catch (e) {
+        showTrackerStatus('复制失败: ' + e.message, 'danger', { id: 'copyProfileUrl' });
+    }
+}
+
+async function copyAccountName(button, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const accountName = String(button?.dataset?.accountName || '').trim().replace(/^@+/, '');
+    if (!accountName) {
+        showTrackerStatus('当前账号没有可复制的账号名', 'warning', { id: 'copyAccountName' });
+        return;
+    }
+    try {
+        await copyTextToClipboard(accountName);
+        showTrackerStatus('已复制账号名', 'success', { id: 'copyAccountName' });
+    } catch (e) {
+        showTrackerStatus('复制失败: ' + e.message, 'danger', { id: 'copyAccountName' });
+    }
+}
+
+function fmtJoinTime(t) {
+    if (!t) return '-';
+    let d = t.slice(0, 10);
+    return d;
+}
+
+function fmtInt(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseInt(n, 10);
+    if (isNaN(n)) return '-';
+    return n.toLocaleString();
+}
+
+function fmtPositions(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseInt(n, 10);
+    if (isNaN(n)) return '-';
+    if (n >= 50) return '>50';
+    return n.toLocaleString();
+}
+
+function fmtMoney(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    let sign = n < 0 ? '-' : '';
+    let abs = Math.abs(n);
+    if (abs >= 10000) return sign + (abs / 10000).toFixed(2) + '万';
+    return sign + abs.toFixed(2);
+}
+
+function profitClass(n) {
+    if (n == null) return '';
+    return parseFloat(n) >= 0 ? 'profit-pos' : 'profit-neg';
+}
+
+function fmtROI(r) {
+    if (r == null || r === undefined) return '--';
+    r = parseFloat(r);
+    if (isNaN(r)) return '--';
+    return (r * 100).toFixed(2) + '%';
+}
+
+function roiClass(r) {
+    if (r == null) return '';
+    r = parseFloat(r);
+    if (r > 0.03) return 'ratio-high';
+    if (r >= 0) return 'ratio-mid';
+    return 'ratio-low';
+}
+
+function roiCell(item, period, strong = false) {
+    const value = item ? item[period === 'recent_trades' ? 'recent_trades_roi' : period + '_roi'] : null;
+    const complete = period === 'recent_trades'
+        ? true
+        : Boolean(item && item[period + '_roi_complete']);
+    const warning = complete
+        ? ''
+        : '<i class="bi bi-exclamation-triangle-fill text-warning ms-1" title="历史数据不完整" aria-label="历史数据不完整"></i>';
+    const style = strong ? ' style="font-weight:600;"' : '';
+    return `<span class="ratio-badge ${roiClass(value)}"${style}>${fmtROI(value)}</span>${warning}`;
+}
+
+function fmtTrackerTags(tags) {
+    tags = (tags || '').trim();
+    if (!tags) return '-';
+    return tags.split(/[，,]/)
+        .map(t => t.trim())
+        .filter(Boolean)
+        .map(t => `<span class="tracker-tag ${t === '最新插入' ? 'is-new' : ''}">${t}</span>`)
+        .join('');
+}
+
+function hasLatestInsertTag(tags) {
+    return String(tags || '').includes('最新插入');
+}
+
+function removeLatestInsertTag(tags) {
+    return String(tags || '')
+        .split(/[，,]/)
+        .map(t => t.trim())
+        .filter(t => t && t !== '最新插入')
+        .join('，');
+}
+
+async function clearLatestInsertTagsByWallets(wallets, options = {}) {
+    const uniqueWallets = [...new Set((wallets || [])
+        .map(wallet => String(wallet || '').trim().toLowerCase())
+        .filter(wallet => wallet.startsWith('0x'))
+    )];
+    if (uniqueWallets.length === 0) return { updated: 0 };
+
+    const resp = await fetch('/api/leaderboard-tracker/clear-latest-insert-tags', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            wallets: uniqueWallets,
+            data_date: options.dataDate || currentTrackerDataDate || '',
+        }),
+    });
+    const result = await resp.json();
+    if (result.code !== 0) throw new Error(result.msg || '清除新增标签失败');
+
+    currentTrackerItems.forEach(item => {
+        if (uniqueWallets.includes(String(item.proxy_wallet || '').toLowerCase())) {
+            item.tracker_tags = removeLatestInsertTag(item.tracker_tags);
+        }
+    });
+    return result.data || { updated: 0 };
+}
+
+async function clearCurrentLatestInsertTags() {
+    const wallets = currentTrackerItems
+        .filter(item => hasLatestInsertTag(item.tracker_tags))
+        .map(item => item.proxy_wallet);
+    if (wallets.length === 0) {
+        showTrackerStatus('当前列表没有“最新插入”标签', 'warning');
+        return;
+    }
+    try {
+        const data = await clearLatestInsertTagsByWallets(wallets);
+        showTrackerStatus('已清除 ' + (data.updated || 0) + ' 条最新插入标签', 'success');
+        await loadEvents();
+    } catch (e) {
+        showTrackerStatus('清除新增标签失败: ' + e.message, 'danger');
+    }
+}
+
+function handleTrackerNameClick(wallet) {
+    const targetWallet = String(wallet || '').toLowerCase();
+    const item = currentTrackerItems.find(row => String(row.proxy_wallet || '').toLowerCase() === targetWallet);
+    if (!item || !hasLatestInsertTag(item.tracker_tags)) return;
+    clearLatestInsertTagsByWallets([targetWallet], { dataDate: item.data_date || currentTrackerDataDate })
+        .then(() => renderTrackerRows(currentTrackerItems))
+        .catch(e => console.warn('清除最新插入标签失败', e));
+}
+
+function fmtNum(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+    if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+    return n.toFixed(2);
+}
+
+function fmtUpdatedAt(t) {
+    if (!t) return '-';
+    // 兼容 ISO 或 "YYYY-MM-DD HH:MM:SS"
+    const d = new Date(t.replace(' ', 'T'));
+    if (isNaN(d.getTime())) return t.length >= 19 ? t.slice(0, 19).replace('T', ' ') : t;
+    const pad = n => String(n).padStart(2, '0');
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate())
+        + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+}
+
+function parseOptionalInt(id) {
+    const v = document.getElementById(id).value;
+    if (v === '' || v == null) return null;
+    const n = parseInt(v, 10);
+    return isNaN(n) ? null : n;
+}
+
+function parseOptionalNumber(id) {
+    const v = document.getElementById(id).value;
+    if (v === '' || v == null) return null;
+    const n = parseFloat(v);
+    return isNaN(n) || n < 0 ? null : n;
+}
+
+function normalizeDateValue(v) {
+    v = (v || '').trim();
+    if (!v) return '';
+    v = v.replace(/\s+/g, '')
+        .replace(/[./]/g, '-')
+        .replace('年', '-')
+        .replace('月', '-')
+        .replace('日', '');
+    const m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (!m) return v;
+    return m[1] + '-' + m[2].padStart(2, '0') + '-' + m[3].padStart(2, '0');
+}
+
+function getRangeStep(id) {
+    if (id === 'predMin' || id === 'predMax') return '1000';
+    if (id === 'posMin' || id === 'posMax') return '10';
+    if (id === 'minMaxProfit' || id === 'maxMaxProfit') return '100000';
+    if (id === 'minTotalProfit' || id === 'maxTotalProfit') return '10000';
+    if (id.includes('Roi')) return '0.01';
+    if (id.includes('Amount')) return '0.01';
+    return '1';
+}
+
+function upgradeEditableRangeFilters() {
+    document.querySelectorAll('.range-filter select').forEach(select => {
+        const input = document.createElement('input');
+        const datalist = document.createElement('datalist');
+        const listId = select.id + 'Options';
+        const placeholder = select.options[0]?.textContent || '';
+
+        input.type = 'number';
+        input.id = select.id;
+        input.className = 'form-control form-control-sm';
+        input.placeholder = placeholder;
+        input.min = '0';
+        input.step = getRangeStep(select.id);
+        input.inputMode = input.step === '1' ? 'numeric' : 'decimal';
+        input.setAttribute('list', listId);
+        input.setAttribute('aria-label', placeholder);
+
+        datalist.id = listId;
+        Array.from(select.options).slice(1).forEach(opt => {
+            if (!opt.value) return;
+            const item = document.createElement('option');
+            item.value = opt.value;
+            item.label = opt.textContent;
+            datalist.appendChild(item);
+        });
+
+        select.replaceWith(input);
+        input.after(datalist);
+    });
+}
+
+function collectFilters() {
+    const filters = {};
+
+    [
+        ['predMin', 'pred_min', parseOptionalInt],
+        ['predMax', 'pred_max', parseOptionalInt],
+        ['posMin', 'pos_min', parseOptionalInt],
+        ['posMax', 'pos_max', parseOptionalInt],
+        ['minPositionValue', 'min_position_value', parseOptionalNumber],
+        ['maxPositionValue', 'max_position_value', parseOptionalNumber],
+        ['minTotalProfit', 'min_total_profit', parseOptionalNumber],
+        ['maxTotalProfit', 'max_total_profit', parseOptionalNumber],
+        ['minMaxProfit', 'min_max_profit', parseOptionalNumber],
+        ['maxMaxProfit', 'max_max_profit', parseOptionalNumber],
+        ['minDayRoi', 'min_day_roi', parseOptionalNumber],
+        ['maxDayRoi', 'max_day_roi', parseOptionalNumber],
+        ['minWeekRoi', 'min_week_roi', parseOptionalNumber],
+        ['maxWeekRoi', 'max_week_roi', parseOptionalNumber],
+        ['minMonthRoi', 'min_month_roi', parseOptionalNumber],
+        ['maxMonthRoi', 'max_month_roi', parseOptionalNumber],
+        ['minAllRoi', 'min_all_roi', parseOptionalNumber],
+        ['maxAllRoi', 'max_all_roi', parseOptionalNumber],
+        ['minMaxTradeAmount', 'min_max_trade_amount', parseOptionalNumber],
+        ['maxMaxTradeAmount', 'max_max_trade_amount', parseOptionalNumber],
+        ['minCoreMedianAmount', 'min_core_median_amount', parseOptionalNumber],
+        ['maxCoreMedianAmount', 'max_core_median_amount', parseOptionalNumber],
+    ].forEach(([id, key, parser]) => {
+        const value = parser(id);
+        if (value != null) filters[key] = value;
+    });
+
+    const joinAfter = normalizeDateValue(document.getElementById('joinAfter').value);
+    if (joinAfter) filters.join_after = joinAfter;
+    const joinBefore = normalizeDateValue(document.getElementById('joinBefore').value);
+    if (joinBefore) filters.join_before = joinBefore;
+    const viewsMin = parseOptionalInt('viewsMin');
+    if (viewsMin != null) filters.views_min = viewsMin;
+    const viewsMax = parseOptionalInt('viewsMax');
+    if (viewsMax != null) filters.views_max = viewsMax;
+    const trackerTag = document.getElementById('trackerTag').value;
+    if (trackerTag) filters.tracker_tag = trackerTag;
+    const userName = (document.getElementById('trackerUserNameFilter').value || '').trim();
+    if (userName) filters.user_name = userName;
+    return filters;
+}
+
+function resetFilters() {
+    [
+        'predMin', 'predMax', 'posMin', 'posMax',
+        'minPositionValue', 'maxPositionValue',
+        'minTotalProfit', 'maxTotalProfit', 'minMaxProfit', 'maxMaxProfit',
+        'minDayRoi', 'maxDayRoi', 'minWeekRoi', 'maxWeekRoi',
+        'minMonthRoi', 'maxMonthRoi', 'minAllRoi', 'maxAllRoi',
+        'minMaxTradeAmount', 'maxMaxTradeAmount',
+        'minCoreMedianAmount', 'maxCoreMedianAmount',
+        'joinAfter', 'joinBefore', 'viewsMin', 'viewsMax', 'trackerTag', 'trackerUserNameFilter',
+    ].forEach(id => document.getElementById(id).value = '');
+    loadEvents();
+}
+
+// ── 加载日期列表 ──
+async function loadDates() {
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/dates');
+        const data = await resp.json();
+        const sel = document.getElementById('dateFilter');
+        if (data.code === 0 && data.data && data.data.length > 0) {
+            sel.innerHTML = '<option value="">最新日期</option>';
+            data.data.forEach(d => {
+                const opt = document.createElement('option');
+                opt.value = d;
+                opt.textContent = d;
+                sel.appendChild(opt);
+            });
+        }
+    } catch (e) {
+        console.error('加载日期失败', e);
+    }
+}
+
+let trackerDeletePending = false;
+
+function trackerDeleteCheckboxes() {
+    return Array.from(document.querySelectorAll('#tableBody .tracker-delete-checkbox'));
+}
+
+function updateTrackerDeleteSelection() {
+    const boxes = trackerDeleteCheckboxes();
+    const eligible = boxes.filter(box => box.dataset.wallet && box.dataset.date);
+    const count = eligible.filter(box => box.checked).length;
+    const all = document.getElementById('selectAllTrackerRows');
+    all.checked = eligible.length > 0 && count === eligible.length;
+    all.indeterminate = count > 0 && count < eligible.length;
+    all.disabled = trackerDeletePending || eligible.length === 0;
+    boxes.forEach(box => { box.disabled = trackerDeletePending || !box.dataset.wallet || !box.dataset.date; });
+    const button = document.getElementById('deleteTrackerRowsBtn');
+    button.disabled = trackerDeletePending || count === 0;
+    button.textContent = trackerDeletePending ? '删除中…' : `批量删除（${count}）`;
+}
+
+function toggleAllTrackerRows(checked) {
+    trackerDeleteCheckboxes().filter(box => !box.disabled).forEach(box => { box.checked = checked; });
+    updateTrackerDeleteSelection();
+}
+
+async function deleteSelectedTrackerRows() {
+    if (trackerDeletePending) return;
+    const rows = trackerDeleteCheckboxes().filter(box => box.checked && !box.disabled)
+        .map(box => ({ proxy_wallet: box.dataset.wallet, data_date: box.dataset.date }));
+    if (!rows.length) return;
+    if (!window.confirm(`确定永久删除选中的 ${rows.length} 条追踪行？仅删除所选钱包对应日期的数据，关注关系保留。`)) return;
+    trackerDeletePending = true;
+    updateTrackerDeleteSelection();
+    try {
+        const response = await fetch('/api/leaderboard-tracker/rows', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rows }),
+        });
+        const result = await response.json();
+        if (!response.ok || result.code !== 0) throw new Error(result.msg || `请求失败（${response.status}）`);
+        showTrackerStatus(`已删除 ${result.data.deleted} 条追踪行，关注关系已保留`, 'success');
+        await loadEvents();
+    } catch (error) {
+        showTrackerStatus('删除失败，请核对列表后重试：' + error.message, 'danger');
+    } finally {
+        trackerDeletePending = false;
+        updateTrackerDeleteSelection();
+    }
+}
+
+// ── 加载数据 ──
+async function loadEvents() {
+    const dateFilter = document.getElementById('dateFilter').value;
+    const params = new URLSearchParams({
+        sort_by: currentSort.by,
+        sort_dir: currentSort.dir,
+        limit: 200,
+        offset: 0,
+    });
+    if (dateFilter) params.set('data_date', dateFilter);
+    const filters = collectFilters();
+    Object.keys(filters).forEach(k => params.set(k, filters[k]));
+
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/list?' + params.toString());
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg);
+
+        const data = result.data;
+        const items = data.items || [];
+        currentTrackerItems = items;
+        currentTrackerDataDate = data.data_date || '';
+        const total = data.total || 0;
+        const updatedAt = fmtUpdatedAt(data.updated_at || '');
+
+        document.getElementById('queryResultCount').textContent = '查询结果：' + total;
+        recentTradesRoiN = Number(data.recent_trades_roi_n) || 30;
+        renderRecentTradesRoiHeader();
+        document.getElementById('dataDate').textContent = updatedAt !== '-'
+            ? '数据更新时间：' + updatedAt
+            : '数据更新时间：--';
+
+        renderTrackerRows(items);
+    } catch (e) {
+        console.error('加载数据失败', e);
+        currentTrackerItems = [];
+        document.getElementById('queryResultCount').textContent = '查询结果：0';
+        document.getElementById('tableBody').innerHTML =
+            '<tr><td colspan="19" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+        updateTrackerDeleteSelection();
+    }
+}
+
+function renderTrackerRows(items) {
+    const tbody = document.getElementById('tableBody');
+    if (!items || items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="19" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+        updateTrackerDeleteSelection();
+        return;
+    }
+
+    let html = '';
+    items.forEach((item, idx) => {
+        const polyUrl = `https://polymarket.com/profile/${item.proxy_wallet}`;
+        const displayName = item.user_name || fmtAddr(item.proxy_wallet);
+        const accountName = String(item.user_name || '').replace(/^@+/, '');
+        const safeName = safeText(displayAccountName(displayName));
+        const safeAccountName = safeText(accountName);
+        const safeWallet = safeText(item.proxy_wallet || '');
+        const avatarHtml = item.profile_image
+            ? `<img class="tracker-avatar" src="${safeText(item.profile_image)}" alt="">`
+            : '<span class="tracker-avatar"></span>';
+        const followStarButton = item.is_followed
+            ? `<button type="button" class="tracker-op-btn tracker-op-star-btn is-followed" title="取消关注" aria-label="取消关注" onclick="selectTrackerRow('${safeWallet}'); removeFollowAccount('${safeWallet}', event)">
+                    <i class="bi bi-star-fill"></i>
+                </button>`
+            : `<button type="button" class="tracker-op-btn tracker-op-star-btn" title="加入关注账号" aria-label="加入关注账号" onclick="selectTrackerRow('${safeWallet}'); addFollowAccount('${safeWallet}', event)">
+                    <i class="bi bi-star"></i>
+                </button>`;
+        const selectedClass = item.proxy_wallet && String(item.proxy_wallet).toLowerCase() === selectedTrackerWallet ? 'tracker-row-selected' : '';
+        html += `<tr data-wallet="${safeWallet}" class="${selectedClass}" onclick="selectTrackerRow('${safeWallet}')">
+            <td class="text-center"><input type="checkbox" class="tracker-delete-checkbox" data-wallet="${safeWallet}" data-date="${safeText(item.data_date || '')}" aria-label="选择追踪行 ${idx + 1}" ${!item.proxy_wallet || !item.data_date ? 'disabled' : ''} onclick="event.stopPropagation()" onchange="updateTrackerDeleteSelection()"> ${idx + 1}</td>
+            <td>
+                <span class="tracker-op-cell">
+                    <button type="button" class="tracker-op-btn tracker-op-hold-btn" title="新窗口查看持仓详情" aria-label="新窗口查看持仓详情" data-account-name="${safeAccountName}" onclick="selectTrackerRow('${safeWallet}'); openPositionsDetailPage('${safeWallet}', this.dataset.accountName, event)">持</button>
+                    ${followStarButton}
+                    <button type="button" class="tracker-op-btn account-score-btn" title="实时评分" aria-label="实时评分" onclick="selectTrackerRow('${safeWallet}'); scoreTrackerAccount('${safeWallet}', event)">评</button>
+                </span>
+            </td>
+            <td>${renderTrackerScoreCell(item.proxy_wallet)}</td>
+            <td class="name-col">
+                <span class="account-name-wrap">
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="tracker-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）" onclick="selectTrackerRow('${safeWallet}'); handleTrackerNameClick('${safeWallet}')">
+                        ${avatarHtml}
+                        <span class="user-link">${safeName}</span>
+                    </a>
+                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="selectTrackerRow('${safeWallet}'); copyProfileUrl('${safeWallet}', event)">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="selectTrackerRow('${safeWallet}'); copyAccountName(this, event)">
+                        <i class="bi bi-at"></i>
+                    </button>
+                </span>
+            </td>
+            <td>${fmtTrackerTags(item.tracker_tags)}</td>
+            <td>${roiCell(item, 'recent_trades')}</td>
+            <td>${roiCell(item, 'day')}</td>
+            <td>${roiCell(item, 'week')}</td>
+            <td>${roiCell(item, 'month')}</td>
+            <td>${roiCell(item, 'all', true)}</td>
+            <td>${fmtMoney(item.position_value)}</td>
+            <td>${fmtPositions(item.active_positions)}</td>
+            <td>${fmtInt(item.profile_views)}</td>
+            <td>${fmtInt(item.total_predictions)}</td>
+            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
+            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+            <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
+            <td>${fmtMoney(item.max_trade_amount)}</td>
+            <td>${fmtMoney(item.core_median_amount)}</td>
+        </tr>`;
+    });
+    tbody.innerHTML = html;
+    updateTrackerDeleteSelection();
+}
+
+function showTrackerStatus(message, type = 'success', options = {}) {
+    showToast(message, type, { id: options.id || 'trackerStatus', delay: options.delay });
+}
+
+async function refreshPositionValues(event) {
+    if (event) event.stopPropagation();
+    const btn = document.getElementById('refreshTrackerPositionBtn');
+    const accounts = currentTrackerItems
+        .map(item => ({ proxy_wallet: item.proxy_wallet || '', user_name: item.user_name || '' }))
+        .filter(item => item.proxy_wallet);
+    if (accounts.length === 0) {
+        showTrackerStatus('当前列表没有可刷新的账号', 'warning');
+        return;
+    }
+
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
+    showTrackerStatus('正在提交持仓价值和生效持仓后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/refresh-position-values', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accounts }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) {
+            showTrackerStatus(result.msg || '持仓价值和生效持仓刷新任务正在进行中', 'warning');
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+            return;
+        }
+        showTrackerStatus(result.msg || '持仓价值和生效持仓刷新任务已提交', 'info');
+        await pollPositionRefreshStatus({
+            button: btn,
+            oldHtml,
+            reload: loadEvents,
+            show: showTrackerStatus,
+        });
+    } catch (e) {
+        showTrackerStatus('持仓价值和生效持仓刷新失败: ' + e.message, 'danger');
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+    }
+}
+
+async function pollPositionRefreshStatus({ button, oldHtml, reload, show }) {
+    let finished = false;
+    while (!finished) {
+        await new Promise(r => setTimeout(r, 2000));
+        const resp = await fetch('/api/leaderboard-tracker/refresh-position-values-status');
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询刷新状态失败');
+
+        const task = result.data || {};
+        if (task.status === 'done') {
+            const summary = task.result || {};
+            show('持仓价值和生效持仓刷新完成：成功 ' + (summary.updated || 0)
+                + ' 个，失败 ' + (summary.failed || 0) + ' 个', summary.failed ? 'warning' : 'success');
+            await reload();
+            finished = true;
+        } else if (task.status === 'error') {
+            show('持仓价值和生效持仓刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
+            finished = true;
+        } else if (task.status === 'idle') {
+            show('当前没有正在运行的持仓价值和生效持仓刷新任务', 'warning');
+            finished = true;
+        } else {
+            show('持仓价值和生效持仓刷新中：' + (task.current || 0) + '/' + (task.total || 0)
+                + '，成功 ' + (task.updated || 0) + '，失败 ' + (task.failed || 0), 'info', { delay: 0 });
+        }
+    }
+    button.disabled = false;
+    button.innerHTML = oldHtml;
+}
+
+// ── 排序 ──
+function updateSortIcons() {
+    document.querySelectorAll('[id^="sortIcon-"]').forEach(i => i.className = 'bi bi-arrow-down-up');
+    const icon = document.getElementById('sortIcon-' + currentSort.by);
+    if (icon) {
+        icon.className = currentSort.dir === 'desc' ? 'bi bi-arrow-down' : 'bi bi-arrow-up';
+    }
+}
+
+function sortBy(field) {
+    if (currentSort.by === field) {
+        currentSort.dir = currentSort.dir === 'desc' ? 'asc' : 'desc';
+    } else {
+        currentSort.by = field;
+        currentSort.dir = 'desc';
+    }
+    updateSortIcons();
+    loadEvents();
+}
+
+// ── 打开确认弹窗 ──
+function openRefreshModal() {
+    const modal = new bootstrap.Modal(document.getElementById('refreshModal'));
+    modal.show();
+}
+
+// ── 确认执行 ──
+function confirmRefresh() {
+    // 关闭弹窗
+    const modalEl = document.getElementById('refreshModal');
+    bootstrap.Modal.getInstance(modalEl)?.hide();
+    // 读取用户输入
+    const topNDay = readRefreshTopN('topNDay', 150, 500);
+    const topNWeek = readRefreshTopN('topNWeek', 20, 500);
+    const topNMonth = readRefreshTopN('topNMonth', 20, 500);
+    const topNAll = readRefreshTopN('topNAll', 0, 5000);
+    refreshData(topNDay, topNWeek, topNMonth, topNAll);
+}
+
+function readRefreshTopN(id, fallback, maxValue) {
+    const raw = parseInt(document.getElementById(id).value, 10);
+    if (!Number.isFinite(raw)) return fallback;
+    return Math.max(0, Math.min(maxValue, raw));
+}
+
+// ── 刷新数据（异步提交 + 轮询，不清空列表） ──
+async function refreshData(topNDay, topNWeek, topNMonth, topNAll = 0) {
+    const btn = document.getElementById('refreshBtn');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>采集中...';
+
+    showTrackerStatus('任务已提交，正在后台采集数据（可能需数分钟）...', 'info', { id: 'refreshStatus', delay: 0 });
+
+    try {
+        // 1. 提交任务
+        const params = new URLSearchParams({
+            top_n_day: Math.max(0, Math.min(500, Number(topNDay) || 0)),
+            top_n_week: Math.max(0, Math.min(500, Number(topNWeek) || 0)),
+            top_n_month: Math.max(0, Math.min(500, Number(topNMonth) || 0)),
+            top_n_all: Math.max(0, Math.min(5000, Number(topNAll) || 0)),
+        });
+        const resp = await fetch('/api/leaderboard-tracker/refresh?' + params.toString(), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) {
+            // 任务互斥冲突
+            showTrackerStatus(result.msg, 'warning', { id: 'refreshStatus' });
+            btn.disabled = false;
+            btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据';
+            return;
+        }
+
+        // 2. 轮询任务状态
+        let finished = false;
+        while (!finished) {
+            await new Promise(r => setTimeout(r, 3000));
+            const statusResp = await fetch('/api/leaderboard-tracker/refresh-status');
+            const statusData = await statusResp.json();
+            const task = statusData.data;
+
+            if (task.status === 'done') {
+                showTrackerStatus('采集完成！新增 ' + (task.result?.inserted || 0)
+                    + ' 条，更新 ' + (task.result?.updated || 0) + ' 条', 'success', { id: 'refreshStatus' });
+                await loadDates();
+                await loadEvents();
+                finished = true;
+            } else if (task.status === 'error') {
+                showTrackerStatus('采集失败: ' + (task.error_msg || '未知错误'), 'danger', { id: 'refreshStatus' });
+                finished = true;
+            } else {
+                showTrackerStatus('采集中，已耗时 ' + Math.floor((Date.now() - new Date(task.started_at).getTime()) / 1000) + ' 秒...', 'info', { id: 'refreshStatus', delay: 0 });
+            }
+        }
+    } catch (e) {
+        console.error('刷新失败', e);
+        showTrackerStatus('刷新失败: ' + e.message, 'danger', { id: 'refreshStatus' });
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="bi bi-arrow-clockwise me-1"></i>获取今日最新数据';
+    }
+}
+
+// ── 账号查询 ──
+function isValidWallet(w) {
+    return /^0x[0-9a-fA-F]{40}$/.test(w);
+}
+
+async function addFollowAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    const dateFilter = document.getElementById('dateFilter').value;
+    const params = new URLSearchParams({ wallet: wallet });
+    if (dateFilter) params.set('data_date', dateFilter);
+
+    try {
+        const resp = await fetch('/api/followed-accounts/add?' + params.toString(), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加入失败');
+
+        showTrackerStatus(result.msg || '已加入关注账号', 'success', { id: 'followStatus' });
+        currentTrackerItems.forEach(item => {
+            if (String(item.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase()) {
+                item.is_followed = 1;
+            }
+        });
+        renderTrackerRows(currentTrackerItems);
+    } catch (e) {
+        alert('加入关注账号失败: ' + e.message);
+    }
+}
+
+async function removeFollowAccount(wallet, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    if (!confirm('确定取消关注这个账号吗？')) return;
+    try {
+        const resp = await fetch('/api/followed-accounts/delete?wallet=' + encodeURIComponent(wallet), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '取消关注失败');
+
+        showTrackerStatus(result.msg || '已取消关注', 'success', { id: 'followStatus' });
+        currentTrackerItems.forEach(item => {
+            if (String(item.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase()) {
+                item.is_followed = 0;
+            }
+        });
+        renderTrackerRows(currentTrackerItems);
+    } catch (e) {
+        alert('取消关注失败: ' + e.message);
+    }
+}
+
+
+
+async function queryAccount() {
+    const input = document.getElementById('accountSearch');
+    const btn = document.getElementById('queryBtn');
+    const wallet = (input.value || '').trim();
+
+    // 校验格式
+    if (!wallet) {
+        input.classList.add('is-invalid');
+        input.focus();
+        return;
+    }
+    if (!isValidWallet(wallet)) {
+        alert('钱包地址格式无效，应为 0x 开头的 42 位十六进制地址');
+        input.classList.add('is-invalid');
+        input.focus();
+        return;
+    }
+    input.classList.remove('is-invalid');
+
+    // 打开弹窗并显示加载
+    const modalEl = document.getElementById('accountResultModal');
+    const modal = new bootstrap.Modal(modalEl);
+    const body = document.getElementById('accountResultBody');
+    body.innerHTML = '<div class="text-center py-4"><span class="spinner-border spinner-border-sm me-2" role="status"></span>正在查询账号，若数据库不存在将自动采集（可能需要数秒）...</div>';
+    modal.show();
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm me-1" role="status"></span>查询中';
+
+    // 带上当前选中的日期
+    const dateFilter = document.getElementById('dateFilter').value;
+    const params = new URLSearchParams({ wallet: wallet });
+    if (dateFilter) params.set('data_date', dateFilter);
+
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/query-account?' + params.toString(), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询失败');
+
+        const d = result.data;
+        const fromDb = result.source === 'db';
+        const polyUrl = `https://polymarket.com/profile/${d.proxy_wallet}`;
+        const displayName = d.user_name || fmtAddr(d.proxy_wallet);
+
+        body.innerHTML = `
+            <div class="mb-3">
+                <span class="badge ${fromDb ? 'bg-secondary' : 'bg-warning text-dark'} me-2">${fromDb ? '数据库已有数据' : '新采集并已保存'}</span>
+                <span class="badge bg-light text-dark border">数据日期: ${fmtJoinTime(d.data_date)}</span>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-bordered align-middle mb-0">
+                    <tbody>
+                        <tr>
+                            <th class="bg-light" style="width:120px;">用户名</th>
+                            <td>
+                                <a href="${polyUrl}" target="_blank" rel="noopener" class="link-primary text-decoration-none">
+                                    ${displayName}
+                                </a>
+                                <span class="text-muted ms-2" style="font-size:0.75rem;font-family:monospace;">${fmtAddr(d.proxy_wallet)}</span>
+                            </td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">总预测数</th>
+                            <td>${fmtInt(d.total_predictions)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">浏览量</th>
+                            <td>${fmtInt(d.profile_views)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">生效持仓</th>
+                            <td>${fmtPositions(d.active_positions)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">最高盈利</th>
+                            <td class="${profitClass(d.max_profit)}">${fmtMoney(d.max_profit)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">总盈利</th>
+                            <td class="${profitClass(d.total_profit)}">${fmtMoney(d.total_profit)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">最近${d.recent_trades_roi_n || 30}单ROI</th>
+                            <td>${roiCell(d, 'recent_trades')}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">日ROI</th>
+                            <td>${roiCell(d, 'day')}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">周ROI</th>
+                            <td>${roiCell(d, 'week')}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">月ROI</th>
+                            <td>${roiCell(d, 'month')}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">全部ROI</th>
+                            <td>${roiCell(d, 'all', true)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">加入时间</th>
+                            <td>${fmtJoinTime(d.join_time)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">近100笔最大额</th>
+                            <td>${fmtMoney(d.max_trade_amount)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">核心中位金额</th>
+                            <td>${fmtMoney(d.core_median_amount)}</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>`;
+
+        // 刷新日期下拉框与列表（新采集数据后可能出现新日期）
+        await loadDates();
+        await loadEvents();
+    } catch (e) {
+        console.error('查询账号失败', e);
+        body.innerHTML = '<div class="alert alert-danger mb-0">查询失败: ' + e.message + '</div>';
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = '查询';
+    }
+}
+
+// ── 初始化 ──
+document.addEventListener('DOMContentLoaded', () => {
+    upgradeEditableRangeFilters();
+    updatePrivacyHeaders();
+    updateSortIcons();
+    loadDates();
+    loadEvents();
+    // 回车触发查询
+    document.getElementById('accountSearch').addEventListener('keydown', e => {
+        if (e.key === 'Enter') queryAccount();
+    });
+});
+</script>
+{% endblock %}

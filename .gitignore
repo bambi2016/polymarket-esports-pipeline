@@ -1,0 +1,36 @@
+# 虚拟环境
+venv/
+.venv/
+env/
+data/
+
+# 编译产物
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 敏感配置
+.env
+.env.local
+*.pem
+*.key
+
+# IDE 与编辑器
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# 测试与覆盖报告
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+```‌‌:ml-citation{ref="1,10" appearance="aggregated" data="citationList"}
+
+# 日志与本地数据库
+logs/
+webapp.db

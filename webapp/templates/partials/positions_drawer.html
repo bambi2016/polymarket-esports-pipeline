@@ -1,0 +1,219 @@
+<div class="offcanvas offcanvas-end positions-offcanvas" tabindex="-1" id="positionsModal" aria-labelledby="positionsModalTitle">
+    <div class="offcanvas-header py-2 positions-offcanvas-header">
+        <h5 class="offcanvas-title d-none" id="positionsModalTitle"></h5>
+        <div class="positions-offcanvas-tools">
+            <button type="button" class="btn-close" data-bs-dismiss="offcanvas" aria-label="Close"></button>
+        </div>
+    </div>
+    <div class="offcanvas-body">
+        <div class="positions-overview-section">
+            <div class="positions-panel-head">
+                <div class="positions-panel-title-line">
+                    <span class="positions-panel-title" id="positionsPanelTitle">生效持仓</span>
+                    <span class="positions-panel-subtle" id="positionsPanelCount">加载中...</span>
+                    <span class="positions-panel-wallet" id="positionsPanelWallet"></span>
+                </div>
+                <div class="positions-panel-actions">
+                    <span class="positions-panel-subtle" id="positionsPanelSource">来源：POLYMARKET</span>
+                    <button type="button" class="btn btn-sm btn-primary positions-refresh-action" id="positionsRefreshBtn" onclick="refreshPositions(event)">
+                        <i class="bi bi-arrow-clockwise me-1"></i>刷新
+                    </button>
+                </div>
+            </div>
+            <div class="positions-subtabs" role="tablist" aria-label="持仓页面">
+                <button class="positions-subtab active" data-position-tab="active" role="tab" aria-selected="true" onclick="window.switchPositionsTab('active')">生效持仓</button>
+                <button class="positions-subtab" data-position-tab="closed" role="tab" aria-selected="false" onclick="window.switchPositionsTab('closed')">结束持仓</button>
+                <button class="positions-subtab" data-position-tab="activity" role="tab" aria-selected="false" onclick="window.switchPositionsTab('activity')">交易仓位汇总</button>
+                <button class="positions-subtab" data-position-tab="raw-activity" role="tab" aria-selected="false" onclick="window.switchPositionsTab('raw-activity')">交易记录</button>
+            </div>
+        </div>
+        <div class="positions-pnl-card" id="positionsPnlCard">
+            <div class="positions-pnl-top">
+                <div class="positions-pnl-title">
+                    <span class="positions-pnl-triangle"></span>
+                    <span>盈亏</span>
+                </div>
+                <div class="positions-pnl-ranges" role="tablist" aria-label="盈亏曲线区间">
+                    <button type="button" data-pnl-interval="1d" data-pnl-fidelity="1h" onclick="switchPositionsPnlRange('1d', '1h', event)">1天</button>
+                    <button type="button" data-pnl-interval="1w" data-pnl-fidelity="1h" onclick="switchPositionsPnlRange('1w', '1h', event)">1周</button>
+                    <button type="button" data-pnl-interval="1m" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('1m', '1d', event)">1个月</button>
+                    <button type="button" data-pnl-interval="1y" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('1y', '1d', event)">1年</button>
+                    <button type="button" data-pnl-interval="ytd" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('ytd', '1d', event)">年初至今</button>
+                    <button type="button" class="active" data-pnl-interval="all" data-pnl-fidelity="1d" onclick="switchPositionsPnlRange('all', '1d', event)">全部</button>
+                </div>
+            </div>
+            <div class="positions-pnl-main">
+                <div>
+                    <div class="positions-pnl-value" id="positionsPnlValue">-</div>
+                    <div class="positions-pnl-subtitle" id="positionsPnlSubtitle">历史累计</div>
+                </div>
+                <div class="positions-pnl-brand">
+                    <span class="positions-pnl-logo"></span>
+                    <span>Polymarket</span>
+                </div>
+            </div>
+            <div class="positions-pnl-chart-box">
+                <canvas id="positionsPnlChart" width="1180" height="230"></canvas>
+                <div class="positions-pnl-placeholder" id="positionsPnlPlaceholder">加载盈亏曲线...</div>
+                <div class="positions-pnl-tooltip" id="positionsPnlTooltip"></div>
+            </div>
+        </div>
+        <div class="positions-summary-grid">
+            <div class="positions-summary-card count">
+                <div class="label" id="positionsSummaryCountLabel">生效持仓</div>
+                <div class="value" id="positionsSummaryCount">-</div>
+            </div>
+            <div class="positions-summary-card current">
+                <div class="label" id="positionsSummaryCurrentLabel">当前价值（USDC）</div>
+                <div class="value" id="positionsSummaryCurrentValue">-</div>
+            </div>
+            <div class="positions-summary-card buy">
+                <div class="label" id="positionsSummaryBuyLabel">买入价值（USDC）</div>
+                <div class="value" id="positionsSummaryBuyValue">-</div>
+            </div>
+        </div>
+        <div id="positionsLoading" class="positions-loading text-muted py-3 text-center">加载中...</div>
+        <div id="positionsError" class="alert alert-danger py-2 d-none mb-0"></div>
+        <div id="positionsSubpageLoading" class="positions-loading text-muted py-3 text-center d-none">加载中...</div>
+        <div id="positionsSubpageError" class="alert alert-danger py-2 d-none mb-0"></div>
+        <div id="positionsSubpageEmpty" class="positions-empty d-none">暂无记录</div>
+        <div id="positionsSubpageTableWrap" class="positions-table-wrap positions-subpage-table-wrap d-none">
+            <table class="table table-sm table-hover positions-table positions-subpage-table align-middle">
+                <thead><tr id="positionsSubpageHead"></tr></thead>
+                <tbody id="positionsSubpageBody"></tbody>
+            </table>
+        </div>
+        <div id="positionsActivityList" class="positions-activity-list d-none"></div>
+        <div class="d-flex justify-content-end align-items-center gap-2 mt-2 d-none" id="positionsActivityPagination">
+            <span class="text-muted small" id="positionsActivityPageInfo"></span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="positionsActivityPrev">上一页</button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="positionsActivityNext">下一页</button>
+        </div>
+        <div id="positionsRawActivityLoading" class="positions-loading text-muted py-3 text-center d-none">加载中...</div>
+        <div id="positionsRawActivityError" class="alert alert-danger py-2 d-none mb-0"></div>
+        <div id="positionsRawActivityEmpty" class="positions-empty d-none">暂无交易记录</div>
+        <div id="positionsRawActivityWrap" class="positions-table-wrap positions-subpage-table-wrap d-none">
+            <table class="table table-sm table-hover positions-table positions-subpage-table align-middle">
+                <thead><tr id="positionsRawActivityHead"></tr></thead>
+                <tbody id="positionsRawActivityBody"></tbody>
+            </table>
+            <div class="d-flex justify-content-end align-items-center gap-2 mt-2">
+                <span class="text-muted small" id="positionsRawActivityPageInfo"></span>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="positionsRawActivityPrev">上一页</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="positionsRawActivityNext">下一页</button>
+            </div>
+        </div>
+        <div id="positionsEmpty" class="positions-empty d-none">暂无生效持仓</div>
+        <div id="positionsTableWrap" class="positions-table-wrap d-none">
+            <table class="table table-sm table-hover positions-table positions-active-table align-middle">
+                <colgroup>
+                    <col class="positions-col-action">
+                    <col class="positions-col-market">
+                    <col class="positions-col-direction">
+                    <col class="positions-col-avg-price">
+                    <col class="positions-col-current-price">
+                    <col class="positions-col-change">
+                    <col class="positions-col-buy-value">
+                    <col class="positions-col-current-value">
+                    <col class="positions-col-win-value">
+                    <col class="positions-col-type">
+                    <col class="positions-col-status">
+                    <col class="positions-col-start-time">
+                </colgroup>
+                <thead>
+                    <tr>
+                        <th>操作</th>
+                        <th>市场</th>
+                        <th>方向</th>
+                        <th class="text-end">平均买入价格</th>
+                        <th class="text-end">当前价格</th>
+                        <th class="text-end">涨幅</th>
+                        <th class="text-end">买入价值</th>
+                        <th class="text-end">当前价值<span class="positions-head-summary" id="positionsCurrentValueSummary"></span></th>
+                        <th class="text-end">可赢利金额</th>
+                        <th>类型</th>
+                        <th>事件状态</th>
+                        <th>事件开始时间</th>
+                    </tr>
+                </thead>
+                <tbody id="positionsTableBody"></tbody>
+            </table>
+        </div>
+        <div id="positionOrderPanel" class="position-order-panel">
+            <div class="position-order-head">
+                <div>
+                    <div class="position-order-title">下单</div>
+                    <div class="position-order-subtitle" id="positionOrderMarketMeta">请选择一条持仓记录</div>
+                </div>
+                <button type="button" class="btn-close" aria-label="关闭" onclick="closePositionOrderPanel()"></button>
+            </div>
+            <div class="position-order-main">
+                <div class="position-order-overview">
+                    <span class="position-order-direction-pill" id="positionOrderOutcomeDisplay">-</span>
+                    <div class="position-order-current-box">
+                        <span class="label">当前价格</span>
+                        <span class="value" id="positionOrderCurrentPriceDisplay">-</span>
+                    </div>
+                </div>
+                <div class="position-order-grid">
+                    <div class="position-order-span-2">
+                        <label class="form-label">订单类型</label>
+                        <div class="position-order-radio-row">
+                            <label class="position-order-radio">
+                                <input type="radio" name="positionOrderKind" value="limit" onchange="syncOrderPanelMode(true)">
+                                限价
+                            </label>
+                            <label class="position-order-radio">
+                                <input type="radio" name="positionOrderKind" value="market" checked onchange="syncOrderPanelMode(true)">
+                                盘口
+                            </label>
+                        </div>
+                    </div>
+                    <div class="position-order-input-strong">
+                        <label class="form-label">投入金额（USDC）</label>
+                        <input type="number" class="form-control" id="positionOrderAmount" min="0" step="0.01" placeholder="例如 50" oninput="scheduleOrderPreview()" onkeydown="if(event.key==='Enter'){event.preventDefault(); previewSelectedOrder()}">
+                    </div>
+                    <div id="positionOrderPriceWrap">
+                        <label class="form-label">限价</label>
+                        <input type="number" class="form-control" id="positionOrderPrice" min="0" step="0.0001" placeholder="例如 0.56" oninput="scheduleOrderPreview()" onkeydown="if(event.key==='Enter'){event.preventDefault(); previewSelectedOrder()}">
+                    </div>
+                </div>
+                <div class="position-order-summary">
+                    <div class="item primary"><span class="label">预计赢取</span><span class="value" id="positionOrderPreviewWin">-</span></div>
+                    <div class="item secondary"><span class="label">预估成交价</span><span class="value" id="positionOrderEstimatedPrice">-</span></div>
+                </div>
+                <div class="position-order-note" id="positionOrderWarnings">输入金额后自动预估。</div>
+                <div class="d-flex align-items-center justify-content-start gap-2 flex-wrap">
+                    <span class="position-order-note d-none" id="positionOrderPreviewStatus"></span>
+                    <button type="button" class="btn btn-sm btn-primary" id="positionOrderSubmitBtn" onclick="submitSelectedOrder()">确认下单</button>
+                </div>
+            </div>
+        </div>
+        <div class="position-order-chart-panel" id="positionOrderChartPanel">
+            <div class="position-order-chart-head">
+                <div>
+                    <div class="position-order-chart-title">最近价格曲线</div>
+                    <div class="position-order-chart-subtitle" id="positionOrderChartSubtitle">近 1 小时，1 分钟粒度</div>
+                </div>
+                <button type="button" class="btn btn-sm btn-outline-primary" id="positionOrderChartRefreshBtn" onclick="refreshPositionOrderChart(event)" title="刷新曲线">
+                    <i class="bi bi-arrow-clockwise"></i>
+                </button>
+            </div>
+            <div class="position-order-chart-stats">
+                <div class="position-order-chart-stat">
+                    <span class="label">最新</span>
+                    <span class="value" id="positionOrderChartLastPrice">-</span>
+                </div>
+                <div class="position-order-chart-stat">
+                    <span class="label">区间</span>
+                    <span class="value" id="positionOrderChartRange">-</span>
+                </div>
+            </div>
+            <div class="position-order-chart-box">
+                <canvas id="positionOrderPriceChart" width="560" height="240"></canvas>
+                <div class="position-order-chart-placeholder" id="positionOrderChartPlaceholder">等待加载价格曲线</div>
+                <div class="position-order-chart-tooltip" id="positionOrderChartTooltip"></div>
+            </div>
+        </div>
+    </div>
+</div>

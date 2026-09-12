@@ -1,0 +1,1726 @@
+{% extends "base.html" %}
+{% block title %}关注账号 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}关注账号{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="/static/css/positions_drawer.css">
+<link rel="stylesheet" href="/static/css/account_score.css">
+<style>
+    .follow-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .follow-top {
+        display: flex;
+        gap: 0.75rem;
+        align-items: center;
+        padding: 0.85rem 1rem;
+        border-bottom: 1px solid #e9ecef;
+        flex-wrap: wrap;
+    }
+    .follow-title-line {
+        display: flex;
+        align-items: baseline;
+        gap: 0.65rem;
+        min-width: 0;
+    }
+    .follow-title {
+        color: #1f2937;
+        font-size: 1.05rem;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    .follow-count {
+        color: #6c757d;
+        font-size: 0.82rem;
+        white-space: nowrap;
+    }
+    .follow-actions {
+        display: flex;
+        gap: 0.5rem;
+        align-items: center;
+        flex-wrap: wrap;
+    }
+    .follow-action-btn {
+        min-width: 112px;
+        min-height: 36px;
+        padding: 0.42rem 1rem;
+        font-size: 0.86rem;
+        font-weight: 600;
+    }
+    .follow-status-area {
+        padding: 0 1rem;
+    }
+    .follow-status-message {
+        margin: 0.75rem 0 0;
+    }
+    .follow-table-wrap {
+        overflow-x: auto;
+    }
+    .follow-table {
+        min-width: 2290px;
+        margin-bottom: 0;
+        font-size: 0.78rem;
+        border-color: #e7eaf0;
+    }
+    .follow-table col.col-rank { width: 46px; }
+    .follow-table col.col-op { width: 124px; }
+    .follow-table col.col-score { width: 86px; }
+    .follow-table col.col-status { width: 76px; }
+    .follow-table col.col-name { width: 220px; }
+    .follow-table col.col-source { width: 96px; }
+    .follow-table col.col-note { width: calc(20em + 36px); }
+    .follow-table col.col-threshold { width: 126px; }
+    .follow-table col.col-date { width: 116px; }
+    .follow-table col.col-number { width: 96px; }
+    .follow-table col.col-views { width: 96px; }
+    .follow-table col.col-money { width: 106px; }
+    .follow-table col.col-roi { width: 88px; }
+    .follow-table th,
+    .follow-table td {
+        padding: 0.42rem 0.38rem;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .follow-table tbody tr.follow-row-selected > td {
+        background-color: #fff3cd !important;
+    }
+    .follow-table tbody tr.follow-row-selected:hover > td {
+        background-color: #ffe8a3 !important;
+    }
+    .follow-table tbody tr.follow-row-selected > td:first-child {
+        box-shadow: inset 4px 0 0 #f59f00;
+    }
+    .filter-row th {
+        background: #fff;
+        border-bottom: 1px solid #dfe5ee;
+        padding: 0.38rem 0.28rem 0.45rem;
+        vertical-align: bottom;
+    }
+    .header-row th {
+        background: #f8fafc;
+        color: #4b5563;
+        border-bottom: 1px solid #dfe5ee;
+        font-weight: 600;
+    }
+    .sortable {
+        cursor: pointer;
+        user-select: none;
+    }
+    .sortable:hover {
+        background: #e7f0ff;
+        color: #003b95;
+    }
+    .sortable .sort-icon {
+        margin-left: 0.22rem;
+        font-size: 0.72rem;
+    }
+    .editable-roi-header {
+        cursor: text;
+        border-bottom: 1px dashed #94a3b8;
+    }
+    .recent-roi-header-editor {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.2rem;
+        white-space: nowrap;
+    }
+    .recent-roi-header-editor input {
+        width: 3.2rem;
+        min-width: 3.2rem;
+        padding: 0.1rem 0.25rem;
+        text-align: center;
+    }
+    .recent-roi-header-editor button {
+        width: 22px;
+        height: 22px;
+        padding: 0;
+        line-height: 1;
+    }
+    .name-privacy-toggle {
+        min-width: 52px;
+        padding: 0.14rem 0.42rem;
+        font-size: 0.7rem;
+        white-space: nowrap;
+    }
+    .name-filter-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+    .name-filter-cell .form-control {
+        min-width: 0;
+        min-height: 24px;
+        padding: 0.12rem 0.3rem;
+        border-radius: 6px;
+        font-size: 0.68rem;
+    }
+    .range-filter {
+        display: grid;
+        grid-template-rows: 24px 24px;
+        gap: 0.18rem;
+    }
+    .range-filter .form-control,
+    .range-filter .form-select,
+    .single-filter .form-control,
+    .single-filter .form-select {
+        min-height: 24px;
+        padding: 0.12rem 0.3rem;
+        border-radius: 6px;
+        font-size: 0.68rem;
+    }
+    .action-number {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.18rem;
+        min-width: 2.35rem;
+        padding: 0.08rem 0.22rem;
+        border: 1px solid transparent;
+        border-radius: 5px;
+        cursor: pointer;
+    }
+    .action-number:hover {
+        border-color: #00317c;
+        background: #003b95;
+        color: #fff;
+    }
+    .action-number i {
+        color: #64748b;
+        font-size: 0.6rem;
+    }
+    .action-number:hover i {
+        color: #fff;
+    }
+    .action-menu {
+        position: absolute;
+        display: none;
+        top: calc(100% + 2px);
+        left: 0;
+        z-index: 2000;
+        min-width: 112px;
+        padding: 0.25rem;
+        background: #fff;
+        border: 1px solid #dfe5ee;
+        border-radius: 6px;
+        box-shadow: 0 8px 18px rgba(15, 23, 42, 0.14);
+    }
+    .action-number:hover .action-menu {
+        display: flex;
+        flex-direction: column;
+        gap: 0.12rem;
+    }
+    .action-menu button {
+        width: 100%;
+        border: 0;
+        background: transparent;
+        color: #1f2937;
+        padding: 0.28rem 0.42rem;
+        border-radius: 4px;
+        text-align: left;
+        font-size: 0.72rem;
+        white-space: nowrap;
+    }
+    .action-menu button.danger {
+        color: #dc3545;
+    }
+    .action-menu button:hover {
+        background: #003b95;
+        color: #fff;
+    }
+    .action-menu button.danger:hover {
+        background: #8f1522;
+        color: #fff;
+    }
+    .follow-op-cell {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.32rem;
+        min-width: 0;
+        width: 100%;
+    }
+    .follow-op-btn {
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border: 1px solid #d9e3f0;
+        border-radius: 8px;
+        background: #fff;
+        color: #475569;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+    }
+    .follow-op-btn:hover {
+        transform: translateY(-1px);
+        border-color: #00317c;
+        color: #fff;
+        background: #003b95;
+    }
+    .follow-op-btn:focus-visible {
+        outline: 2px solid rgba(0, 59, 149, 0.28);
+        outline-offset: 1px;
+    }
+    .follow-op-refresh-btn i {
+        font-size: 0.9rem;
+        line-height: 1;
+    }
+    .follow-op-hold-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border: 0;
+        font-size: 0.9rem;
+        font-weight: 800;
+        line-height: 1;
+        letter-spacing: 0;
+        background: #fff7db;
+        box-shadow: none;
+        color: #8a5a00;
+    }
+    .follow-op-hold-btn:hover {
+        background: #f3dc96;
+        color: #fff;
+    }
+    .follow-account {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        vertical-align: middle;
+    }
+    .account-name-wrap {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.25rem;
+    }
+    .follow-avatar {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        object-fit: cover;
+        background: #eef2f7;
+        flex: 0 0 auto;
+    }
+    .note-text {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: inline-block;
+        vertical-align: middle;
+    }
+    .follow-name {
+        font-size: 0.8rem;
+        max-width: 15ch;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        display: inline-block;
+        vertical-align: middle;
+    }
+    .copy-profile-btn {
+        width: 20px;
+        height: 20px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #d7e3f3;
+        border-radius: 5px;
+        background: #fff;
+        color: #64748b;
+        padding: 0;
+        font-size: 0.68rem;
+        flex: 0 0 auto;
+    }
+    .copy-profile-btn:hover {
+        background: #003b95;
+        border-color: #00317c;
+        color: #fff;
+    }
+    .note-text {
+        max-width: 126px;
+        color: #475569;
+    }
+    .note-cell-editor,
+    .threshold-cell-editor {
+        display: flex;
+        align-items: center;
+        gap: 0.28rem;
+        min-width: 0;
+    }
+    .note-cell-editor .note-view,
+    .threshold-cell-editor .threshold-view {
+        flex: 1 1 auto;
+        min-width: 0;
+        max-width: none;
+    }
+    .note-cell-editor {
+        width: calc(20em + 36px);
+        max-width: calc(20em + 36px);
+    }
+    .note-cell-editor .note-view {
+        flex: 0 0 20em;
+        width: 20em;
+        max-width: 20em;
+        white-space: normal;
+        overflow: visible;
+        text-overflow: clip;
+        overflow-wrap: anywhere;
+        line-height: 1.35;
+    }
+    .note-cell-editor .note-input {
+        flex: 0 0 20em;
+        width: 20em;
+        max-width: 20em;
+    }
+    .note-input,
+    .threshold-input {
+        flex: 1 1 auto;
+        min-width: 0;
+        height: 26px;
+        padding: 0.12rem 0.3rem;
+        font-size: 0.72rem;
+    }
+    .note-edit-btn,
+    .threshold-edit-btn {
+        flex: 0 0 auto;
+        width: 24px;
+        height: 24px;
+        padding: 0;
+        font-size: 0.72rem;
+        line-height: 1;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .name-col { min-width: 198px; }
+    .ratio-badge,
+    .status-badge,
+    .source-badge {
+        font-size: 0.72rem;
+        padding: 0.15em 0.38em;
+        border-radius: 0.4rem;
+        display: inline-block;
+        min-width: 3.4rem;
+        text-align: center;
+    }
+    .ratio-high { background: #d4edda; color: #155724; }
+    .ratio-mid { background: #fff3cd; color: #856404; }
+    .ratio-low { background: #f8d7da; color: #721c24; }
+    .status-enabled { background: #d4edda; color: #155724; }
+    .status-disabled { background: #e9ecef; color: #495057; }
+    .status-copying { background: #e7f1ff; color: #0d47a1; }
+    .source-tracker { background: #e7f1ff; color: #0d47a1; }
+    .source-manual { background: #f3e8ff; color: #6f42c1; }
+    .profit-pos { color: #155724; font-weight: 600; }
+    .profit-neg { color: #721c24; }
+    .position-header-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.28rem;
+    }
+    .position-refresh-btn {
+        width: 22px;
+        height: 22px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #cfe2ff;
+        border-radius: 5px;
+        background: #f8fbff;
+        color: #0d6efd;
+        padding: 0;
+        font-size: 0.74rem;
+    }
+    .position-refresh-btn:hover {
+        background: #003b95;
+        border-color: #00317c;
+        color: #fff;
+    }
+    .position-refresh-btn:disabled {
+        opacity: 0.62;
+        cursor: wait;
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="follow-panel">
+    <div class="follow-top">
+        <div class="follow-title-line">
+            <span class="follow-title">关注账号</span>
+            <span class="follow-count" id="followCount">共 0 个账号</span>
+        </div>
+        <div class="follow-actions">
+            <button class="btn btn-sm btn-primary follow-action-btn" type="button" onclick="loadFollowedAccounts()">查询</button>
+            <button class="btn btn-sm btn-secondary follow-action-btn" type="button" onclick="resetFilters()">重置</button>
+            <button class="btn btn-sm btn-outline-info follow-action-btn" type="button" onclick="openInspectModal()">
+                <i class="bi bi-search me-1"></i>单账号查询
+            </button>
+            <button class="btn btn-sm btn-success follow-action-btn" type="button" onclick="openAddModal()">
+                <i class="bi bi-plus-lg me-1"></i>新增账号
+            </button>
+            <a class="btn btn-sm btn-outline-primary follow-action-btn" href="/scheduled-tasks">
+                <i class="bi bi-clock-history me-1"></i>定时任务
+            </a>
+        </div>
+    </div>
+
+    <div class="follow-status-area" id="followStatusArea"></div>
+
+    <div class="follow-table-wrap">
+        <table class="table table-hover align-middle follow-table">
+            <colgroup>
+                <col class="col-rank">
+                <col class="col-op">
+                <col class="col-score">
+                <col class="col-status">
+                <col class="col-name">
+                <col class="col-note">
+                <col class="col-money">
+                <col class="col-number">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-roi">
+                <col class="col-views">
+                <col class="col-money">
+                <col class="col-money">
+                <col class="col-number">
+                <col class="col-date">
+                <col class="col-date">
+                <col class="col-threshold">
+                <col class="col-money">
+                <col class="col-money">
+                <col class="col-date">
+                <col class="col-source">
+            </colgroup>
+            <thead>
+                <tr class="filter-row">
+                    <th></th>
+                    <th></th>
+                    <th>
+                        <button type="button" class="btn btn-sm btn-outline-primary w-100" id="batchFollowScoreBtn" title="批量评分当前页" onclick="batchScoreFollowedAccounts(event)">批量</button>
+                    </th>
+                    <th>
+                        <div class="single-filter">
+                            <select class="form-select form-select-sm" id="statusFilter">
+                                <option value="">全部状态</option>
+                                <option value="enabled">启用</option>
+                                <option value="disabled">停用</option>
+                                <option value="copying">跟单</option>
+                            </select>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="name-filter-cell">
+                            <input type="text" class="form-control form-control-sm" id="followUserNameFilter" placeholder="用户名" onkeydown="if(event.key==='Enter') loadFollowedAccounts()">
+                            <button class="btn btn-sm btn-outline-secondary name-privacy-toggle" type="button" id="followNamePrivacyBtn" onclick="toggleNamePrivacy()">加密</button>
+                        </div>
+                    </th>
+                    <th>
+                        <div class="single-filter">
+                            <input type="text" class="form-control form-control-sm" id="noteFilter" placeholder="备注">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxPositionValue" min="0" step="1000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minPositionValue" min="0" step="1000" placeholder="最小值"></div>
+                    </th>
+                    <th>
+                        <div class="range-filter"><input type="number" class="form-control form-control-sm" id="posMax" min="0" step="10" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="posMin" min="0" step="10" placeholder="最小值"></div>
+                    </th>
+                    <th></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxDayRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minDayRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxWeekRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minWeekRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMonthRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMonthRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxAllRoi" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="viewsMax" min="0" step="1000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="viewsMin" min="0" step="1000" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMaxProfit" min="0" step="100000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMaxProfit" min="0" step="100000" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxTotalProfit" min="0" step="10000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minTotalProfit" min="0" step="10000" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="predMax" min="0" step="1000" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="predMin" min="0" step="1000" placeholder="最小值"></div></th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="date" class="form-control form-control-sm" id="joinBefore" title="加入时间最大值">
+                            <input type="date" class="form-control form-control-sm" id="joinAfter" title="加入时间最小值">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="date" class="form-control form-control-sm" id="refreshBefore" title="刷新时间最大值">
+                            <input type="date" class="form-control form-control-sm" id="refreshAfter" title="刷新时间最小值">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="range-filter"><input type="number" class="form-control form-control-sm" id="alertThresholdMax" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="alertThresholdMin" min="0" step="0.01" placeholder="最小值"></div>
+                    </th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxMaxTradeAmount" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minMaxTradeAmount" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th><div class="range-filter"><input type="number" class="form-control form-control-sm" id="maxCoreMedianAmount" min="0" step="0.01" placeholder="最大值"><input type="number" class="form-control form-control-sm" id="minCoreMedianAmount" min="0" step="0.01" placeholder="最小值"></div></th>
+                    <th>
+                        <div class="range-filter">
+                            <input type="date" class="form-control form-control-sm" id="followedBefore" title="关注时间最大值">
+                            <input type="date" class="form-control form-control-sm" id="followedAfter" title="关注时间最小值">
+                        </div>
+                    </th>
+                    <th>
+                        <div class="single-filter">
+                            <select class="form-select form-select-sm" id="sourceFilter">
+                                <option value="">全部来源</option>
+                                <option value="leaderboard_tracker">跟单追踪</option>
+                                <option value="manual">手动新增</option>
+                            </select>
+                        </div>
+                    </th>
+                </tr>
+                <tr class="header-row">
+                    <th>#</th>
+                    <th>操作</th>
+                    <th class="sortable" onclick="sortBy('account_score')">评分 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-account_score"></i></th>
+                    <th class="sortable" onclick="sortBy('status')">状态 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-status"></i></th>
+                    <th class="sortable name-col" onclick="sortBy('user_name')">用户名 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-user_name"></i></th>
+                    <th class="sortable" onclick="sortBy('note')">备注 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-note"></i></th>
+                    <th class="sortable" onclick="sortBy('position_value')">
+                        <span class="position-header-cell">
+                            <span>持仓价值 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-position_value"></i></span>
+                            <button type="button" class="position-refresh-btn" id="refreshFollowPositionBtn" title="批量刷新当前列表持仓价值" onclick="refreshPositionValues(event)">
+                                <i class="bi bi-arrow-clockwise"></i>
+                            </button>
+                        </span>
+                    </th>
+                    <th class="sortable" onclick="sortBy('active_positions')">生效持仓 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-active_positions"></i></th>
+                    <th class="sortable" onclick="sortBy('recent_trades_roi')">
+                        <span id="recentTradesRoiHeaderText" class="editable-roi-header" onclick="startRecentTradesRoiEdit(event)">最近30单ROI</span>
+                        <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-recent_trades_roi"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('day_roi')">日ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-day_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('week_roi')">周ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-week_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('month_roi')">月ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-month_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('all_roi')">全部ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-all_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_views"></i></th>
+                    <th class="sortable" onclick="sortBy('max_profit')">最高盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-max_profit"></i></th>
+                    <th class="sortable" onclick="sortBy('total_profit')">总盈利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_profit"></i></th>
+                    <th class="sortable" onclick="sortBy('total_predictions')">总预测数 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-total_predictions"></i></th>
+                    <th class="sortable" onclick="sortBy('join_time')">加入时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-join_time"></i></th>
+                    <th class="sortable" onclick="sortBy('refresh_at')">刷新时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-refresh_at"></i></th>
+                    <th class="sortable" onclick="sortBy('alert_threshold')">告警阈值 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-alert_threshold"></i></th>
+                    <th class="sortable" onclick="sortBy('max_trade_amount')">近100笔最大额 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-max_trade_amount"></i></th>
+                    <th class="sortable" onclick="sortBy('core_median_amount')">核心中位金额 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-core_median_amount"></i></th>
+                    <th class="sortable" onclick="sortBy('followed_at')">关注时间 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-followed_at"></i></th>
+                    <th class="sortable" onclick="sortBy('source')">关注来源 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-source"></i></th>
+                </tr>
+            </thead>
+            <tbody id="followTableBody">
+                <tr><td colspan="24" class="text-center text-muted py-4">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="modal fade" id="addAccountModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">新增关注账号</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label">用户名或 Polymarket 钱包地址</label>
+                <input type="text" class="form-control form-control-sm" id="addIdentifier" placeholder="用户名或 0x...">
+                <label class="form-label mt-3">备注</label>
+                <textarea class="form-control form-control-sm" id="addNote" rows="3" placeholder="填写关注原因或备注"></textarea>
+                <div class="alert alert-info py-2 mt-3 mb-0" id="addHint">
+                    确认后会先检查是否已关注，未关注则同步账号指标并加入列表。
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="confirmAddBtn" onclick="confirmAddAccount()">确认</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="inspectAccountModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title">单账号查询</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label">Polymarket 钱包地址</label>
+                <input type="text" class="form-control form-control-sm" id="inspectIdentifier" placeholder="0x...">
+                <div class="form-check form-switch mt-3">
+                    <input class="form-check-input" type="checkbox" id="inspectEnabled">
+                    <label class="form-check-label" for="inspectEnabled">开启开关（仅记录，不改数据库）</label>
+                </div>
+                <div class="alert alert-info py-2 mt-3 mb-0" id="inspectHint">
+                    点击执行后只查询并打印到终端日志，不会新增、删除或修改关注账号状态。
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="confirmInspectBtn" onclick="confirmInspectAccount()">执行</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% include "partials/positions_drawer.html" %}
+{% include "partials/account_score_modal.html" %}
+
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/js/positions_drawer.js"></script>
+<script src="/static/js/account_score.js"></script>
+<script>
+let currentFollowedItems = [];
+let currentSort = { by: 'position_value', dir: 'desc' };
+let namePrivacyEnabled = false;
+let activeFollowEditCell = null;
+let selectedFollowedWallet = '';
+let recentTradesRoiN = 30;
+let recentTradesRoiHeaderEditing = false;
+
+function fmtAddr(addr) {
+    if (!addr) return '-';
+    return addr.slice(0, 6) + '...' + addr.slice(-4);
+}
+
+function shortToken(token) {
+    const text = String(token || '').trim();
+    if (!text) return '-';
+    return text.length <= 14 ? text : text.slice(0, 8) + '...' + text.slice(-6);
+}
+
+function safeText(v) {
+    return String(v || '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+    }[ch]));
+}
+
+function maskAccountName(name) {
+    const text = String(name || '').trim();
+    if (!text || text === '-') return text || '-';
+    if (text.length <= 2) return text[0] + '*';
+    if (text.length <= 4) return text[0] + '**' + text.slice(-1);
+    return text.slice(0, 2) + '***' + text.slice(-2);
+}
+
+function displayAccountName(name) {
+    return namePrivacyEnabled ? maskAccountName(name) : String(name || '-');
+}
+
+function renderRecentTradesRoiHeader() {
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    if (!header || recentTradesRoiHeaderEditing) return;
+    header.textContent = `最近${recentTradesRoiN}单ROI`;
+}
+
+function startRecentTradesRoiEdit(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (recentTradesRoiHeaderEditing) return;
+    recentTradesRoiHeaderEditing = true;
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    if (!header) return;
+    header.innerHTML = `<span class="recent-roi-header-editor">
+        <input type="number" min="1" max="700" step="1" value="${recentTradesRoiN}" aria-label="最近交易 ROI 单数">
+        <button type="button" class="btn btn-sm btn-primary" title="保存" aria-label="保存" onclick="saveRecentTradesRoiN(event)"><i class="bi bi-check-lg"></i></button>
+        <button type="button" class="btn btn-sm btn-outline-secondary" title="取消" aria-label="取消" onclick="cancelRecentTradesRoiEdit(event)"><i class="bi bi-x-lg"></i></button>
+    </span>`;
+    const input = header.querySelector('input');
+    input.focus();
+    input.select();
+    input.addEventListener('keydown', (keyEvent) => {
+        if (keyEvent.key === 'Enter') saveRecentTradesRoiN(keyEvent);
+        if (keyEvent.key === 'Escape') cancelRecentTradesRoiEdit(keyEvent);
+    });
+}
+
+function cancelRecentTradesRoiEdit(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    recentTradesRoiHeaderEditing = false;
+    renderRecentTradesRoiHeader();
+}
+
+async function saveRecentTradesRoiN(event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const header = document.getElementById('recentTradesRoiHeaderText');
+    const input = header ? header.querySelector('input') : null;
+    const value = input ? Number(input.value) : NaN;
+    if (!Number.isInteger(value) || value < 1 || value > 700) {
+        showStatus('最近交易 ROI 单数必须是 1-700 的整数', 'warning');
+        if (input) input.focus();
+        return;
+    }
+    if (input) input.disabled = true;
+    try {
+        const resp = await fetch('/api/account-lists/recent-trades-roi/settings', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({n: value}),
+        });
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '保存失败');
+        recentTradesRoiN = Number(result.data.recent_trades_roi_n) || value;
+        recentTradesRoiHeaderEditing = false;
+        renderRecentTradesRoiHeader();
+        showStatus(`已保存：最近${recentTradesRoiN}单ROI`, 'success');
+        await loadFollowedAccounts();
+    } catch (error) {
+        showStatus('保存最近交易 ROI 单数失败: ' + error.message, 'danger');
+        if (input) input.disabled = false;
+    }
+}
+
+function applyFollowedRowSelection() {
+    document.querySelectorAll('#followTableBody tr[data-wallet]').forEach(row => {
+        row.classList.toggle('follow-row-selected', String(row.dataset.wallet || '').toLowerCase() === selectedFollowedWallet);
+    });
+}
+
+function selectFollowedRow(wallet) {
+    selectedFollowedWallet = String(wallet || '').toLowerCase();
+    applyFollowedRowSelection();
+}
+
+function renderFollowedScoreCell(wallet) {
+    const item = currentFollowedItems.find(row => String(row.proxy_wallet || '').toLowerCase() === String(wallet || '').toLowerCase());
+    return window.AccountScoreUI ? window.AccountScoreUI.renderScoreCell(wallet, item) : '<span class="text-muted">-</span>';
+}
+
+async function scoreFollowedAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    selectFollowedRow(wallet);
+    if (!window.AccountScoreUI) return;
+    await window.AccountScoreUI.fetchScore(wallet, {
+        rerender: () => renderFollowedRows(currentFollowedItems),
+    }).catch(() => {});
+}
+
+async function batchScoreFollowedAccounts(event) {
+    if (event) event.stopPropagation();
+    const wallets = currentFollowedItems.map(item => item.proxy_wallet).filter(Boolean);
+    if (!wallets.length) {
+        showStatus('当前页面没有可评分的账号', 'warning');
+        return;
+    }
+    const btn = document.getElementById('batchFollowScoreBtn');
+    const oldHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+    }
+    try {
+        const data = await window.AccountScoreUI.batchScore(wallets, {
+            rerender: () => renderFollowedRows(currentFollowedItems),
+        });
+        showStatus(`批量评分完成：成功 ${data.success} 个，失败 ${data.failed} 个`, data.failed ? 'warning' : 'success');
+        await loadFollowedAccounts();
+    } catch (e) {
+        showStatus('批量评分失败: ' + e.message, 'danger');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+        }
+    }
+}
+
+function setNoteEditingState(cell, editing) {
+    if (!cell) return;
+    const view = cell.querySelector('.note-view');
+    const input = cell.querySelector('.note-input');
+    const button = cell.querySelector('.note-edit-btn');
+    if (!view || !input || !button) return;
+    cell.classList.toggle('editing', editing);
+    view.classList.toggle('d-none', editing);
+    input.classList.toggle('d-none', !editing);
+    button.innerHTML = editing ? '<i class="bi bi-check-lg"></i>' : '<i class="bi bi-pencil-square"></i>';
+    button.title = editing ? '确定' : '编辑';
+    button.setAttribute('aria-label', editing ? '确定' : '编辑');
+    button.classList.toggle('btn-outline-primary', !editing);
+    button.classList.toggle('btn-primary', editing);
+    if (editing) {
+        input.value = cell.dataset.originalNote || '';
+        input.focus();
+        input.setSelectionRange(input.value.length, input.value.length);
+        activeFollowEditCell = cell;
+    } else if (activeFollowEditCell === cell) {
+        activeFollowEditCell = null;
+    }
+}
+
+function setAlertThresholdEditingState(cell, editing) {
+    if (!cell) return;
+    const view = cell.querySelector('.threshold-view');
+    const input = cell.querySelector('.threshold-input');
+    const button = cell.querySelector('.threshold-edit-btn');
+    if (!view || !input || !button) return;
+    cell.classList.toggle('editing', editing);
+    view.classList.toggle('d-none', editing);
+    input.classList.toggle('d-none', !editing);
+    button.innerHTML = editing ? '<i class="bi bi-check-lg"></i>' : '<i class="bi bi-pencil-square"></i>';
+    button.title = editing ? '确定' : '编辑';
+    button.setAttribute('aria-label', editing ? '确定' : '编辑');
+    button.classList.toggle('btn-outline-primary', !editing);
+    button.classList.toggle('btn-primary', editing);
+    if (editing) {
+        input.value = cell.dataset.originalThreshold || '';
+        input.focus();
+        if (input.select) input.select();
+        activeFollowEditCell = cell;
+    } else if (activeFollowEditCell === cell) {
+        activeFollowEditCell = null;
+    }
+}
+
+function updateNoteView(cell, note) {
+    const view = cell.querySelector('.note-view');
+    const input = cell.querySelector('.note-input');
+    const text = String(note || '');
+    const display = text || '-';
+    if (view) {
+        view.textContent = display;
+        view.title = display;
+    }
+    if (input) input.value = text;
+}
+
+function updateAlertThresholdView(cell, threshold) {
+    const view = cell.querySelector('.threshold-view');
+    const input = cell.querySelector('.threshold-input');
+    const text = threshold == null || threshold === '' ? '' : String(threshold);
+    const display = text ? fmtMoney(text) : '-';
+    if (view) {
+        view.textContent = display;
+        view.title = display;
+    }
+    if (input) input.value = text;
+}
+
+function cancelActiveFollowEditCell() {
+    if (!activeFollowEditCell) return;
+    const kind = activeFollowEditCell.dataset.editKind || 'note';
+    if (kind === 'threshold') {
+        setAlertThresholdEditingState(activeFollowEditCell, false);
+    } else {
+        setNoteEditingState(activeFollowEditCell, false);
+    }
+}
+
+document.addEventListener('pointerdown', (event) => {
+    if (!activeFollowEditCell) return;
+    if (activeFollowEditCell.contains(event.target)) return;
+    cancelActiveFollowEditCell();
+}, true);
+
+function handleNoteInputKeydown(input, event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const cell = input.closest('.note-cell-editor');
+        const button = cell ? cell.querySelector('.note-edit-btn') : null;
+        if (button) toggleNoteEdit(button, event);
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        const cell = input.closest('.note-cell-editor');
+        if (cell) setNoteEditingState(cell, false);
+    }
+}
+
+function toggleNoteEdit(button, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const cell = button.closest('.note-cell-editor');
+    if (!cell) return;
+    const editing = cell.classList.contains('editing');
+    if (!editing) {
+        setNoteEditingState(cell, true);
+        return;
+    }
+    saveNoteEdit(cell, button);
+}
+
+async function saveNoteEdit(cell, button) {
+    const wallet = String(cell?.dataset?.wallet || '').trim();
+    const input = cell.querySelector('.note-input');
+    const original = String(cell?.dataset?.originalNote || '').trim();
+    const next = String(input?.value || '').trim();
+    if (!wallet) return;
+    if (next === original) {
+        setNoteEditingState(cell, false);
+        return;
+    }
+
+    const oldHtml = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        const resp = await fetch('/api/followed-accounts/note', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ wallet, note: next }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '备注更新失败');
+        cell.dataset.originalNote = next;
+        updateNoteView(cell, next);
+        button.disabled = false;
+        setNoteEditingState(cell, false);
+        showStatus(result.msg || '备注已更新');
+        loadFollowedAccounts().catch(() => {});
+    } catch (e) {
+        button.disabled = false;
+        button.innerHTML = oldHtml || '<i class="bi bi-pencil-square"></i>';
+        showStatus('备注更新失败: ' + e.message, 'danger');
+    }
+}
+
+function handleThresholdInputKeydown(input, event) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+        event.preventDefault();
+        const cell = input.closest('.threshold-cell-editor');
+        const button = cell ? cell.querySelector('.threshold-edit-btn') : null;
+        if (button) toggleAlertThresholdEdit(button, event);
+    } else if (event.key === 'Escape') {
+        event.preventDefault();
+        const cell = input.closest('.threshold-cell-editor');
+        if (cell) setAlertThresholdEditingState(cell, false);
+    }
+}
+
+function toggleAlertThresholdEdit(button, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const cell = button.closest('.threshold-cell-editor');
+    if (!cell) return;
+    const editing = cell.classList.contains('editing');
+    if (!editing) {
+        setAlertThresholdEditingState(cell, true);
+        return;
+    }
+    saveAlertThresholdEdit(cell, button);
+}
+
+async function saveAlertThresholdEdit(cell, button) {
+    const wallet = String(cell?.dataset?.wallet || '').trim();
+    const input = cell.querySelector('.threshold-input');
+    const original = String(cell?.dataset?.originalThreshold || '').trim();
+    const raw = String(input?.value || '').trim();
+    if (!wallet) return;
+    if (raw === original) {
+        setAlertThresholdEditingState(cell, false);
+        return;
+    }
+
+    const oldHtml = button.innerHTML;
+    button.disabled = true;
+    button.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    try {
+        const resp = await fetch('/api/followed-accounts/alert-threshold', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                wallet,
+                alert_threshold: raw === '' ? null : raw,
+            }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '告警阈值更新失败');
+        const nextValue = result.data?.alert_threshold;
+        cell.dataset.originalThreshold = nextValue == null ? '' : String(nextValue);
+        updateAlertThresholdView(cell, nextValue);
+        button.disabled = false;
+        setAlertThresholdEditingState(cell, false);
+        showStatus(result.msg || '告警阈值已更新');
+        loadFollowedAccounts().catch(() => {});
+    } catch (e) {
+        button.disabled = false;
+        button.innerHTML = oldHtml || '<i class="bi bi-pencil-square"></i>';
+        showStatus('告警阈值更新失败: ' + e.message, 'danger');
+    }
+}
+
+function toggleNamePrivacy() {
+    namePrivacyEnabled = !namePrivacyEnabled;
+    const btn = document.getElementById('followNamePrivacyBtn');
+    if (btn) btn.textContent = namePrivacyEnabled ? '显示全名' : '加密';
+    renderFollowedRows(currentFollowedItems);
+}
+
+async function copyTextToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+    }
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    document.body.appendChild(textarea);
+    textarea.focus();
+    textarea.select();
+    document.execCommand('copy');
+    textarea.remove();
+}
+
+async function copyProfileUrl(wallet, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const url = encodeURIComponent(wallet || '');
+    try {
+        await copyTextToClipboard(url);
+        showStatus('已复制账号地址', 'success', { id: 'copyProfileUrl' });
+    } catch (e) {
+        showStatus('复制失败: ' + e.message, 'danger', { id: 'copyProfileUrl' });
+    }
+}
+
+async function copyAccountName(button, event) {
+    if (event) {
+        event.preventDefault();
+        event.stopPropagation();
+    }
+    const accountName = String(button?.dataset?.accountName || '').trim().replace(/^@+/, '');
+    if (!accountName) {
+        showStatus('当前账号没有可复制的账号名', 'warning', { id: 'copyAccountName' });
+        return;
+    }
+    try {
+        await copyTextToClipboard(accountName);
+        showStatus('已复制账号名', 'success', { id: 'copyAccountName' });
+    } catch (e) {
+        showStatus('复制失败: ' + e.message, 'danger', { id: 'copyAccountName' });
+    }
+}
+
+
+function fmtDate(t) {
+    if (!t) return '-';
+    return String(t).slice(0, 10) || '-';
+}
+
+function fmtDateTime(t) {
+    if (!t) return '-';
+    const s = String(t).trim();
+    if (!s) return '-';
+    const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(s) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)
+        ? s.replace(' ', 'T') + 'Z'
+        : s;
+    const date = new Date(normalized);
+    if (isNaN(date.getTime())) {
+        return s.length >= 19 ? s.slice(0, 19).replace('T', ' ') : s;
+    }
+    const parts = new Intl.DateTimeFormat('zh-CN', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+    }).formatToParts(date);
+    const map = {};
+    parts.forEach(part => {
+        if (part.type !== 'literal') map[part.type] = part.value;
+    });
+    return `${map.year}-${map.month}-${map.day} ${map.hour}:${map.minute}:${map.second}`;
+}
+
+function fmtInt(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseInt(n, 10);
+    if (isNaN(n)) return '-';
+    return n.toLocaleString();
+}
+
+function fmtPositions(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseInt(n, 10);
+    if (isNaN(n)) return '-';
+    if (n >= 50) return '>50';
+    return n.toLocaleString();
+}
+
+function fmtMoney(n) {
+    if (n == null || n === undefined) return '-';
+    n = parseFloat(n);
+    if (isNaN(n)) return '-';
+    const sign = n < 0 ? '-' : '';
+    const abs = Math.abs(n);
+    if (abs >= 10000) return sign + (abs / 10000).toFixed(2) + '万';
+    return sign + abs.toFixed(2);
+}
+
+
+function profitClass(n) {
+    if (n == null) return '';
+    return parseFloat(n) >= 0 ? 'profit-pos' : 'profit-neg';
+}
+
+function fmtROI(r) {
+    if (r == null || r === undefined) return '--';
+    r = parseFloat(r);
+    if (isNaN(r)) return '--';
+    return (r * 100).toFixed(2) + '%';
+}
+
+function roiClass(r) {
+    if (r == null) return '';
+    r = parseFloat(r);
+    if (r > 0.03) return 'ratio-high';
+    if (r >= 0) return 'ratio-mid';
+    return 'ratio-low';
+}
+
+function roiCell(item, period, strong = false) {
+    const value = item ? item[period === 'recent_trades' ? 'recent_trades_roi' : period + '_roi'] : null;
+    const complete = period === 'recent_trades'
+        ? true
+        : Boolean(item && item[period + '_roi_complete']);
+    const warning = complete
+        ? ''
+        : '<i class="bi bi-exclamation-triangle-fill text-warning ms-1" title="历史数据不完整" aria-label="历史数据不完整"></i>';
+    const style = strong ? ' style="font-weight:600;"' : '';
+    return `<span class="ratio-badge ${roiClass(value)}"${style}>${fmtROI(value)}</span>${warning}`;
+}
+
+function fmtStatus(status) {
+    if (status === 'disabled') return '<span class="status-badge status-disabled">停用</span>';
+    if (status === 'copying') return '<span class="status-badge status-copying">跟单</span>';
+    return '<span class="status-badge status-enabled">启用</span>';
+}
+
+function statusToastText(status) {
+    if (status === 'disabled') return '已停用';
+    if (status === 'copying') return '已设为跟单';
+    return '已启用';
+}
+
+function renderStatusActionButtons(wallet, status) {
+    const safeWallet = safeText(wallet || '');
+    const current = String(status || 'enabled');
+    const buttons = [];
+    if (current === 'disabled') {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', 'enabled', event)">启用</button>`);
+    } else {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', 'disabled', event)">停用</button>`);
+    }
+    if (current === 'copying') {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); confirmCancelCopying('${safeWallet}', event)">取消跟单</button>`);
+    } else {
+        buttons.push(`<button type="button" onclick="selectFollowedRow('${safeWallet}'); toggleAccountStatus('${safeWallet}', 'copying', event)">跟单</button>`);
+    }
+    return buttons.join('');
+}
+
+function fmtSource(source) {
+    if (source === 'manual') {
+        return '<span class="source-badge source-manual">手动新增</span>';
+    }
+    return '<span class="source-badge source-tracker">跟单追踪</span>';
+}
+
+function renderNoteCell(wallet, note) {
+    const noteText = String(note || '');
+    const safeWallet = safeText(wallet || '');
+    const safeNoteValue = safeText(noteText);
+    const safeNoteDisplay = safeText(noteText || '-');
+    return `<td>
+        <div class="note-cell-editor" data-edit-kind="note" data-wallet="${safeWallet}" data-original-note="${safeNoteValue}">
+            <span class="note-view note-text" title="${safeNoteDisplay}">${safeNoteDisplay}</span>
+            <input type="text" class="form-control form-control-sm note-input d-none" value="${safeNoteValue}" placeholder="备注" onkeydown="handleNoteInputKeydown(this, event)">
+            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn" title="编辑" aria-label="编辑" onclick="selectFollowedRow('${safeWallet}'); toggleNoteEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
+        </div>
+    </td>`;
+}
+
+function renderAlertThresholdCell(wallet, alertThreshold) {
+    const safeWallet = safeText(wallet || '');
+    const text = alertThreshold == null || alertThreshold === '' ? '' : String(alertThreshold);
+    const safeValue = safeText(text);
+    const safeDisplay = safeText(text ? fmtMoney(text) : '-');
+    return `<td>
+        <div class="threshold-cell-editor" data-edit-kind="threshold" data-wallet="${safeWallet}" data-original-threshold="${safeValue}">
+            <span class="threshold-view note-text" title="${safeDisplay}">${safeDisplay}</span>
+            <input type="number" class="form-control form-control-sm threshold-input d-none" value="${safeValue}" placeholder="告警阈值" min="0" step="0.01" onkeydown="handleThresholdInputKeydown(this, event)">
+            <button type="button" class="btn btn-sm btn-outline-primary note-edit-btn threshold-edit-btn" title="编辑" aria-label="编辑" onclick="selectFollowedRow('${safeWallet}'); toggleAlertThresholdEdit(this, event)"><i class="bi bi-pencil-square"></i></button>
+        </div>
+    </td>`;
+}
+
+function parseOptionalInt(id) {
+    const v = document.getElementById(id).value;
+    if (v === '' || v == null) return null;
+    const n = parseInt(v, 10);
+    return isNaN(n) ? null : n;
+}
+
+function parseOptionalNumber(id) {
+    const v = document.getElementById(id).value;
+    if (v === '' || v == null) return null;
+    const n = parseFloat(v);
+    return isNaN(n) || n < 0 ? null : n;
+}
+
+function collectFilters() {
+    const filters = {};
+    [
+        ['predMin', 'pred_min', parseOptionalInt],
+        ['predMax', 'pred_max', parseOptionalInt],
+        ['viewsMin', 'views_min', parseOptionalInt],
+        ['viewsMax', 'views_max', parseOptionalInt],
+        ['posMin', 'pos_min', parseOptionalInt],
+        ['posMax', 'pos_max', parseOptionalInt],
+        ['minPositionValue', 'min_position_value', parseOptionalNumber],
+        ['maxPositionValue', 'max_position_value', parseOptionalNumber],
+        ['minMaxProfit', 'min_max_profit', parseOptionalNumber],
+        ['maxMaxProfit', 'max_max_profit', parseOptionalNumber],
+        ['minTotalProfit', 'min_total_profit', parseOptionalNumber],
+        ['maxTotalProfit', 'max_total_profit', parseOptionalNumber],
+        ['alertThresholdMin', 'min_alert_threshold', parseOptionalNumber],
+        ['alertThresholdMax', 'max_alert_threshold', parseOptionalNumber],
+        ['minDayRoi', 'min_day_roi', parseOptionalNumber],
+        ['maxDayRoi', 'max_day_roi', parseOptionalNumber],
+        ['minWeekRoi', 'min_week_roi', parseOptionalNumber],
+        ['maxWeekRoi', 'max_week_roi', parseOptionalNumber],
+        ['minMonthRoi', 'min_month_roi', parseOptionalNumber],
+        ['maxMonthRoi', 'max_month_roi', parseOptionalNumber],
+        ['minAllRoi', 'min_all_roi', parseOptionalNumber],
+        ['maxAllRoi', 'max_all_roi', parseOptionalNumber],
+        ['minMaxTradeAmount', 'min_max_trade_amount', parseOptionalNumber],
+        ['maxMaxTradeAmount', 'max_max_trade_amount', parseOptionalNumber],
+        ['minCoreMedianAmount', 'min_core_median_amount', parseOptionalNumber],
+        ['maxCoreMedianAmount', 'max_core_median_amount', parseOptionalNumber],
+    ].forEach(([id, key, parser]) => {
+        const value = parser(id);
+        if (value != null) filters[key] = value;
+    });
+
+    [
+        ['statusFilter', 'status'],
+        ['followUserNameFilter', 'user_name'],
+        ['sourceFilter', 'source'],
+        ['noteFilter', 'note'],
+        ['followedAfter', 'followed_after'],
+        ['followedBefore', 'followed_before'],
+        ['refreshAfter', 'refresh_after'],
+        ['refreshBefore', 'refresh_before'],
+        ['joinAfter', 'join_after'],
+        ['joinBefore', 'join_before'],
+    ].forEach(([id, key]) => {
+        const value = (document.getElementById(id).value || '').trim();
+        if (value) filters[key] = value;
+    });
+    return filters;
+}
+
+function resetFilters() {
+    [
+        'statusFilter', 'followUserNameFilter', 'sourceFilter', 'noteFilter',
+        'followedAfter', 'followedBefore', 'refreshAfter', 'refreshBefore',
+        'joinAfter', 'joinBefore',
+        'predMin', 'predMax', 'viewsMin', 'viewsMax', 'posMin', 'posMax',
+        'minPositionValue', 'maxPositionValue',
+        'minMaxProfit', 'maxMaxProfit', 'minTotalProfit', 'maxTotalProfit',
+        'alertThresholdMin', 'alertThresholdMax',
+        'minDayRoi', 'maxDayRoi', 'minWeekRoi', 'maxWeekRoi',
+        'minMonthRoi', 'maxMonthRoi', 'minAllRoi', 'maxAllRoi',
+        'minMaxTradeAmount', 'maxMaxTradeAmount',
+        'minCoreMedianAmount', 'maxCoreMedianAmount',
+    ].forEach(id => document.getElementById(id).value = '');
+    loadFollowedAccounts();
+}
+
+function showStatus(message, type = 'success', options = {}) {
+    showToast(message, type, { id: options.id || 'followStatus', delay: options.delay });
+}
+
+async function loadFollowedAccounts() {
+    const tbody = document.getElementById('followTableBody');
+    const params = new URLSearchParams({
+        limit: 200,
+        offset: 0,
+        sort_by: currentSort.by,
+        sort_dir: currentSort.dir,
+    });
+    const filters = collectFilters();
+    Object.keys(filters).forEach(k => params.set(k, filters[k]));
+    try {
+        const resp = await fetch('/api/followed-accounts/list?' + params.toString());
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '加载失败');
+
+        const items = result.data?.items || [];
+        currentFollowedItems = items;
+        recentTradesRoiN = Number(result.data?.recent_trades_roi_n) || 30;
+        renderRecentTradesRoiHeader();
+        const total = result.data?.total || 0;
+        document.getElementById('followCount').textContent = '共 ' + total + ' 个账号';
+
+        renderFollowedRows(items);
+    } catch (e) {
+        currentFollowedItems = [];
+        tbody.innerHTML = '<tr><td colspan="24" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+    }
+}
+
+function renderFollowedRows(items) {
+    const tbody = document.getElementById('followTableBody');
+    if (!items || items.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="24" class="text-center text-muted py-4">暂无关注账号</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = items.map((item, idx) => {
+        const wallet = item.proxy_wallet || '';
+        const safeWallet = safeText(wallet);
+        const name = item.user_name || fmtAddr(wallet);
+        const accountName = String(item.user_name || '').replace(/^@+/, '');
+        const safeName = safeText(displayAccountName(name));
+        const safeAccountName = safeText(accountName);
+        const polyUrl = 'https://polymarket.com/profile/' + encodeURIComponent(wallet);
+        const avatar = item.profile_image
+            ? `<img class="follow-avatar" src="${safeText(item.profile_image)}" alt="">`
+            : '<span class="follow-avatar"></span>';
+        const selectedClass = wallet && String(wallet).toLowerCase() === selectedFollowedWallet ? 'follow-row-selected' : '';
+        return `<tr data-wallet="${safeWallet}" class="${selectedClass}" onclick="selectFollowedRow('${safeWallet}')">
+            <td>
+                <span class="action-number" title="账号操作">
+                    <span>${idx + 1}</span>
+                    <i class="bi bi-chevron-down"></i>
+                    <span class="action-menu">
+                        ${renderStatusActionButtons(wallet, item.status)}
+                        <button type="button" onclick="selectFollowedRow('${safeWallet}'); refreshFollowedAccount('${safeWallet}', event)">刷新</button>
+                        <button type="button" class="danger" onclick="selectFollowedRow('${safeWallet}'); deleteAccount('${safeWallet}', event)">取消关注</button>
+                    </span>
+                </span>
+            </td>
+            <td>
+                <span class="follow-op-cell">
+                    <button type="button" class="follow-op-btn follow-op-hold-btn" title="新窗口查看持仓详情" aria-label="新窗口查看持仓详情" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); openPositionsDetailPage('${safeWallet}', this.dataset.accountName, event)">
+                        持
+                    </button>
+                    <button type="button" class="follow-op-btn account-score-btn" title="实时评分" aria-label="实时评分" onclick="selectFollowedRow('${safeWallet}'); scoreFollowedAccount('${safeWallet}', event)">
+                        评
+                    </button>
+                </span>
+            </td>
+            <td>${renderFollowedScoreCell(wallet)}</td>
+            <td>${fmtStatus(item.status)}</td>
+            <td class="name-col">
+                <span class="account-name-wrap">
+                    <a href="${polyUrl}" target="_blank" rel="noopener" class="follow-account link-primary text-decoration-none" title="${safeName}（点击在 Polymarket 打开）">
+                        ${avatar}
+                        <span class="follow-name">${safeName}</span>
+                    </a>
+                    <button type="button" class="copy-profile-btn" title="复制账号地址" onclick="selectFollowedRow('${safeWallet}'); copyProfileUrl('${safeWallet}', event)">
+                        <i class="bi bi-copy"></i>
+                    </button>
+                    <button type="button" class="copy-profile-btn" title="复制账号名" data-account-name="${safeAccountName}" onclick="selectFollowedRow('${safeWallet}'); copyAccountName(this, event)">
+                        <i class="bi bi-at"></i>
+                    </button>
+                </span>
+            </td>
+            ${renderNoteCell(wallet, item.note)}
+            <td>${fmtMoney(item.position_value)}</td>
+            <td>${fmtPositions(item.active_positions)}</td>
+            <td>${roiCell(item, 'recent_trades')}</td>
+            <td>${roiCell(item, 'day')}</td>
+            <td>${roiCell(item, 'week')}</td>
+            <td>${roiCell(item, 'month')}</td>
+            <td>${roiCell(item, 'all', true)}</td>
+            <td>${fmtInt(item.profile_views)}</td>
+            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
+            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+            <td>${fmtInt(item.total_predictions)}</td>
+            <td style="font-size:0.85rem; white-space:nowrap;">${fmtDate(item.join_time)}</td>
+            <td>${fmtDateTime(item.refresh_at)}</td>
+            ${renderAlertThresholdCell(wallet, item.alert_threshold)}
+            <td>${fmtMoney(item.max_trade_amount)}</td>
+            <td>${fmtMoney(item.core_median_amount)}</td>
+            <td>${fmtDateTime(item.followed_at)}</td>
+            <td>${fmtSource(item.source)}</td>
+        </tr>`;
+    }).join('');
+}
+
+async function refreshPositionValues(event) {
+    if (event) event.stopPropagation();
+    const btn = document.getElementById('refreshFollowPositionBtn');
+    const accounts = currentFollowedItems
+        .map(item => ({ proxy_wallet: item.proxy_wallet || '', user_name: item.user_name || '' }))
+        .filter(item => item.proxy_wallet);
+    if (accounts.length === 0) {
+        showStatus('当前列表没有可刷新的账号', 'warning');
+        return;
+    }
+
+    const oldHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status"></span>';
+    showStatus('正在提交持仓价值和生效持仓后台刷新任务，共 ' + accounts.length + ' 个账号...', 'info', { delay: 0 });
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/refresh-position-values', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ accounts }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) {
+            showStatus(result.msg || '持仓价值和生效持仓刷新任务正在进行中', 'warning');
+            btn.disabled = false;
+            btn.innerHTML = oldHtml;
+            return;
+        }
+        showStatus(result.msg || '持仓价值和生效持仓刷新任务已提交', 'info');
+        await pollPositionRefreshStatus({
+            button: btn,
+            oldHtml,
+            reload: loadFollowedAccounts,
+            show: showStatus,
+        });
+    } catch (e) {
+        showStatus('持仓价值和生效持仓刷新失败: ' + e.message, 'danger');
+        btn.disabled = false;
+        btn.innerHTML = oldHtml;
+    }
+}
+
+async function pollPositionRefreshStatus({ button, oldHtml, reload, show }) {
+    let finished = false;
+    while (!finished) {
+        await new Promise(r => setTimeout(r, 2000));
+        const resp = await fetch('/api/leaderboard-tracker/refresh-position-values-status');
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询刷新状态失败');
+
+        const task = result.data || {};
+        if (task.status === 'done') {
+            const summary = task.result || {};
+            show('持仓价值和生效持仓刷新完成：成功 ' + (summary.updated || 0)
+                + ' 个，失败 ' + (summary.failed || 0) + ' 个', summary.failed ? 'warning' : 'success');
+            await reload();
+            finished = true;
+        } else if (task.status === 'error') {
+            show('持仓价值和生效持仓刷新失败: ' + (task.error_msg || '未知错误'), 'danger');
+            finished = true;
+        } else if (task.status === 'idle') {
+            show('当前没有正在运行的持仓价值和生效持仓刷新任务', 'warning');
+            finished = true;
+        } else {
+            show('持仓价值和生效持仓刷新中：' + (task.current || 0) + '/' + (task.total || 0)
+                + '，成功 ' + (task.updated || 0) + '，失败 ' + (task.failed || 0), 'info', { delay: 0 });
+        }
+    }
+    button.disabled = false;
+    button.innerHTML = oldHtml;
+}
+
+function openAddModal() {
+    document.getElementById('addIdentifier').value = '';
+    document.getElementById('addNote').value = '';
+    document.getElementById('addHint').className = 'alert alert-info py-2 mt-3 mb-0';
+    document.getElementById('addHint').textContent = '确认后会先检查是否已关注，未关注则同步账号指标并加入列表。';
+    new bootstrap.Modal(document.getElementById('addAccountModal')).show();
+}
+
+function openInspectModal() {
+    document.getElementById('inspectIdentifier').value = '';
+    document.getElementById('inspectEnabled').checked = false;
+    document.getElementById('inspectHint').className = 'alert alert-info py-2 mt-3 mb-0';
+    document.getElementById('inspectHint').textContent = '点击执行后只查询并打印到终端日志，不会新增、删除或修改关注账号状态。';
+    new bootstrap.Modal(document.getElementById('inspectAccountModal')).show();
+}
+
+async function confirmAddAccount() {
+    const btn = document.getElementById('confirmAddBtn');
+    const hint = document.getElementById('addHint');
+    const identifier = (document.getElementById('addIdentifier').value || '').trim();
+    const note = (document.getElementById('addNote').value || '').trim();
+    if (!identifier) {
+        hint.className = 'alert alert-warning py-2 mt-3 mb-0';
+        hint.textContent = '请输入用户名或钱包地址';
+        return;
+    }
+    btn.disabled = true;
+    btn.textContent = '同步中...';
+    try {
+        const resp = await fetch('/api/followed-accounts/manual-add', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier, note }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '新增失败');
+        bootstrap.Modal.getInstance(document.getElementById('addAccountModal'))?.hide();
+        showStatus(result.msg || '已新增关注账号', result.data?.existed ? 'info' : 'success');
+        await loadFollowedAccounts();
+    } catch (e) {
+        hint.className = 'alert alert-danger py-2 mt-3 mb-0';
+        hint.textContent = e.message;
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '确认';
+    }
+}
+
+async function confirmInspectAccount() {
+    const btn = document.getElementById('confirmInspectBtn');
+    const hint = document.getElementById('inspectHint');
+    const identifier = (document.getElementById('inspectIdentifier').value || '').trim();
+    const enabled = document.getElementById('inspectEnabled').checked;
+    if (!identifier) {
+        hint.className = 'alert alert-warning py-2 mt-3 mb-0';
+        hint.textContent = '请输入钱包地址';
+        return;
+    }
+    btn.disabled = true;
+    btn.textContent = '提交中...';
+    try {
+        const resp = await fetch('/api/followed-accounts/inspect-account', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ identifier, enabled }),
+        });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '查询失败');
+        const data = result.data || {};
+        bootstrap.Modal.getInstance(document.getElementById('inspectAccountModal'))?.hide();
+        showStatus(result.msg || '账号查询任务已提交，正在后台处理', data.already_running ? 'warning' : 'info');
+    } catch (e) {
+        hint.className = 'alert alert-danger py-2 mt-3 mb-0';
+        hint.textContent = e.message;
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '执行';
+    }
+}
+
+async function deleteAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    if (!confirm('确定删除这个关注账号吗？')) return;
+    try {
+        const resp = await fetch('/api/followed-accounts/delete?wallet=' + encodeURIComponent(wallet), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '删除失败');
+        showStatus('已删除');
+        await loadFollowedAccounts();
+    } catch (e) {
+        alert('删除失败: ' + e.message);
+    }
+}
+
+async function toggleAccountStatus(wallet, status, event) {
+    if (event) event.stopPropagation();
+    try {
+        const params = new URLSearchParams({ wallet, status });
+        const resp = await fetch('/api/followed-accounts/status?' + params.toString(), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '状态更新失败');
+        showStatus(statusToastText(status));
+        await loadFollowedAccounts();
+    } catch (e) {
+        alert('状态更新失败: ' + e.message);
+    }
+}
+
+function confirmCancelCopying(wallet, event) {
+    if (event) event.stopPropagation();
+    if (!window.confirm('确认取消跟单吗？')) return;
+    toggleAccountStatus(wallet, 'enabled', event);
+}
+
+async function refreshFollowedAccount(wallet, event) {
+    if (event) event.stopPropagation();
+    try {
+        const resp = await fetch('/api/followed-accounts/refresh?wallet=' + encodeURIComponent(wallet), { method: 'POST' });
+        const result = await resp.json();
+        if (result.code !== 0) throw new Error(result.msg || '刷新任务提交失败');
+        showStatus(result.msg || '账号刷新任务已提交', 'info');
+        pollFollowedAccountRefresh(wallet);
+    } catch (e) {
+        showStatus('刷新失败: ' + e.message, 'danger');
+    }
+}
+
+async function pollFollowedAccountRefresh(wallet) {
+    const normalizedWallet = String(wallet || '').toLowerCase();
+    let finished = false;
+    while (!finished) {
+        await new Promise(r => setTimeout(r, 1500));
+        try {
+            const resp = await fetch('/api/followed-accounts/refresh-status?wallet=' + encodeURIComponent(normalizedWallet));
+            const result = await resp.json();
+            if (result.code !== 0) throw new Error(result.msg || '查询刷新状态失败');
+            const task = result.data || {};
+            if (task.status === 'done') {
+                const message = task.result?.msg || '账号刷新完成';
+                showStatus(message, 'success');
+                await loadFollowedAccounts();
+                finished = true;
+            } else if (task.status === 'error') {
+                showStatus('账号刷新失败: ' + (task.error_msg || task.result?.msg || '未知错误'), 'danger');
+                finished = true;
+            } else if (task.status === 'idle') {
+                finished = true;
+            } else {
+                showStatus('账号后台刷新中...', 'info', { delay: 0 });
+            }
+        } catch (e) {
+            showStatus('查询刷新状态失败: ' + e.message, 'danger');
+            finished = true;
+        }
+    }
+}
+
+function updateSortIcons() {
+    document.querySelectorAll('.sort-icon').forEach(i => i.className = 'bi bi-arrow-down-up sort-icon');
+    const icon = document.getElementById('sortIcon-' + currentSort.by);
+    if (icon) {
+        icon.className = currentSort.dir === 'desc' ? 'bi bi-arrow-down sort-icon' : 'bi bi-arrow-up sort-icon';
+    }
+}
+
+function sortBy(field) {
+    if (currentSort.by === field) {
+        currentSort.dir = currentSort.dir === 'desc' ? 'asc' : 'desc';
+    } else {
+        currentSort.by = field;
+        currentSort.dir = 'desc';
+    }
+    updateSortIcons();
+    loadFollowedAccounts();
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    updateSortIcons();
+    loadFollowedAccounts();
+});
+</script>
+{% endblock %}

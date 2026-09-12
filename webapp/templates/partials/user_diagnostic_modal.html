@@ -1,0 +1,78 @@
+<div class="modal fade" id="userDiagnosticModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable">
+        <div class="modal-content user-diagnostic-modal">
+            <div class="modal-header">
+                <div class="min-w-0">
+                    <h5 class="modal-title">用户诊断</h5>
+                    <div class="user-diagnostic-wallet" id="userDiagnosticWallet">-</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body" id="userDiagnosticBody">
+                <div class="user-diagnostic-loading" id="userDiagnosticLoading">加载用户数据...</div>
+                <section class="user-diagnostic-section" id="userDiagnosticOverview" hidden>
+                    <div class="user-diagnostic-section-head">
+                        <div>
+                            <div class="user-diagnostic-section-title">盈亏曲线</div>
+                            <div class="user-diagnostic-muted" id="userDiagnosticPnlSource">-</div>
+                        </div>
+                        <div class="user-diagnostic-latest" id="userDiagnosticLatestPnl">-</div>
+                    </div>
+                    <div class="user-diagnostic-chart-wrap">
+                        <canvas id="userDiagnosticPnlChart" height="220"></canvas>
+                        <div class="user-diagnostic-muted" id="userDiagnosticPnlEmpty">暂无盈亏曲线数据</div>
+                    </div>
+                </section>
+
+                <section class="user-diagnostic-section user-diagnostic-roi-section">
+                    <div class="user-diagnostic-section-title">ROI诊断</div>
+                    <form id="userDiagnosticRoiForm" class="row g-2 align-items-end mt-1">
+                        <div class="col-12 col-sm-4 col-lg-3">
+                            <label class="form-label" for="userDiagnosticStartDate">开始时间 <span class="text-danger">*</span></label>
+                            <input class="form-control form-control-sm" id="userDiagnosticStartDate" type="datetime-local" step="60" required>
+                        </div>
+                        <div class="col-12 col-sm-4 col-lg-3">
+                            <label class="form-label" for="userDiagnosticEndDate">结束时间 <span class="text-danger">*</span></label>
+                            <input class="form-control form-control-sm" id="userDiagnosticEndDate" type="datetime-local" step="60" required>
+                        </div>
+                        <div class="col-12 col-lg-auto">
+                            <div class="user-diagnostic-quick-label">快捷选择</div>
+                            <div class="user-diagnostic-quick-actions" role="group" aria-label="最近时间范围">
+                                <button type="button" class="btn btn-sm btn-outline-secondary diagnostic-range-button" data-days="1">最近1天</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary diagnostic-range-button" data-days="2">最近2天</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary diagnostic-range-button" data-days="5">最近5天</button>
+                                <button type="button" class="btn btn-sm btn-outline-secondary diagnostic-range-button" data-days="7">最近7天</button>
+                            </div>
+                        </div>
+                        <div class="col-12 col-sm-auto">
+                            <button class="btn btn-sm btn-primary" id="userDiagnosticRoiButton" type="submit"><i class="bi bi-calculator me-1"></i>执行</button>
+                        </div>
+                    </form>
+                    <div class="user-diagnostic-task-status" id="userDiagnosticRoiStatus" hidden></div>
+                    <div class="user-diagnostic-roi-grid" id="userDiagnosticRoiResult" hidden>
+                        <div><span>ROI</span><strong id="userDiagnosticRoiValue">-</strong></div>
+                        <div><span>总投入金额</span><strong id="userDiagnosticInvested">-</strong></div>
+                        <div><span>总盈亏金额</span><strong id="userDiagnosticProfit">-</strong></div>
+                        <div><span>总汇总仓位</span><strong id="userDiagnosticTotalPosition">-</strong></div>
+                        <div><span>平均仓位</span><strong id="userDiagnosticAveragePosition">-</strong></div>
+                        <div><span>最大仓位</span><strong id="userDiagnosticMaxPosition">-</strong></div>
+                        <div><span>持仓数量</span><strong id="userDiagnosticPositionCountResult">-</strong></div>
+                    </div>
+                    <div class="user-diagnostic-muted mt-2" id="userDiagnosticPositionDefinition"></div>
+                </section>
+                <section class="user-diagnostic-section" id="userDiagnosticPositions" hidden>
+                    <div class="user-diagnostic-section-head">
+                        <div class="user-diagnostic-section-title">生效持仓</div>
+                        <div class="user-diagnostic-muted" id="userDiagnosticPositionCount">0 个</div>
+                    </div>
+                    <div class="table-responsive">
+                        <table class="table table-sm user-diagnostic-table">
+                            <thead><tr><th>市场</th><th>结果</th><th class="text-end">数量</th><th class="text-end">当前价值</th><th class="text-end">当前价格</th></tr></thead>
+                            <tbody id="userDiagnosticPositionsBody"></tbody>
+                        </table>
+                    </div>
+                </section>
+            </div>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,926 @@
+{% extends "base.html" %}
+{% block title %}实时价格曲线 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}实时价格曲线{% endblock %}
+
+{% block extra_head %}
+<style>
+    .realtime-page { display: grid; gap: 1rem; }
+    .realtime-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+        gap: 1rem;
+    }
+    .realtime-panel {
+        background: #fff;
+        border: 1px solid #e6eaf0;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        overflow: hidden;
+    }
+    .realtime-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.82rem 1rem;
+        border-bottom: 1px solid #e9ecef;
+        flex-wrap: wrap;
+    }
+    .realtime-title { font-size: 1rem; font-weight: 700; color: #1f2937; }
+    .realtime-subtle { color: #64748b; font-size: 0.78rem; }
+    .realtime-form {
+        display: grid;
+        grid-template-columns: repeat(6, minmax(120px, 1fr)) auto auto;
+        gap: 0.65rem;
+        padding: 0.85rem 1rem;
+        background: #fbfdff;
+        border-bottom: 1px solid #eef2f7;
+    }
+    .realtime-form label {
+        color: #64748b;
+        font-size: 0.74rem;
+        margin-bottom: 0.22rem;
+    }
+    .realtime-form .form-control {
+        height: 32px;
+        min-height: 32px;
+        font-size: 0.8rem;
+    }
+    .realtime-form .btn {
+        align-self: end;
+        height: 32px;
+        white-space: nowrap;
+    }
+    .realtime-form-note {
+        padding: 0 1rem 0.7rem;
+        color: #64748b;
+        font-size: 0.76rem;
+        border-bottom: 1px solid #eef2f7;
+        background: #fbfdff;
+    }
+    .realtime-progress {
+        display: grid;
+        grid-template-columns: repeat(7, minmax(110px, 1fr));
+        gap: 0.65rem;
+        padding: 0.85rem 1rem;
+    }
+    .realtime-stat {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 0.65rem;
+        background: #fff;
+    }
+    .realtime-stat .value {
+        color: #0f172a;
+        font-size: 1.05rem;
+        font-weight: 700;
+        line-height: 1.2;
+    }
+    .realtime-stat .label {
+        color: #64748b;
+        font-size: 0.74rem;
+        margin-top: 0.18rem;
+    }
+    .realtime-current {
+        padding: 0 1rem 0.85rem;
+        color: #64748b;
+        font-size: 0.8rem;
+    }
+    .realtime-table-wrap { overflow-x: auto; }
+    .realtime-table {
+        min-width: 1180px;
+        margin: 0;
+        font-size: 0.82rem;
+    }
+    .realtime-table th {
+        background: #f8fafc;
+        color: #475569;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .realtime-table td { vertical-align: middle; }
+    .realtime-event-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.4rem;
+        min-width: 0;
+    }
+    .realtime-event-btn {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: #1f2937;
+        font-weight: 600;
+        text-align: left;
+        line-height: 1.3;
+        cursor: pointer;
+        min-width: 0;
+        flex: 1 1 auto;
+    }
+    .realtime-event-btn:hover {
+        color: #0d6efd;
+        text-decoration: underline;
+    }
+    .realtime-event-external {
+        flex: 0 0 auto;
+        color: #94a3b8;
+        text-decoration: none;
+        font-size: 0.9rem;
+        line-height: 1;
+    }
+    .realtime-event-external:hover { color: #0d6efd; }
+    .realtime-row-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.28rem;
+        margin-left: 0.25rem;
+        flex: 0 0 auto;
+    }
+    .realtime-row-delete {
+        border: 0;
+        background: none;
+        color: #94a3b8;
+        padding: 0;
+        line-height: 1;
+        font-size: 0.9rem;
+    }
+    .realtime-row-delete:hover { color: #dc3545; }
+    .realtime-slug {
+        color: #475569;
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        font-size: 0.78rem;
+    }
+    .realtime-status {
+        display: inline-flex;
+        align-items: center;
+        border-radius: 999px;
+        padding: 0.18rem 0.58rem;
+        font-size: 0.76rem;
+        font-weight: 700;
+        background: #eef2f7;
+        color: #475569;
+    }
+    .realtime-status.monitoring { background: #d1e7dd; color: #0f5132; }
+    .realtime-status.upcoming { background: #f1f5f9; color: #475569; }
+    .realtime-status.ended { background: #f8d7da; color: #842029; }
+    .realtime-status.error { background: #fef3c7; color: #92400e; }
+    .realtime-empty,
+    .realtime-loading {
+        color: #6c757d;
+        text-align: center;
+        padding: 2rem 0.5rem;
+    }
+    .realtime-pager {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.65rem;
+        padding: 0.75rem 1rem;
+        border-top: 1px solid #eef2f7;
+        color: #64748b;
+        font-size: 0.82rem;
+    }
+    .monitor-detail {
+        display: grid;
+        gap: 0.85rem;
+        padding: 1rem;
+    }
+    .monitor-market {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #fff;
+    }
+    .monitor-market-head {
+        display: flex;
+        justify-content: space-between;
+        gap: 0.75rem;
+        padding: 0.75rem 0.85rem;
+        border-bottom: 1px solid #eef2f7;
+        flex-wrap: wrap;
+    }
+    .monitor-market-title {
+        color: #0f172a;
+        font-weight: 700;
+        line-height: 1.35;
+    }
+    .monitor-market-meta {
+        color: #64748b;
+        font-size: 0.76rem;
+    }
+    .monitor-side-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 0.5rem;
+        padding: 0.85rem;
+    }
+    .monitor-side-card {
+        border: 1px solid #e2e8f0;
+        border-radius: 8px;
+        padding: 0.65rem 0.75rem;
+        background: #f8fafc;
+    }
+    .monitor-side-card.winner {
+        border-color: #198754;
+        background: #f0f9f4;
+    }
+    .monitor-side-name {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.45rem;
+        color: #0f172a;
+        font-weight: 700;
+        line-height: 1.3;
+    }
+    .monitor-side-stats {
+        display: flex;
+        gap: 0.7rem;
+        flex-wrap: wrap;
+        color: #475569;
+        font-size: 0.76rem;
+        margin-top: 0.38rem;
+    }
+    .monitor-side-winner {
+        color: #198754;
+        font-size: 0.74rem;
+        white-space: nowrap;
+    }
+    .monitor-table-wrap {
+        overflow-x: auto;
+        border-top: 1px solid #eef2f7;
+    }
+    .monitor-table {
+        min-width: 1020px;
+        margin: 0;
+        font-size: 0.8rem;
+    }
+    .monitor-table th {
+        background: #f8fafc;
+        color: #475569;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .monitor-table td { vertical-align: middle; }
+    .monitor-wallet-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+    .monitor-wallet {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        font-size: 0.78rem;
+    }
+    .monitor-copy-wallet-btn {
+        border: 0;
+        background: none;
+        color: #64748b;
+        padding: 0;
+        font-size: 0.82rem;
+    }
+    .monitor-copy-wallet-btn:hover { color: #0d6efd; }
+    .monitor-chart-wrap {
+        position: relative;
+        height: 300px;
+        padding: 0.75rem;
+    }
+    .monitor-chart {
+        width: 100%;
+        height: 100%;
+        display: block;
+    }
+    .monitor-tooltip {
+        position: absolute;
+        z-index: 2;
+        display: none;
+        min-width: 180px;
+        max-width: 280px;
+        padding: 0.45rem 0.55rem;
+        border-radius: 6px;
+        background: rgba(15, 23, 42, 0.92);
+        color: #fff;
+        font-size: 0.74rem;
+        pointer-events: none;
+        box-shadow: 0 10px 24px rgba(15, 23, 42, 0.18);
+    }
+    .monitor-legend {
+        display: flex;
+        gap: 0.75rem;
+        flex-wrap: wrap;
+        padding: 0 0.85rem 0.85rem;
+        color: #475569;
+        font-size: 0.78rem;
+    }
+    .monitor-alerts {
+        padding: 0 0.85rem 0.85rem;
+    }
+    .monitor-alert-item {
+        padding: 0.55rem 0;
+        border-top: 1px solid #eef2f7;
+        color: #475569;
+        font-size: 0.78rem;
+    }
+    .monitor-alert-item:first-child { border-top: 0; }
+    .monitor-alert-item a { color: #0d6efd; word-break: break-all; }
+    .legend-dot {
+        display: inline-block;
+        width: 9px;
+        height: 9px;
+        border-radius: 50%;
+        margin-right: 0.28rem;
+    }
+    @media (max-width: 1200px) {
+        .realtime-grid { grid-template-columns: 1fr; }
+    }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="realtime-page">
+    <div class="realtime-panel">
+        <div class="realtime-head">
+            <div>
+                <span class="realtime-title">实时价格曲线监控</span>
+                <span class="realtime-subtle ms-2" id="realtimeCount">加载中...</span>
+            </div>
+            <a class="btn btn-sm btn-outline-secondary" href="/market-management">
+                <i class="bi bi-arrow-left me-1"></i>市场管理
+            </a>
+        </div>
+        <div class="realtime-form">
+            <div>
+                <label for="realtimeTags">类型 tag</label>
+                <input class="form-control form-control-sm" id="realtimeTags" value="league-of-legends,dota-2">
+            </div>
+            <div>
+                <label for="realtimeLookback">回溯小时</label>
+                <input type="number" class="form-control form-control-sm" id="realtimeLookback" min="1" value="6">
+            </div>
+            <div>
+                <label for="realtimeLookahead">前瞻小时</label>
+                <input type="number" class="form-control form-control-sm" id="realtimeLookahead" min="1" value="24">
+            </div>
+            <div>
+                <label for="realtimeEventVolumeMin">条件交易量</label>
+                <input type="number" class="form-control form-control-sm" id="realtimeEventVolumeMin" min="0" step="1000" value="{{ realtime_defaults.event_volume_min }}">
+            </div>
+            <div>
+                <label for="realtimeChangeThreshold">变化阈值</label>
+                <input type="number" class="form-control form-control-sm" id="realtimeChangeThreshold" min="0.01" step="0.01" value="{{ realtime_defaults.change_threshold }}">
+            </div>
+            <div>
+                <label for="realtimeMinAlertProbability">最低告警概率</label>
+                <input type="number" class="form-control form-control-sm" id="realtimeMinAlertProbability" min="0" max="1" step="0.01" value="{{ realtime_defaults.min_alert_probability }}">
+            </div>
+            <div>
+                <label for="realtimeEndThreshold">结束阈值</label>
+                <input type="number" class="form-control form-control-sm" id="realtimeEndThreshold" min="0.5" max="1" step="0.01" value="{{ realtime_defaults.end_threshold }}">
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" id="realtimeStartBtn" onclick="startRealtimeCollection()">
+                <i class="bi bi-play-fill me-1"></i>立即扫描
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="realtimeSaveBtn" onclick="saveRealtimeMonitorSettings()">
+                <i class="bi bi-save me-1"></i>保存配置
+            </button>
+        </div>
+        <div class="realtime-form-note">最新概率低于最低告警概率时，即使变化超过阈值也不会发送邮件。</div>
+        <div class="realtime-progress" id="realtimeProgress"></div>
+        <div class="realtime-current" id="realtimeCurrent"></div>
+        <div class="realtime-table-wrap">
+            <table class="table table-sm table-hover align-middle realtime-table">
+                <thead>
+                    <tr>
+                        <th>事件名称</th>
+                        <th>Slug</th>
+                        <th>Tag</th>
+                        <th>开始时间</th>
+                        <th>状态</th>
+                        <th class="text-end">条件数</th>
+                        <th class="text-end">Token 数</th>
+                        <th>最近检查</th>
+                        <th>最近告警</th>
+                    </tr>
+                </thead>
+                <tbody id="realtimeTableBody"></tbody>
+            </table>
+        </div>
+        <div class="realtime-pager d-none" id="realtimePager">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="realtimePrevBtn" onclick="changeRealtimePage(-1)">上一页</button>
+            <span id="realtimePageInfo">-</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="realtimeNextBtn" onclick="changeRealtimePage(1)">下一页</button>
+        </div>
+    </div>
+
+    <div class="realtime-grid">
+        <div class="realtime-panel">
+            <div class="realtime-head">
+                <div>
+                    <span class="realtime-title" id="detailTitle">监控详情</span>
+                    <span class="realtime-subtle ms-2" id="detailMeta">请选择一个事件</span>
+                </div>
+            </div>
+            <div class="monitor-detail" id="realtimeDetail">
+                <div class="realtime-empty">点击上方事件名称查看价格曲线</div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let realtimeLimit = 50;
+let realtimeOffset = 0;
+let realtimeTotal = 0;
+let realtimeTaskId = '';
+let realtimePollTimer = null;
+let currentRealtimeDetail = null;
+let selectedRealtimeEventId = '';
+const realtimeChartColors = ['#2563eb', '#dc2626', '#16a34a', '#9333ea', '#f59e0b', '#0891b2'];
+let realtimeEventVolumeMinFallback = Number({{ realtime_defaults.event_volume_min }});
+let realtimeChangeThresholdFallback = Number({{ realtime_defaults.change_threshold }});
+let realtimeMinAlertProbabilityFallback = Number({{ realtime_defaults.min_alert_probability }});
+let realtimeEndThresholdFallback = Number({{ realtime_defaults.end_threshold }});
+
+function safeText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+function fmtVolume(value) {
+    const n = Number(value || 0);
+    if (!Number.isFinite(n)) return '-';
+    if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(2).replace(/\.00$/, '') + 'M';
+    if (Math.abs(n) >= 1000) return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'K';
+    return n.toLocaleString('zh-CN', { maximumFractionDigits: 0 });
+}
+
+function fmtInt(value) {
+    const n = Number(value || 0);
+    return Number.isFinite(n) ? Math.round(n).toLocaleString('zh-CN') : '-';
+}
+
+function statCard(label, value) {
+    return `<div class="realtime-stat"><div class="value">${safeText(value)}</div><div class="label">${safeText(label)}</div></div>`;
+}
+
+function realtimeCollectionPayload() {
+    return {
+        tags: document.getElementById('realtimeTags').value,
+        lookback_hours: Number(document.getElementById('realtimeLookback').value || 6),
+        lookahead_hours: Number(document.getElementById('realtimeLookahead').value || 24),
+        event_volume_min: Number(document.getElementById('realtimeEventVolumeMin').value || realtimeEventVolumeMinFallback),
+        change_threshold: Number(document.getElementById('realtimeChangeThreshold').value || realtimeChangeThresholdFallback),
+        min_alert_probability: Number(document.getElementById('realtimeMinAlertProbability').value || realtimeMinAlertProbabilityFallback),
+        end_threshold: Number(document.getElementById('realtimeEndThreshold').value || realtimeEndThresholdFallback),
+    };
+}
+
+function updateRealtimeEventVolumeMinFallback(value) {
+    const num = Number(value);
+    if (Number.isFinite(num)) {
+        realtimeEventVolumeMinFallback = num;
+        document.getElementById('realtimeEventVolumeMin').value = String(num);
+    }
+}
+
+function updateRealtimeChangeThresholdFallback(value) {
+    const num = Number(value);
+    if (Number.isFinite(num)) {
+        realtimeChangeThresholdFallback = num;
+        document.getElementById('realtimeChangeThreshold').value = String(num);
+    }
+}
+
+function updateRealtimeMinAlertProbabilityFallback(value) {
+    const num = Number(value);
+    if (Number.isFinite(num)) {
+        realtimeMinAlertProbabilityFallback = num;
+        document.getElementById('realtimeMinAlertProbability').value = String(num);
+    }
+}
+
+function updateRealtimeEndThresholdFallback(value) {
+    const num = Number(value);
+    if (Number.isFinite(num)) {
+        realtimeEndThresholdFallback = num;
+        document.getElementById('realtimeEndThreshold').value = String(num);
+    }
+}
+
+async function saveRealtimeMonitorSettings(silent = false) {
+    const payload = {
+        event_volume_min: Number(document.getElementById('realtimeEventVolumeMin').value || realtimeEventVolumeMinFallback),
+        change_threshold: Number(document.getElementById('realtimeChangeThreshold').value || realtimeChangeThresholdFallback),
+        min_alert_probability: Number(document.getElementById('realtimeMinAlertProbability').value || realtimeMinAlertProbabilityFallback),
+        end_threshold: Number(document.getElementById('realtimeEndThreshold').value || realtimeEndThresholdFallback),
+    };
+    const resp = await fetch('/api/market-management/realtime-price-monitor/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+    });
+    const result = await resp.json();
+    if (!resp.ok || result.code !== 0) throw new Error(result.msg || '保存配置失败');
+    const saved = Number(result.data?.event_volume_min ?? payload.event_volume_min);
+    updateRealtimeEventVolumeMinFallback(saved);
+    updateRealtimeChangeThresholdFallback(result.data?.change_threshold ?? payload.change_threshold);
+    updateRealtimeMinAlertProbabilityFallback(result.data?.min_alert_probability ?? payload.min_alert_probability);
+    updateRealtimeEndThresholdFallback(result.data?.end_threshold ?? payload.end_threshold);
+    if (!silent) showToast('实时监控配置已保存', 'success');
+    return saved;
+}
+
+function setStartLoading(loading) {
+    const btn = document.getElementById('realtimeStartBtn');
+    btn.disabled = loading;
+    btn.innerHTML = loading
+        ? '<span class="spinner-border spinner-border-sm"></span> 扫描中'
+        : '<i class="bi bi-play-fill me-1"></i>立即扫描';
+}
+
+function renderRealtimeProgress(task) {
+    const stats = task?.stats || {};
+    document.getElementById('realtimeProgress').innerHTML = [
+        statCard('已扫描事件', fmtInt(stats.scanned_events)),
+        statCard('正在监控', fmtInt(stats.active_events)),
+        statCard('热门条件', fmtInt(stats.hot_conditions)),
+        statCard('热门Token', fmtInt(stats.hot_tokens)),
+        statCard('保存点位', fmtInt(stats.saved_points)),
+        statCard('告警数', fmtInt(stats.alerts)),
+        statCard('结束Token', fmtInt(stats.ended_tokens)),
+    ].join('');
+    const current = [
+        `状态：${task?.status || 'idle'}`,
+        task?.current_tag ? `当前类型：${task.current_tag}` : '',
+        task?.current_event ? `当前事件：${task.current_event}` : '',
+        task?.finished_at ? `完成时间：${task.finished_at}` : '',
+    ].filter(Boolean).join(' · ');
+    const errors = Array.isArray(task?.errors) && task.errors.length
+        ? `<div class="text-danger mt-1">最近错误：${safeText(task.errors[task.errors.length - 1])}</div>`
+        : '';
+    document.getElementById('realtimeCurrent').innerHTML = safeText(current) + errors;
+}
+
+async function startRealtimeCollection() {
+    setStartLoading(true);
+    try {
+        await saveRealtimeMonitorSettings(true);
+        const resp = await fetch('/api/market-management/realtime-price-monitor/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(realtimeCollectionPayload()),
+        });
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '启动扫描失败');
+        realtimeTaskId = result.data.task_id;
+        renderRealtimeProgress(result.data);
+        pollRealtimeTask();
+    } catch (e) {
+        showToast('实时扫描启动失败：' + e.message, 'danger');
+        setStartLoading(false);
+    }
+}
+
+async function pollRealtimeTask() {
+    if (!realtimeTaskId) return;
+    try {
+        const resp = await fetch('/api/market-management/realtime-price-monitor/status?task_id=' + encodeURIComponent(realtimeTaskId));
+        const result = await resp.json();
+        if (!resp.ok || result.code !== 0) throw new Error(result.msg || '查询任务失败');
+        const task = result.data || {};
+        renderRealtimeProgress(task);
+        if (task.status === 'running') {
+            realtimePollTimer = setTimeout(pollRealtimeTask, 1500);
+            return;
+        }
+        setStartLoading(false);
+        loadRealtimeEvents(true);
+    } catch (e) {
+        showToast('实时扫描状态查询失败：' + e.message, 'danger');
+        setStartLoading(false);
+    }
+}
+
+function updateRealtimePager(itemsCount) {
+    const pager = document.getElementById('realtimePager');
+    if (realtimeTotal <= realtimeLimit) {
+        pager.classList.add('d-none');
+        return;
+    }
+    pager.classList.remove('d-none');
+    const start = realtimeOffset + 1;
+    const end = Math.min(realtimeOffset + itemsCount, realtimeTotal);
+    document.getElementById('realtimePageInfo').textContent = `${start}-${end} / ${realtimeTotal}`;
+    document.getElementById('realtimePrevBtn').disabled = realtimeOffset <= 0;
+    document.getElementById('realtimeNextBtn').disabled = realtimeOffset + realtimeLimit >= realtimeTotal;
+}
+
+async function deleteRealtimeMonitorEvent(eventId) {
+    if (!eventId) return;
+    if (!confirm('确定删除这条实时价格监控记录吗？')) return;
+    const resp = await fetch('/api/market-management/realtime-price-monitor/event?event_id=' + encodeURIComponent(eventId), {
+        method: 'DELETE',
+    });
+    const result = await resp.json();
+    if (!resp.ok || result.code !== 0) throw new Error(result.msg || '删除失败');
+    if (selectedRealtimeEventId === eventId) {
+        selectedRealtimeEventId = '';
+        currentRealtimeDetail = null;
+        document.getElementById('detailTitle').textContent = '监控详情';
+        document.getElementById('detailMeta').textContent = '请选择一个事件';
+        document.getElementById('realtimeDetail').innerHTML = '<div class="realtime-empty">点击上方事件名称查看价格曲线</div>';
+    }
+    showToast('已删除监控记录', 'success');
+    await loadRealtimeEvents(true);
+}
+
+async function loadRealtimeEvents(resetPage = false) {
+    if (resetPage) realtimeOffset = 0;
+    const resp = await fetch(`/api/market-management/realtime-price-monitor/events?limit=${realtimeLimit}&offset=${realtimeOffset}&status=monitoring`);
+    const result = await resp.json();
+    if (!resp.ok || result.code !== 0) throw new Error(result.msg || '加载实时监控列表失败');
+    const data = result.data || {};
+    const items = Array.isArray(data.items) ? data.items : [];
+    const defaults = data.defaults || {};
+    realtimeTotal = Number(data.total || 0);
+    if (defaults.tags) document.getElementById('realtimeTags').value = defaults.tags.join(',');
+    document.getElementById('realtimeLookback').value = defaults.lookback_hours || 6;
+    document.getElementById('realtimeLookahead').value = defaults.lookahead_hours || 24;
+    updateRealtimeEventVolumeMinFallback(
+        defaults.event_volume_min !== undefined && defaults.event_volume_min !== null
+            ? defaults.event_volume_min
+            : realtimeEventVolumeMinFallback
+    );
+    updateRealtimeChangeThresholdFallback(
+        defaults.change_threshold !== undefined && defaults.change_threshold !== null
+            ? defaults.change_threshold
+            : realtimeChangeThresholdFallback
+    );
+    updateRealtimeMinAlertProbabilityFallback(
+        defaults.min_alert_probability !== undefined && defaults.min_alert_probability !== null
+            ? defaults.min_alert_probability
+            : realtimeMinAlertProbabilityFallback
+    );
+    updateRealtimeEndThresholdFallback(
+        defaults.end_threshold !== undefined && defaults.end_threshold !== null
+            ? defaults.end_threshold
+            : realtimeEndThresholdFallback
+    );
+    document.getElementById('realtimeCount').textContent = `共 ${realtimeTotal} 个监控事件`;
+    const tbody = document.getElementById('realtimeTableBody');
+    if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="realtime-empty">暂无正在监控的事件</td></tr>';
+        updateRealtimePager(0);
+        document.getElementById('realtimeDetail').innerHTML = '<div class="realtime-empty">暂无可展示的监控事件</div>';
+        return;
+    }
+    tbody.innerHTML = items.map(item => {
+        const title = safeText(item.title || '-');
+        const externalLink = item.pm_url
+            ? `<a class="realtime-event-external" href="${safeText(item.pm_url)}" target="_blank" rel="noopener noreferrer" title="在 Polymarket 打开"><i class="bi bi-box-arrow-up-right"></i></a>`
+            : '';
+        const deleteBtn = `<button type="button" class="realtime-row-delete" data-event-delete="${safeText(item.event_id)}" title="删除这条监控记录"><i class="bi bi-trash"></i></button>`;
+        const selected = item.event_id && item.event_id === selectedRealtimeEventId ? 'table-primary' : '';
+        return `<tr class="${selected}">
+            <td>
+                <div class="realtime-event-cell">
+                    <button type="button" class="realtime-event-btn" data-event-id="${safeText(item.event_id)}">${title}</button>
+                    <span class="realtime-row-actions">${externalLink}${deleteBtn}</span>
+                </div>
+            </td>
+            <td class="realtime-slug">${safeText(item.slug || '-')}</td>
+            <td class="realtime-slug" title="${safeText(item.tag_slugs || '')}">${safeText(item.tag_slugs || '-')}</td>
+            <td>${safeText(item.start_time_text || '-')}</td>
+            <td><span class="realtime-status ${safeText(item.status || 'upcoming')}">${safeText(item.status || 'upcoming')}</span></td>
+            <td class="text-end">${safeText(fmtInt(item.hot_condition_count || item.condition_count || 0))}</td>
+            <td class="text-end">${safeText(fmtInt(item.hot_token_count || item.token_count || 0))}</td>
+            <td>${safeText(item.last_checked_at || '-')}</td>
+            <td>${safeText(item.last_alert_at || '-')}</td>
+        </tr>`;
+    }).join('');
+    tbody.querySelectorAll('.realtime-row-delete').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            try {
+                await deleteRealtimeMonitorEvent(btn.dataset.eventDelete);
+            } catch (err) {
+                showToast('删除失败：' + err.message, 'danger');
+            }
+        });
+    });
+    updateRealtimePager(items.length);
+    if (!selectedRealtimeEventId && items.length) {
+        loadRealtimeDetail(items[0].event_id);
+    } else {
+        refreshRealtimeRowHighlight();
+    }
+}
+
+function refreshRealtimeRowHighlight() {
+    document.querySelectorAll('#realtimeTableBody tr').forEach(row => row.classList.remove('table-primary'));
+    if (!selectedRealtimeEventId) return;
+    const rows = Array.from(document.querySelectorAll('#realtimeTableBody tr'));
+    const match = rows.find(row => row.querySelector('.realtime-event-btn')?.dataset.eventId === selectedRealtimeEventId);
+    if (match) match.classList.add('table-primary');
+}
+
+function changeRealtimePage(dir) {
+    const next = Math.max(0, realtimeOffset + dir * realtimeLimit);
+    if (next === realtimeOffset) return;
+    realtimeOffset = next;
+    loadRealtimeEvents();
+}
+
+async function loadRealtimeDetail(eventId) {
+    if (!eventId) return;
+    selectedRealtimeEventId = eventId;
+    document.getElementById('realtimeDetail').innerHTML = '<div class="realtime-loading">加载价格曲线...</div>';
+    const resp = await fetch('/api/market-management/realtime-price-monitor/detail?event_id=' + encodeURIComponent(eventId));
+    const result = await resp.json();
+    if (!resp.ok || result.code !== 0) throw new Error(result.msg || '加载价格曲线失败');
+    currentRealtimeDetail = result.data || {};
+    renderRealtimeDetail();
+    refreshRealtimeRowHighlight();
+}
+
+function renderRealtimeDetail() {
+    const event = currentRealtimeDetail?.event || {};
+    const markets = Array.isArray(currentRealtimeDetail?.markets) ? currentRealtimeDetail.markets : [];
+    const alerts = Array.isArray(currentRealtimeDetail?.alerts) ? currentRealtimeDetail.alerts : [];
+    document.getElementById('detailTitle').textContent = event.title || '监控详情';
+    document.getElementById('detailMeta').textContent = `${event.slug || ''} · ${event.start_time_text || '-'}`;
+    if (!markets.length) {
+        document.getElementById('realtimeDetail').innerHTML = '<div class="realtime-empty">这个事件暂无已保存价格曲线</div>';
+        return;
+    }
+    document.getElementById('realtimeDetail').innerHTML = markets.map((market, idx) => {
+        const legend = (market.tokens || []).map((token, tokenIdx) => `
+            <span><i class="legend-dot" style="background:${realtimeChartColors[tokenIdx % realtimeChartColors.length]}"></i>${safeText(token.outcome || token.token_id)}</span>
+        `).join('');
+        const alertHtml = alerts.filter(item => item.market_id === market.market_id || !item.market_id).map(item => `
+            <div class="monitor-alert-item">
+                <div class="d-flex justify-content-between gap-2 flex-wrap">
+                    <span>${safeText(item.market_title || '-')}${item.segment_label ? ` · ${safeText(item.segment_label)}` : ''}</span>
+                    <span>${safeText(item.created_at || '-')}</span>
+                </div>
+                <div class="text-muted mt-1">
+                    ${safeText(item.outcome || '-')}：${safeText(item.previous_price ?? '-')} → ${safeText(item.current_price ?? '-')}，变化 ${safeText(((Number(item.change_pct || 0) * 100).toFixed(2)) + '%')}
+                </div>
+            </div>
+        `).join('');
+        return `<section class="monitor-market">
+            <div class="monitor-market-head">
+                <div>
+                    <div class="monitor-market-title">${safeText(market.question || '-')}</div>
+                    <div class="monitor-market-meta">conditionId：${safeText(market.condition_id || '-')} · 交易量：${safeText(fmtVolume(market.volume))} · ${safeText(market.segment_label || '全场')}</div>
+                </div>
+            </div>
+            <div class="monitor-side-grid">${renderMonitorSideCards(market.tokens || [])}</div>
+            <div class="monitor-chart-wrap">
+                <canvas class="monitor-chart" id="monitorChart${idx}"></canvas>
+                <div class="monitor-tooltip" id="monitorTooltip${idx}"></div>
+            </div>
+            <div class="monitor-legend">${legend}</div>
+            ${alertHtml ? `<div class="monitor-alerts">${alertHtml}</div>` : ''}
+        </section>`;
+    }).join('');
+    setTimeout(() => {
+        markets.forEach((market, idx) => drawMonitorChart(`monitorChart${idx}`, `monitorTooltip${idx}`, market.tokens || []));
+    }, 0);
+}
+
+function renderMonitorSideCards(tokens) {
+    if (!Array.isArray(tokens) || !tokens.length) return '<div class="text-muted small">暂无 Token 数据</div>';
+    return tokens.map(token => {
+        const status = token.status || 'watching';
+        return `<div class="monitor-side-card ${status === 'ended' ? '' : ''}">
+            <div class="monitor-side-name">
+                <span>${safeText(token.outcome || token.token_id || '-')}</span>
+                ${token.segment_label ? `<span class="monitor-side-winner">${safeText(token.segment_label)}</span>` : ''}
+            </div>
+            <div class="monitor-side-stats">
+                <span><strong>${safeText(status)}</strong></span>
+                <span><strong>${safeText(token.last_price ?? '-')}</strong> 最新</span>
+                <span><strong>${safeText(token.change_pct ? (Number(token.change_pct) * 100).toFixed(2) + '%' : '-')}</strong> 变化</span>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function drawMonitorChart(canvasId, tooltipId, tokens) {
+    const canvas = document.getElementById(canvasId);
+    const tooltip = document.getElementById(tooltipId);
+    if (!canvas || !tooltip || !Array.isArray(tokens) || !tokens.length) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const datasets = tokens.map((token, idx) => {
+        const points = Array.isArray(token.points) ? token.points : [];
+        return {
+            label: token.outcome || token.token_id || `Token ${idx + 1}`,
+            data: points
+                .filter(point => Number.isFinite(Number(point.t)) && Number.isFinite(Number(point.p)))
+                .map(point => ({ x: point.t * 1000, y: Number(point.p) })),
+            borderColor: realtimeChartColors[idx % realtimeChartColors.length],
+            backgroundColor: realtimeChartColors[idx % realtimeChartColors.length],
+            pointRadius: 0,
+            borderWidth: 2,
+            tension: 0.18,
+            fill: false,
+        };
+    });
+    if (!datasets.some(ds => ds.data.length)) {
+        if (canvas._chart) {
+            canvas._chart.destroy();
+            canvas._chart = null;
+        }
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        return;
+    }
+    if (canvas._chart) {
+        canvas._chart.destroy();
+    }
+    canvas._chart = new Chart(ctx, {
+        type: 'line',
+        data: { datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            animation: false,
+            parsing: false,
+            plugins: {
+                legend: { display: false },
+                tooltip: {
+                    enabled: false,
+                    external(context) {
+                        const tooltipModel = context.tooltip;
+                        if (!tooltipModel || !tooltipModel.dataPoints || !tooltipModel.dataPoints.length) {
+                            tooltip.style.display = 'none';
+                            return;
+                        }
+                        const point = tooltipModel.dataPoints[0];
+                        const x = point.parsed.x;
+                        const y = point.parsed.y;
+                        const date = new Date(x);
+                        tooltip.innerHTML = `${point.dataset.label}<br>${date.toLocaleString()}<br>价格：${y.toFixed(4)}`;
+                        tooltip.style.display = 'block';
+                        tooltip.style.left = `${tooltipModel.caretX + 12}px`;
+                        tooltip.style.top = `${tooltipModel.caretY + 12}px`;
+                    },
+                },
+            },
+            scales: {
+                x: {
+                    type: 'linear',
+                    ticks: {
+                        maxRotation: 0,
+                        autoSkip: true,
+                        color: '#64748b',
+                        callback: (value) => {
+                            const date = new Date(Number(value));
+                            if (Number.isNaN(date.getTime())) return '';
+                            const month = String(date.getMonth() + 1).padStart(2, '0');
+                            const day = String(date.getDate()).padStart(2, '0');
+                            const hour = String(date.getHours()).padStart(2, '0');
+                            const minute = String(date.getMinutes()).padStart(2, '0');
+                            return `${month}-${day} ${hour}:${minute}`;
+                        },
+                    },
+                    grid: { color: 'rgba(148, 163, 184, 0.14)' },
+                },
+                y: {
+                    min: 0,
+                    max: 1,
+                    ticks: {
+                        color: '#64748b',
+                        callback: (value) => Number(value).toFixed(2),
+                    },
+                    grid: { color: 'rgba(148, 163, 184, 0.14)' },
+                },
+            },
+        },
+    });
+}
+
+function loadRealtimeDetailSafe(eventId) {
+    loadRealtimeDetail(eventId).catch(e => {
+        showToast('加载监控详情失败：' + e.message, 'danger');
+    });
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    loadRealtimeEvents().catch(e => {
+        showToast('加载实时监控列表失败：' + e.message, 'danger');
+    });
+    setInterval(() => {
+        loadRealtimeEvents().catch(() => {});
+    }, 60000);
+    document.getElementById('realtimeTableBody').addEventListener('click', (event) => {
+        const btn = event.target.closest('.realtime-event-btn');
+        if (!btn) return;
+        event.preventDefault();
+        const eventId = btn.dataset.eventId || '';
+        if (eventId) loadRealtimeDetailSafe(eventId);
+    });
+});
+</script>
+{% endblock %}

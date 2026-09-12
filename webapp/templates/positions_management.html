@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+{% block title %}持仓管理 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}持仓管理{% endblock %}
+
+{% block extra_head %}
+<link rel="stylesheet" href="/static/css/positions_drawer.css">
+<style>
+    .pm-panel { background:#fff; border:1px solid #e6eaf0; border-radius:8px; box-shadow:0 1px 3px rgba(15,23,42,.08); overflow:hidden; }
+    .pm-panel-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; padding:.85rem 1rem; border-bottom:1px solid #e9ecef; flex-wrap:wrap; }
+    .pm-title-line, .pm-actions, .pm-tabs { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; min-width:0; }
+    .pm-title { color:#1f2937; font-size:1.05rem; font-weight:700; white-space:nowrap; }
+    .pm-subtle { color:#64748b; font-size:.78rem; white-space:nowrap; }
+    .pm-wallet { max-width:34rem; overflow:hidden; text-overflow:ellipsis; font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,"Liberation Mono",monospace; color:#475569; font-size:.78rem; white-space:nowrap; }
+    .pm-tabs { padding:.75rem 1rem 0; }
+    .pm-tab-btn { border:1px solid #dbe4ee; background:#f8fafc; color:#475569; border-radius:8px 8px 0 0; padding:.45rem .9rem; font-weight:700; font-size:.85rem; }
+    .pm-tab-btn.active { background:#fff; color:#0d6efd; border-bottom-color:#fff; }
+    .pm-balance-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.75rem; padding:.9rem 1rem; border-bottom:1px solid #eef2f7; background:#fbfdff; }
+    .pm-balance-card { border:1px solid #e2e8f0; border-radius:8px; background:#fff; padding:.75rem .85rem; min-width:0; }
+    .pm-balance-card .label { color:#64748b; font-size:.76rem; margin-bottom:.18rem; }
+    .pm-balance-card .value { color:#111827; font-size:1.28rem; font-weight:800; line-height:1.15; overflow-wrap:anywhere; }
+    .pm-balance-card.cash .value { color:#0d6efd; }
+    .pm-balance-card.position .value { color:#198754; }
+    .pm-status-area { padding:0 1rem; }
+    .pm-status-message { margin:.75rem 0 0; }
+    .pm-table-wrap { overflow-x:auto; }
+    .pm-table { margin-bottom:0; font-size:.82rem; table-layout:fixed; }
+    .pm-positions-table { min-width:1080px; }
+    .pm-history-table { min-width:1260px; }
+    .pm-table th, .pm-table td { padding:.46rem .42rem; vertical-align:middle; white-space:nowrap; line-height:1.35; }
+    .pm-table thead th { background:#f8fafc; color:#475569; border-bottom:1px solid #dfe5ee; font-weight:600; }
+    .pm-positions-table th:nth-child(1), .pm-positions-table td:nth-child(1) { width:68px; }
+    .pm-positions-table th:nth-child(2), .pm-positions-table td:nth-child(2) { width:30%; white-space:normal; overflow-wrap:anywhere; }
+    .pm-positions-table th:nth-child(3), .pm-positions-table td:nth-child(3) { width:14ch; text-align:right; white-space:normal; overflow-wrap:anywhere; }
+    .pm-history-table th:nth-child(1), .pm-history-table td:nth-child(1) { width:150px; }
+    .pm-history-table th:nth-child(2), .pm-history-table td:nth-child(2) { width:70px; }
+    .pm-history-table th:nth-child(3), .pm-history-table td:nth-child(3) { width:28%; white-space:normal; overflow-wrap:anywhere; }
+    .pm-history-table th:nth-child(4), .pm-history-table td:nth-child(4) { width:14ch; white-space:normal; overflow-wrap:anywhere; }
+    .pm-history-table th:nth-child(10), .pm-history-table td:nth-child(10) { width:180px; max-width:180px; overflow:hidden; text-overflow:ellipsis; }
+    .pm-sell-btn { min-width:52px; height:30px; padding:0 .55rem; border-radius:8px; font-weight:700; font-size:.78rem; }
+    .pm-empty { color:#6c757d; text-align:center; padding:1.5rem .5rem; line-height:1.65; }
+    .pm-status-badge { display:inline-flex; align-items:center; border-radius:999px; padding:.16rem .5rem; font-size:.74rem; font-weight:700; background:#eef2f7; color:#475569; }
+    .pm-status-badge.pending_confirm, .pm-status-badge.pending_close { background:#fff3cd; color:#856404; }
+    .pm-status-badge.confirmed { background:#d4edda; color:#155724; }
+    .pm-status-badge.unconfirmed, .pm-status-badge.failed, .pm-status-badge.rejected { background:#f8d7da; color:#721c24; }
+    .pm-side-buy { color:#198754; font-weight:800; }
+    .pm-side-sell { color:#dc3545; font-weight:800; }
+    .pm-sell-panel { display:grid; gap:.7rem; }
+    .pm-ratio-row { display:flex; gap:.5rem; flex-wrap:wrap; }
+    .pm-ratio-btn { border:1px solid #dbe4ee; background:#fff; border-radius:999px; padding:.35rem .75rem; font-weight:800; }
+    .pm-ratio-btn.active { background:#003b95; border-color:#003b95; color:#fff; }
+    .pm-pagination { display:flex; align-items:center; justify-content:flex-end; gap:.6rem; padding:.75rem 1rem; border-top:1px solid #eef2f7; color:#64748b; font-size:.82rem; }
+    .pm-pagination button { min-width:74px; }
+    .pm-sell-summary { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:.6rem; }
+    .pm-sell-summary .box { border:1px solid #e2e8f0; border-radius:8px; padding:.55rem .65rem; background:#f8fafc; }
+    .pm-sell-summary .label { color:#64748b; font-size:.72rem; }
+    .pm-sell-summary .value { color:#0f172a; font-size:1rem; font-weight:800; }
+    @media (max-width:980px) { .pm-balance-grid, .pm-sell-summary { grid-template-columns:1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pm-panel">
+    <div class="pm-panel-head">
+        <div class="pm-title-line">
+            <span class="pm-title">持仓管理</span>
+            <span class="pm-subtle" id="positionCount">加载中...</span>
+            <span class="pm-wallet" id="positionWallet"></span>
+        </div>
+        <div class="pm-actions">
+            <span class="pm-subtle" id="positionSource">来源：LOCAL</span>
+            <button type="button" class="btn btn-sm btn-outline-primary" id="syncTradesBtn" onclick="syncTrades()">
+                <i class="bi bi-cloud-arrow-down me-1"></i>同步交易
+            </button>
+            <button type="button" class="btn btn-sm btn-primary" id="refreshPositionsBtn" onclick="refreshCurrentTab()">
+                <i class="bi bi-arrow-clockwise me-1"></i>刷新
+            </button>
+        </div>
+    </div>
+    <div class="pm-tabs">
+        <button class="pm-tab-btn active" id="tabPositions" onclick="switchTab('positions')">我的持仓</button>
+        <button class="pm-tab-btn" id="tabTrades" onclick="switchTab('trades')">交易历史</button>
+    </div>
+    <div class="pm-balance-grid">
+        <div class="pm-balance-card cash"><div class="label">现金余额（USDC）</div><div class="value" id="cashBalance">-</div></div>
+        <div class="pm-balance-card position"><div class="label">持仓价值（USDC）</div><div class="value" id="positionsValue">-</div></div>
+        <div class="pm-balance-card"><div class="label">总资产估算（USDC）</div><div class="value" id="totalBalance">-</div></div>
+    </div>
+    <div class="pm-status-area">
+        <div class="alert alert-warning py-2 d-none pm-status-message" id="positionsNotice"></div>
+        <div class="alert alert-danger py-2 d-none pm-status-message" id="positionsError"></div>
+    </div>
+    <div id="positionsPane">
+        <div id="positionsLoading" class="text-muted py-4 text-center">加载中...</div>
+        <div id="positionsEmpty" class="pm-empty d-none">暂无本地聚合持仓</div>
+        <div id="positionsTableWrap" class="pm-table-wrap d-none">
+            <table class="table table-sm table-hover align-middle pm-table pm-positions-table">
+                <thead><tr><th>卖出</th><th>市场</th><th>方向</th><th class="text-end">平均买入价格</th><th class="text-end">当前价格</th><th class="text-end">涨幅</th><th class="text-end">买入价值</th><th class="text-end">当前价值</th><th>状态</th></tr></thead>
+                <tbody id="positionsTableBody"></tbody>
+            </table>
+        </div>
+    </div>
+    <div id="tradesPane" class="d-none">
+        <div id="tradesLoading" class="text-muted py-4 text-center d-none">加载中...</div>
+        <div id="tradesEmpty" class="pm-empty d-none">暂无交易历史</div>
+        <div id="tradesTableWrap" class="pm-table-wrap d-none">
+            <table class="table table-sm table-hover align-middle pm-table pm-history-table">
+                <thead><tr><th>时间</th><th>买/卖</th><th>市场</th><th>方向</th><th>订单类型</th><th class="text-end">价格</th><th class="text-end">份额</th><th class="text-end">金额</th><th>状态</th><th>订单号</th></tr></thead>
+                <tbody id="tradesTableBody"></tbody>
+            </table>
+        </div>
+        <div id="tradesPager" class="pm-pagination d-none">
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="prevTradesBtn" onclick="changeTradePage(-1)">上一页</button>
+            <span id="tradesPageInfo">-</span>
+            <button type="button" class="btn btn-sm btn-outline-secondary" id="nextTradesBtn" onclick="changeTradePage(1)">下一页</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade" id="sellModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header"><h5 class="modal-title">卖出持仓</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
+            <div class="modal-body"><div class="pm-sell-panel">
+                <div><div class="fw-bold" id="sellMarketTitle">-</div><div class="text-muted small" id="sellOutcomeText">-</div></div>
+                <div class="pm-ratio-row" id="sellRatioRow">
+                    <button type="button" class="pm-ratio-btn" data-ratio="0.25" onclick="setSellRatio(0.25)">25%</button>
+                    <button type="button" class="pm-ratio-btn" data-ratio="0.5" onclick="setSellRatio(0.5)">50%</button>
+                    <button type="button" class="pm-ratio-btn" data-ratio="0.75" onclick="setSellRatio(0.75)">75%</button>
+                    <button type="button" class="pm-ratio-btn active" data-ratio="1" onclick="setSellRatio(1)">100%</button>
+                </div>
+                <div class="pm-sell-summary">
+                    <div class="box"><div class="label">卖出份额</div><div class="value" id="sellSizeText">-</div></div>
+                    <div class="box"><div class="label">预计收回</div><div class="value" id="sellAmountText">-</div></div>
+                </div>
+                <div>
+                    <label class="form-label">订单类型</label>
+                    <div class="pm-ratio-row">
+                        <label class="pm-ratio-btn active" data-sell-kind="market"><input type="radio" name="sellOrderKind" value="market" checked onchange="syncSellOrderKindUI()"> 盘口</label>
+                        <label class="pm-ratio-btn" data-sell-kind="limit"><input type="radio" name="sellOrderKind" value="limit" onchange="syncSellOrderKindUI()"> 限价</label>
+                    </div>
+                </div>
+                <div id="sellPriceGroup" class="d-none"><label class="form-label">限价</label><input type="number" step="0.001" min="0" max="1" class="form-control" id="sellPriceInput" oninput="previewSellOrder()"></div>
+                <div class="text-muted small" id="sellPreviewText">选择比例后自动预估。</div>
+            </div></div>
+            <div class="modal-footer justify-content-start"><button type="button" class="btn btn-danger" id="sellSubmitBtn" onclick="submitSellOrder()">确认卖出</button></div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+let currentTab = 'positions';
+let currentOwnPositions = [];
+let currentTrades = [];
+let selectedSellPosition = null;
+let selectedSellRatio = 1;
+let sellPreview = null;
+let sellPreviewTimer = null;
+let tradesLimit = 100;
+let tradesOffset = 0;
+let tradesTotal = 0;
+
+function safeText(v){return String(v||'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
+function fmtMoney(n){n=parseFloat(n);return isNaN(n)?'-':n.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2});}
+function fmtDecimal(n,d=3){n=parseFloat(n);return isNaN(n)?'-':n.toFixed(d);}
+function fmtPctValue(n){n=parseFloat(n);return isNaN(n)?'-':(n*100).toFixed(2)+'%';}
+function positionChangeClass(n){n=parseFloat(n);if(isNaN(n))return'';if(Math.abs(n)<=.02)return'position-flat';return n>0?'position-rise':'position-fall';}
+function statusText(s){return ({pending_confirm:'待校准',pending_close:'待关闭',confirmed:'已确认',partial_confirm:'部分成交',unconfirmed:'未成交',submitted:'已提交',rejected:'已拒绝',failed:'失败',closed:'已关闭'})[s]||s||'-';}
+function sideText(s){return String(s||'').toUpperCase()==='SELL'?'卖出':'买入';}
+function orderKindText(k){return k==='market'?'盘口':k==='limit'?'限价':(k||'-');}
+
+function switchTab(tab) {
+    currentTab = tab;
+    document.getElementById('tabPositions').classList.toggle('active', tab === 'positions');
+    document.getElementById('tabTrades').classList.toggle('active', tab === 'trades');
+    document.getElementById('positionsPane').classList.toggle('d-none', tab !== 'positions');
+    document.getElementById('tradesPane').classList.toggle('d-none', tab !== 'trades');
+    if (tab === 'trades') {
+        loadTrades();
+    } else {
+        document.getElementById('positionCount').textContent = '共 ' + currentOwnPositions.length + ' 条持仓';
+    }
+}
+function refreshCurrentTab() {
+    return currentTab === 'trades' ? loadTrades() : loadOwnPositions();
+}
+
+function renderPositionRows(items){
+    const tbody=document.getElementById('positionsTableBody');currentOwnPositions=items||[];
+    if(!currentOwnPositions.length){tbody.innerHTML='';document.getElementById('positionsTableWrap').classList.add('d-none');document.getElementById('positionsEmpty').classList.remove('d-none');return;}
+    document.getElementById('positionsEmpty').classList.add('d-none');document.getElementById('positionsTableWrap').classList.remove('d-none');
+    tbody.innerHTML=currentOwnPositions.map((pos,idx)=>{const market=safeText(pos.market_title||pos.title||'-');const direction=safeText(pos.outcome||'-');const avg=parseFloat(pos.avg_price);const cur=parseFloat(pos.current_price);const ratio=!isNaN(avg)&&!isNaN(cur)&&avg!==0?(cur-avg)/avg:null;const disabled=(parseFloat(pos.total_size)||0)<=0;return `<tr><td><button type="button" class="btn btn-sm btn-outline-danger pm-sell-btn" ${disabled?'disabled':''} onclick="openSellModal(${idx})">卖出</button></td><td>${market}</td><td>${direction}</td><td class="text-end">${safeText(fmtDecimal(avg,3))}</td><td class="text-end">${safeText(fmtDecimal(cur,3))}</td><td class="text-end"><span class="${ratio==null?'':positionChangeClass(ratio)}">${safeText(ratio==null?'-':fmtPctValue(ratio))}</span></td><td class="text-end">${safeText(fmtMoney(pos.cost_usdc))}</td><td class="text-end">${safeText(fmtMoney(pos.current_value))}</td><td><span class="pm-status-badge ${safeText(pos.status)}">${safeText(statusText(pos.status))}</span></td></tr>`;}).join('');
+}
+
+function renderTrades(items){const tbody=document.getElementById('tradesTableBody');currentTrades=items||[];if(!currentTrades.length){tbody.innerHTML='';document.getElementById('tradesTableWrap').classList.add('d-none');document.getElementById('tradesEmpty').classList.remove('d-none');document.getElementById('tradesPager').classList.add('d-none');return;}document.getElementById('tradesEmpty').classList.add('d-none');document.getElementById('tradesTableWrap').classList.remove('d-none');tbody.innerHTML=currentTrades.map(t=>{const side=String(t.side||'').toUpperCase();return `<tr><td>${safeText(t.created_at||'-')}</td><td class="${side==='SELL'?'pm-side-sell':'pm-side-buy'}">${sideText(side)}</td><td>${safeText(t.market_title||'-')}</td><td>${safeText(t.outcome||'-')}</td><td>${safeText(orderKindText(t.order_kind))}</td><td class="text-end">${safeText(fmtDecimal(t.price,3))}</td><td class="text-end">${safeText(fmtDecimal(t.size,2))}</td><td class="text-end">${safeText(fmtMoney(t.amount_usdc))}</td><td><span class="pm-status-badge ${safeText(t.status)}">${safeText(statusText(t.status))}</span></td><td class="text-truncate" title="${safeText(t.order_id||'')}">${safeText(t.order_id||'-')}</td></tr>`;}).join('');updateTradesPager();}
+
+function setLoadingState(loading){const btn=document.getElementById('refreshPositionsBtn');const el=document.getElementById('positionsLoading');btn.disabled=loading;if(loading){btn.innerHTML='<span class="spinner-border spinner-border-sm"></span> 加载中';el.classList.remove('d-none');}else{btn.innerHTML='<i class="bi bi-arrow-clockwise me-1"></i>刷新';el.classList.add('d-none');}}
+async function loadOwnPositions(){const errorBox=document.getElementById('positionsError');const noticeBox=document.getElementById('positionsNotice');errorBox.classList.add('d-none');noticeBox.classList.add('d-none');document.getElementById('positionsEmpty').classList.add('d-none');setLoadingState(true);try{const resp=await fetch('/api/positions-management/list');const result=await resp.json();if(result.code!==0)throw new Error(result.msg||'加载持仓失败');const data=result.data||{};const b=data.balance||{};const positions=Array.isArray(data.positions)?data.positions:[];document.getElementById('positionWallet').textContent=data.wallet?'钱包：'+data.wallet:'';document.getElementById('positionSource').textContent=data.source?'来源：'+data.source.toUpperCase():'来源：LOCAL';document.getElementById('positionCount').textContent=currentTab==='positions'?'共 '+positions.length+' 条持仓':'共 '+(data.trades_count||0)+' 条交易';document.getElementById('cashBalance').textContent=fmtMoney(b.cash_usdc);document.getElementById('positionsValue').textContent=fmtMoney(b.positions_value_usdc);document.getElementById('totalBalance').textContent=fmtMoney(b.total_value_usdc);const notice=b.msg||data.positions_msg||'';if(notice){noticeBox.textContent=notice;noticeBox.classList.remove('d-none');}renderPositionRows(positions);}catch(e){document.getElementById('positionCount').textContent='加载失败';errorBox.textContent='加载持仓失败: '+e.message;errorBox.classList.remove('d-none');}finally{setLoadingState(false);}}
+async function loadTrades(){document.getElementById('tradesLoading').classList.remove('d-none');document.getElementById('tradesEmpty').classList.add('d-none');try{const resp=await fetch('/api/positions-management/trades?limit='+tradesLimit+'&offset='+tradesOffset);const result=await resp.json();if(result.code!==0)throw new Error(result.msg||'加载交易历史失败');const data=result.data||{};tradesTotal=parseInt(data.total||0,10);document.getElementById('positionCount').textContent='共 '+tradesTotal+' 条交易';renderTrades(data.items||[]);}catch(e){window.showToast?.('加载交易历史失败: '+e.message,'danger');}finally{document.getElementById('tradesLoading').classList.add('d-none');}}
+function updateTradesPager(){const pager=document.getElementById('tradesPager');if(tradesTotal<=tradesLimit){pager.classList.add('d-none');return;}pager.classList.remove('d-none');const start=tradesOffset+1;const end=Math.min(tradesOffset+currentTrades.length,tradesTotal);document.getElementById('tradesPageInfo').textContent=start+'-'+end+' / '+tradesTotal;document.getElementById('prevTradesBtn').disabled=tradesOffset<=0;document.getElementById('nextTradesBtn').disabled=tradesOffset+tradesLimit>=tradesTotal;}
+function changeTradePage(dir){const next=Math.max(0,tradesOffset+dir*tradesLimit);if(next===tradesOffset)return;tradesOffset=next;loadTrades();}
+async function syncTrades(){const btn=document.getElementById('syncTradesBtn');const old=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spinner-border spinner-border-sm"></span> 同步中';try{const resp=await fetch('/api/positions-management/sync-trades',{method:'POST'});const result=await resp.json();if(result.code!==0)throw new Error(result.msg||'同步失败');window.showToast?.(result.msg||'同步完成');await loadOwnPositions();if(currentTab==='trades')await loadTrades();}catch(e){window.showToast?.('同步失败: '+e.message,'danger');}finally{btn.disabled=false;btn.innerHTML=old;}}
+
+function syncSellOrderKindUI(){const kind=document.querySelector('input[name="sellOrderKind"]:checked')?.value||'market';document.querySelectorAll('[data-sell-kind]').forEach(label=>label.classList.toggle('active',label.dataset.sellKind===kind));document.getElementById('sellPriceGroup').classList.toggle('d-none',kind!=='limit');previewSellOrder();}
+function openSellModal(idx){selectedSellPosition=currentOwnPositions[idx]||null;selectedSellRatio=1;sellPreview=null;if(!selectedSellPosition)return;const marketRadio=document.querySelector('input[name="sellOrderKind"][value="market"]');if(marketRadio)marketRadio.checked=true;document.getElementById('sellMarketTitle').textContent=selectedSellPosition.market_title||'-';document.getElementById('sellOutcomeText').textContent=(selectedSellPosition.outcome||'-')+' · 当前份额 '+fmtDecimal(selectedSellPosition.total_size,2);document.getElementById('sellPriceInput').value=fmtDecimal(selectedSellPosition.current_price||selectedSellPosition.avg_price,3);syncSellOrderKindUI();setSellRatio(1);bootstrap.Modal.getOrCreateInstance(document.getElementById('sellModal')).show();}
+function setSellRatio(r){selectedSellRatio=r;document.querySelectorAll('.pm-ratio-btn[data-ratio]').forEach(btn=>btn.classList.toggle('active',parseFloat(btn.dataset.ratio)===r));previewSellOrder();}
+function sellPayload(){const size=(parseFloat(selectedSellPosition?.total_size)||0)*selectedSellRatio;return {market_title:selectedSellPosition?.market_title||'',outcome:selectedSellPosition?.outcome||'',token_id:selectedSellPosition?.token_id||'',side:'SELL',order_kind:document.querySelector('input[name="sellOrderKind"]:checked')?.value||'market',size:String(size),price:String(document.getElementById('sellPriceInput').value||''),current_price:String(selectedSellPosition?.current_price||selectedSellPosition?.avg_price||''),confirm:true};}
+async function previewSellOrder(){if(!selectedSellPosition)return;if(sellPreviewTimer)clearTimeout(sellPreviewTimer);sellPreviewTimer=setTimeout(async()=>{const payload=sellPayload();document.getElementById('sellSizeText').textContent=fmtDecimal(payload.size,2);try{const resp=await fetch('/api/trading/order-preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});const result=await resp.json();if(result.code!==0)throw new Error(result.msg||'预估失败');sellPreview=result.data||{};document.getElementById('sellAmountText').textContent=fmtMoney(sellPreview.amount_usdc);document.getElementById('sellPreviewText').textContent='预估成交价 '+fmtDecimal(sellPreview.estimated_price,3)+'，滑点 '+(sellPreview.slippage_pct??'-')+'%';}catch(e){sellPreview=null;document.getElementById('sellAmountText').textContent='-';document.getElementById('sellPreviewText').textContent='预估失败: '+e.message;}},180);}
+async function submitSellOrder(){if(!selectedSellPosition)return;const btn=document.getElementById('sellSubmitBtn');const old=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spinner-border spinner-border-sm"></span>';try{const resp=await fetch('/api/trading/place-order',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(sellPayload())});const result=await resp.json();if(result.code!==0)throw new Error(result.msg||'卖出失败');window.showToast?.('卖出请求已提交');bootstrap.Modal.getOrCreateInstance(document.getElementById('sellModal')).hide();await loadOwnPositions();if(currentTab==='trades')await loadTrades();}catch(e){window.showToast?.('卖出失败: '+e.message,'danger');}finally{btn.disabled=false;btn.innerHTML=old;}}
+
+document.addEventListener('DOMContentLoaded', loadOwnPositions);
+</script>
+{% endblock %}

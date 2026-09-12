@@ -1,0 +1,36 @@
+.user-diagnostic-modal { border: 1px solid #dbe4ef; border-radius: 8px; overflow: hidden; }
+.user-diagnostic-wallet { color: #6c757d; font-size: .78rem; overflow-wrap: anywhere; }
+.user-diagnostic-section { padding: .8rem 0; border-bottom: 1px solid #edf0f4; }
+.user-diagnostic-section:last-child { border-bottom: 0; }
+.user-diagnostic-section-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: .55rem; }
+.user-diagnostic-section-title { color: #182230; font-weight: 650; font-size: .96rem; }
+.user-diagnostic-muted { color: #7b8794; font-size: .78rem; }
+.user-diagnostic-latest { color: #182230; font-size: 1.05rem; font-weight: 700; }
+.user-diagnostic-chart-wrap { position: relative; min-height: 220px; }
+.user-diagnostic-chart-wrap canvas { width: 100% !important; max-height: 220px; }
+.user-diagnostic-chart-wrap .user-diagnostic-muted { position: absolute; inset: 45% 0 auto; text-align: center; }
+.user-diagnostic-table { margin-bottom: 0; font-size: .8rem; vertical-align: middle; }
+.user-diagnostic-table th { color: #7b8794; font-weight: 600; white-space: nowrap; }
+.user-diagnostic-table td { max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-diagnostic-loading { min-height: 120px; display: grid; place-items: center; color: #7b8794; }
+.user-diagnostic-roi-section { padding-bottom: .25rem; }
+.user-diagnostic-quick-label { color: #7b8794; font-size: .75rem; margin-bottom: .3rem; }
+.user-diagnostic-quick-actions { display: flex; flex-wrap: wrap; gap: .3rem; }
+.diagnostic-range-button { white-space: nowrap; }
+.user-diagnostic-task-status { color: #55708e; font-size: .8rem; padding: .55rem 0; }
+.user-diagnostic-roi-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; margin-top: .75rem; }
+.user-diagnostic-roi-grid > div { min-width: 0; padding: .65rem .7rem; background: #f7f9fc; border: 1px solid #e5eaf1; border-radius: 6px; }
+.user-diagnostic-roi-grid span, .user-diagnostic-roi-grid strong { display: block; }
+.user-diagnostic-roi-grid span { color: #7b8794; font-size: .75rem; }
+.user-diagnostic-roi-grid strong { color: #182230; font-size: .98rem; margin-top: .2rem; overflow-wrap: anywhere; }
+.user-diagnostic-trigger { white-space: nowrap; }
+#userDiagnosticInput { width: min(31vw, 360px); }
+@media (max-width: 576px) {
+    #userDiagnosticInput { width: min(48vw, 220px); }
+    .user-diagnostic-trigger { padding-left: .5rem; padding-right: .5rem; }
+    .user-diagnostic-trigger .me-1 { margin-right: 0 !important; }
+    .user-diagnostic-trigger { font-size: 0; }
+    .user-diagnostic-trigger i { font-size: .9rem; }
+    .user-diagnostic-roi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .user-diagnostic-section-head { gap: .5rem; }
+}

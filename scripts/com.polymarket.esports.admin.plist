@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    Polymarket 电竞数据 — Web 后台 launchd 自启配置
+    ================================================
+    安装:
+      cp scripts/com.polymarket.esports.admin.plist ~/Library/LaunchAgents/
+      launchctl load ~/Library/LaunchAgents/com.polymarket.esports.admin.plist
+
+    卸载:
+      launchctl unload ~/Library/LaunchAgents/com.polymarket.esports.admin.plist
+
+    手动启停:
+      launchctl start com.polymarket.esports.admin
+      launchctl stop  com.polymarket.esports.admin
+
+    查看日志:
+      tail -f ~/Library/Logs/polymarket-admin.log
+      tail -f ~/Library/Logs/polymarket-admin.err.log
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.polymarket.esports.admin</string>
+
+    <!-- 程序路径：使用 Python 3 启动 uvicorn -->
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/python3</string>
+        <string>-m</string>
+        <string>uvicorn</string>
+        <string>webapp.main:app</string>
+        <string>--host</string>
+        <string>127.0.0.1</string>
+        <string>--port</string>
+        <string>8000</string>
+        <string>--log-level</string>
+        <string>info</string>
+    </array>
+
+    <!-- 工作目录：项目根目录 -->
+    <key>WorkingDirectory</key>
+    <string>/Users/bambi/Documents/ChatGPT/赚钱/polymarket-esports-pipeline</string>
+
+    <!-- 环境变量 -->
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PYTHONUNBUFFERED</key>
+        <string>1</string>
+        <key>PATH</key>
+        <string>/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin</string>
+    </dict>
+
+    <!-- 标准输出/错误日志 -->
+    <key>StandardOutPath</key>
+    <string>/Users/bambi/Library/Logs/polymarket-admin.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/bambi/Library/Logs/polymarket-admin.err.log</string>
+
+    <!-- 开机自启 -->
+    <key>RunAtLoad</key>
+    <true/>
+
+    <!-- 崩溃自动重启 -->
+    <key>KeepAlive</key>
+    <true/>
+
+    <!-- 退出时清理 -->
+    <key>ExitTimeOut</key>
+    <integer>10</integer>
+
+    <!-- 限制重启频率：每 10 秒最多一次 -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
+</dict>
+</plist>

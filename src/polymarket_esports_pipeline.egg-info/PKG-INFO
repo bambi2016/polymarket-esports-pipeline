@@ -1,0 +1,5 @@
+Metadata-Version: 2.4
+Name: polymarket-esports-pipeline
+Version: 0.1.0
+Summary: Polymarket esports data pipeline with 3-stage prediction
+Requires-Python: >=3.9
