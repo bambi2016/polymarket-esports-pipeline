@@ -60,6 +60,7 @@ _analysis_event_tasks: Dict[str, str] = {}
 _analysis_tasks_lock = threading.Lock()
 
 
+
 def init(_templates):
     global templates
     templates = _templates
