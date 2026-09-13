@@ -225,17 +225,18 @@ def test_recent_trades_roi_aggregate_fallback_counts_closed_redeemed_outcomes(tm
         conn.executemany(
             """
             INSERT INTO leaderboard_user_activity_aggregates (
-                proxy_wallet, position_key, condition_id, asset, outcome_index,
+                proxy_wallet, position_key, hour_start, condition_id, asset, outcome_index,
                 buy_shares_micros, sell_shares_micros, redeem_shares_micros,
                 invested_usdc_micros, sold_usdc_micros, redeemed_usdc_micros,
                 redeem_count, first_timestamp, last_timestamp,
                 latest_redeem_timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 (
                     wallet,
                     "condition-real|outcome:0",
+                    -1,
                     "condition-real",
                     "asset-0",
                     0,
@@ -253,6 +254,7 @@ def test_recent_trades_roi_aggregate_fallback_counts_closed_redeemed_outcomes(tm
                 (
                     wallet,
                     "condition-real|outcome:1",
+                    -1,
                     "condition-real",
                     "asset-1",
                     1,

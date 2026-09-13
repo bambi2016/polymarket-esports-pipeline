@@ -1,4 +1,5 @@
 """数据库操作模块 - SQLite 实现"""
+import math
 import sqlite3
 import json
 from datetime import datetime, timedelta
@@ -12,6 +13,8 @@ from .config import config as cfg
 
 
 _ACTIVITY_AMOUNT_SCALE = Decimal("1000000")
+# 聚合表全历史累计行的 hour_start 哨兵值（小时桶真实值恒 >= 0，永不冲突）
+_AGGREGATE_ALL_HISTORY_HOUR = -1
 _ACTIVITY_OVERLAP_SECONDS = 24 * 60 * 60
 
 
@@ -40,6 +43,11 @@ def _activity_position_key(record: Dict[str, Any]) -> str:
     # Match the reference algorithm exactly. Missing outcomeIndex is represented
     # by an empty component; asset must not change the position identity.
     return f"{condition_id}|outcome:{'' if outcome_index is None else outcome_index}"
+
+
+def _activity_hour_bucket(timestamp: Any) -> int:
+    """UTC 小时桶起点（秒）。"""
+    return (int(timestamp or 0) // 3600) * 3600
 
 
 
@@ -455,6 +463,7 @@ class Database:
             CREATE TABLE IF NOT EXISTS leaderboard_user_activity_aggregates (
                 proxy_wallet TEXT NOT NULL,
                 position_key TEXT NOT NULL,
+                hour_start INTEGER NOT NULL DEFAULT 0,
                 condition_id TEXT DEFAULT '',
                 asset TEXT DEFAULT '',
                 title TEXT DEFAULT '',
@@ -480,7 +489,7 @@ class Database:
                 latest_redeem_timestamp INTEGER DEFAULT 0,
                 created_at TEXT DEFAULT (datetime('now')),
                 updated_at TEXT DEFAULT (datetime('now')),
-                PRIMARY KEY(proxy_wallet, position_key)
+                PRIMARY KEY(proxy_wallet, position_key, hour_start)
             ) WITHOUT ROWID
         """)
         cursor.execute("PRAGMA table_info(leaderboard_user_activity_aggregates)")
@@ -490,14 +499,76 @@ class Database:
                 "ALTER TABLE leaderboard_user_activity_aggregates "
                 "ADD COLUMN redeem_shares_micros INTEGER DEFAULT 0"
             )
+        if "hour_start" not in aggregate_columns:
+            # v2 迁移：旧结构（proxy_wallet, position_key）→ 新结构（+hour_start）。
+            # 旧全历史行迁入 hour_start=-1 哨兵（全历史语义不变，旧消费方零改动）；
+            # 小时桶由 ensure_aggregates_hourly_backfill 按钱包惰性回填。
+            cursor.execute(
+                "ALTER TABLE leaderboard_user_activity_aggregates "
+                "RENAME TO leaderboard_user_activity_aggregates_legacy"
+            )
+            cursor.execute("""
+                CREATE TABLE leaderboard_user_activity_aggregates (
+                    proxy_wallet TEXT NOT NULL,
+                    position_key TEXT NOT NULL,
+                    hour_start INTEGER NOT NULL DEFAULT 0,
+                    condition_id TEXT DEFAULT '',
+                    asset TEXT DEFAULT '',
+                    title TEXT DEFAULT '',
+                    slug TEXT DEFAULT '',
+                    event_slug TEXT DEFAULT '',
+                    icon TEXT DEFAULT '',
+                    outcome TEXT DEFAULT '',
+                    outcome_index INTEGER,
+                    trade_fill_count INTEGER DEFAULT 0,
+                    buy_fill_count INTEGER DEFAULT 0,
+                    sell_fill_count INTEGER DEFAULT 0,
+                    buy_shares_micros INTEGER DEFAULT 0,
+                    sell_shares_micros INTEGER DEFAULT 0,
+                    redeem_shares_micros INTEGER DEFAULT 0,
+                    invested_usdc_micros INTEGER DEFAULT 0,
+                    sold_usdc_micros INTEGER DEFAULT 0,
+                    redeemed_usdc_micros INTEGER DEFAULT 0,
+                    redeem_count INTEGER DEFAULT 0,
+                    fee_paid_usdc_micros INTEGER DEFAULT 0,
+                    fee_unknown_fill_count INTEGER DEFAULT 0,
+                    first_timestamp INTEGER DEFAULT 0,
+                    last_timestamp INTEGER DEFAULT 0,
+                    latest_redeem_timestamp INTEGER DEFAULT 0,
+                    created_at TEXT DEFAULT (datetime('now')),
+                    updated_at TEXT DEFAULT (datetime('now')),
+                    PRIMARY KEY(proxy_wallet, position_key, hour_start)
+                ) WITHOUT ROWID
+            """)
+            cursor.execute("""
+                INSERT INTO leaderboard_user_activity_aggregates (
+                    proxy_wallet, position_key, hour_start, condition_id, asset, title, slug,
+                    event_slug, icon, outcome, outcome_index, trade_fill_count, buy_fill_count,
+                    sell_fill_count, buy_shares_micros, sell_shares_micros, redeem_shares_micros,
+                    invested_usdc_micros, sold_usdc_micros, redeemed_usdc_micros, redeem_count,
+                    fee_paid_usdc_micros, fee_unknown_fill_count, first_timestamp, last_timestamp,
+                    latest_redeem_timestamp, created_at, updated_at
+                ) SELECT proxy_wallet, position_key, -1, condition_id, asset, title, slug,
+                    event_slug, icon, outcome, outcome_index, trade_fill_count, buy_fill_count,
+                    sell_fill_count, buy_shares_micros, sell_shares_micros, redeem_shares_micros,
+                    invested_usdc_micros, sold_usdc_micros, redeemed_usdc_micros, redeem_count,
+                    fee_paid_usdc_micros, fee_unknown_fill_count, first_timestamp, last_timestamp,
+                    latest_redeem_timestamp, created_at, updated_at
+                FROM leaderboard_user_activity_aggregates_legacy
+            """)
+            cursor.execute("DROP TABLE leaderboard_user_activity_aggregates_legacy")
 
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_aggregate_wallet_time
-            ON leaderboard_user_activity_aggregates(proxy_wallet, last_timestamp DESC)
+            ON leaderboard_user_activity_aggregates(proxy_wallet, hour_start, last_timestamp DESC)
         """)
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_aggregate_match
             ON leaderboard_user_activity_aggregates(proxy_wallet, condition_id, outcome)
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_leaderboard_activity_aggregate_hour
+            ON leaderboard_user_activity_aggregates(proxy_wallet, hour_start, position_key)
         """)
 
         cursor.execute("""
@@ -2514,18 +2585,24 @@ class Database:
         conn: sqlite3.Connection,
         wallet: str,
         contribution: Dict[str, Any],
+        hour_start: int = _AGGREGATE_ALL_HISTORY_HOUR,
     ) -> None:
+        """upsert 指定 hour_start 的聚合行；hour_start=_AGGREGATE_ALL_HISTORY_HOUR(-1) 表示全历史累计行。
+
+        调用方对同一 contribution 分别写小时行（hour_start=该小时）与
+        全历史行（hour_start=0），两者在同一事务内原子完成。
+        """
         conn.execute("""
             INSERT INTO leaderboard_user_activity_aggregates (
-                proxy_wallet, position_key, condition_id, asset, title, slug,
+                proxy_wallet, position_key, hour_start, condition_id, asset, title, slug,
                 event_slug, icon, outcome, outcome_index, trade_fill_count,
                 buy_fill_count, sell_fill_count, buy_shares_micros,
                 sell_shares_micros, redeem_shares_micros, invested_usdc_micros,
                 sold_usdc_micros, redeemed_usdc_micros, redeem_count, fee_paid_usdc_micros,
                 fee_unknown_fill_count, first_timestamp, last_timestamp,
                 latest_redeem_timestamp
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(proxy_wallet, position_key) DO UPDATE SET
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(proxy_wallet, position_key, hour_start) DO UPDATE SET
                 condition_id = CASE WHEN excluded.condition_id != '' THEN excluded.condition_id ELSE condition_id END,
                 asset = CASE WHEN excluded.asset != '' THEN excluded.asset ELSE asset END,
                 title = CASE WHEN excluded.title != '' THEN excluded.title ELSE title END,
@@ -2555,7 +2632,8 @@ class Database:
                 latest_redeem_timestamp = MAX(latest_redeem_timestamp, excluded.latest_redeem_timestamp),
                 updated_at = datetime('now')
         """, (
-            wallet, contribution["position_key"], contribution["condition_id"],
+            wallet, contribution["position_key"], int(hour_start),
+            contribution["condition_id"],
             contribution["asset"], contribution["title"], contribution["slug"],
             contribution["event_slug"], contribution["icon"], contribution["outcome"],
             contribution["outcome_index"], contribution["trade_fill_count"],
@@ -2588,7 +2666,7 @@ class Database:
         wallet: str,
         records: List[Dict[str, Any]],
     ) -> Dict[str, int]:
-        grouped: Dict[str, Dict[str, Any]] = {}
+        grouped: Dict[tuple[str, int], Dict[str, Any]] = {}
         redeems: List[Dict[str, Any]] = []
         maker_count = maker_amount = taker_count = taker_amount = rebate_timestamp = 0
         changed_conditions = set()
@@ -2598,6 +2676,7 @@ class Database:
             timestamp = int(record.get("timestamp") or 0)
             if activity_type == "TRADE":
                 key = _activity_position_key(record)
+                hour = _activity_hour_bucket(timestamp)
                 item = self._activity_empty_contribution(record, key)
                 item["trade_fill_count"] = 1
                 side = str(record.get("side") or "").upper()
@@ -2618,9 +2697,10 @@ class Database:
                     item["fee_unknown_fill_count"] = 1
                 else:
                     item["fee_paid_usdc_micros"] = _activity_micros(fee_value)
-                current = grouped.get(key)
+                group_key = (key, hour)
+                current = grouped.get(group_key)
                 if current is None:
-                    grouped[key] = item
+                    grouped[group_key] = item
                 else:
                     self._merge_activity_contribution(current, item)
             elif activity_type == "REDEEM":
@@ -2634,7 +2714,9 @@ class Database:
                 taker_amount += _activity_micros(record.get("usdc_size"))
                 rebate_timestamp = max(rebate_timestamp, timestamp)
 
-        for contribution in grouped.values():
+        for (key, hour), contribution in grouped.items():
+            # 小时桶（ROI 区间数据源）+ 全历史行（旧消费方兼容），同一事务内双写。
+            self._upsert_activity_contribution(conn, wallet, contribution, hour_start=hour)
             self._upsert_activity_contribution(conn, wallet, contribution)
 
         unmatched_inserted = 0
@@ -2646,6 +2728,8 @@ class Database:
                 item["redeemed_usdc_micros"] = _activity_micros(record.get("usdc_size"))
                 item["redeem_count"] = 1
                 item["latest_redeem_timestamp"] = int(record.get("timestamp") or 0)
+                hour = _activity_hour_bucket(int(record.get("timestamp") or 0))
+                self._upsert_activity_contribution(conn, wallet, item, hour_start=hour)
                 self._upsert_activity_contribution(conn, wallet, item)
                 continue
             before = conn.total_changes
@@ -2712,6 +2796,8 @@ class Database:
             item["redeemed_usdc_micros"] = int(record.get("usdc_size_micros") or 0)
             item["redeem_count"] = 1
             item["latest_redeem_timestamp"] = int(record.get("timestamp") or 0)
+            hour = _activity_hour_bucket(int(record.get("timestamp") or 0))
+            self._upsert_activity_contribution(conn, wallet, item, hour_start=hour)
             self._upsert_activity_contribution(conn, wallet, item)
             conn.execute(
                 "DELETE FROM leaderboard_user_activity_unmatched_redeems "
@@ -3045,7 +3131,7 @@ class Database:
                     )
             stored_count = int(conn.execute(
                 "SELECT COUNT(*) AS cnt FROM leaderboard_user_activity_aggregates "
-                "WHERE proxy_wallet = ?",
+                "WHERE proxy_wallet = ? AND hour_start = -1",
                 (wallet,),
             ).fetchone()["cnt"])
             state_row = conn.execute(
@@ -3528,7 +3614,7 @@ class Database:
                                ELSE a.last_timestamp
                            END AS settled_timestamp
                     FROM leaderboard_user_activity_aggregates a
-                    WHERE a.proxy_wallet = ?
+                    WHERE a.proxy_wallet = ? AND a.hour_start = -1
                       AND (COALESCE(a.redeem_count, 0) > 0
                            OR COALESCE(a.sell_shares_micros, 0) > 0
                            OR EXISTS (
@@ -3815,7 +3901,7 @@ class Database:
 
             aggregate_records = int(conn.execute("""
                 SELECT
-                    (SELECT COUNT(*) FROM leaderboard_user_activity_aggregates) +
+                    (SELECT COUNT(*) FROM leaderboard_user_activity_aggregates WHERE hour_start = -1) +
                     (SELECT COUNT(*) FROM leaderboard_user_activity_rebates) +
                     (SELECT COUNT(*) FROM leaderboard_user_activity_unmatched_redeems)
             """).fetchone()[0] or 0)
@@ -4037,7 +4123,8 @@ class Database:
         wallet = str(proxy_wallet or "").strip().lower()
         sql = (
             "SELECT * FROM leaderboard_user_activity_aggregates "
-            "WHERE proxy_wallet = ? ORDER BY last_timestamp DESC, position_key ASC"
+            "WHERE proxy_wallet = ? AND hour_start = -1 "
+            "ORDER BY last_timestamp DESC, position_key ASC"
         )
         params: List[Any] = [wallet]
         if limit is not None:
@@ -4083,6 +4170,275 @@ class Database:
         finally:
             conn.close()
 
+    def ensure_aggregates_hourly_backfill(self, proxy_wallet: str) -> bool:
+        """惰性回填：钱包小时桶缺失时，从明细表现算该钱包全量小时桶并写回。
+
+        - 只写 hour_start>0 的小时桶行，不触碰全历史行（hour_start=0）、明细、
+          seen_keys、unmatched_redeems、rebates 等旁路表。
+        - 明细不存在（aggregate_only 库）或无数据时返回 False，由调用方回退。
+        """
+        wallet = str(proxy_wallet or "").strip().lower()
+        conn = self._get_conn()
+        try:
+            existing = int(conn.execute(
+                "SELECT COUNT(*) FROM leaderboard_user_activity_aggregates "
+                "WHERE proxy_wallet = ? AND hour_start >= 0",
+                (wallet,),
+            ).fetchone()[0] or 0)
+            if existing > 0:
+                return False
+            rows = conn.execute(
+                "SELECT * FROM leaderboard_user_activity "
+                "WHERE proxy_wallet = ? ORDER BY timestamp ASC",
+                (wallet,),
+            ).fetchall()
+            if not rows:
+                return False
+            grouped: Dict[tuple[str, int], Dict[str, Any]] = {}
+            redeems: List[Dict[str, Any]] = []
+            for raw in rows:
+                record = dict(raw)
+                atype = str(record.get("activity_type") or "").upper()
+                timestamp = int(record.get("timestamp") or 0)
+                if atype == "TRADE":
+                    key = _activity_position_key(record)
+                    hour = _activity_hour_bucket(timestamp)
+                    item = self._activity_empty_contribution(record, key)
+                    item["trade_fill_count"] = 1
+                    side = str(record.get("side") or "").upper()
+                    if side == "BUY":
+                        item["buy_fill_count"] = 1
+                        item["buy_shares_micros"] = _activity_micros(record.get("size"))
+                        item["invested_usdc_micros"] = _activity_micros(record.get("usdc_size"))
+                    elif side == "SELL":
+                        item["sell_fill_count"] = 1
+                        item["sell_shares_micros"] = _activity_micros(record.get("size"))
+                        item["sold_usdc_micros"] = _activity_micros(record.get("usdc_size"))
+                    fee_value = self._activity_first_nonempty(
+                        record, "fee", "feeAmount", "fee_amount", "feePaid", "fee_paid"
+                    )
+                    if fee_value == "":
+                        item["fee_unknown_fill_count"] = 1
+                    else:
+                        item["fee_paid_usdc_micros"] = _activity_micros(fee_value)
+                    group_key = (key, hour)
+                    current = grouped.get(group_key)
+                    if current is None:
+                        grouped[group_key] = item
+                    else:
+                        self._merge_activity_contribution(current, item)
+                elif atype == "REDEEM":
+                    redeems.append(record)
+            for (key, hour), contribution in grouped.items():
+                self._upsert_activity_contribution(conn, wallet, contribution, hour_start=hour)
+            for record in redeems:
+                target_key = self._find_activity_redeem_target(conn, wallet, record)
+                if not target_key:
+                    continue  # 无 BUY 匹配的 REDEEM 维持 unmatched 现状，不回填
+                item = self._activity_empty_contribution(record, target_key)
+                item["redeem_shares_micros"] = _activity_micros(record.get("size"))
+                item["redeemed_usdc_micros"] = _activity_micros(record.get("usdc_size"))
+                item["redeem_count"] = 1
+                item["latest_redeem_timestamp"] = int(record.get("timestamp") or 0)
+                hour = _activity_hour_bucket(int(record.get("timestamp") or 0))
+                self._upsert_activity_contribution(conn, wallet, item, hour_start=hour)
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _range_full_hour_bounds(
+        window_start: int, window_end: int
+    ) -> tuple[List[int], set[int]]:
+        """返回 (完整小时起点列表, 边界小时集合)。
+
+        完整小时 = 完全落在窗口内的整点小时；边界小时 = 首尾所在小时（窗口非整点
+        边界时需用明细精确切分）。
+        """
+        first_full = math.ceil(window_start / 3600) * 3600
+        last_full = math.floor(window_end / 3600) * 3600
+        full_hours: List[int] = list(range(first_full, last_full, 3600))
+        border: set[int] = set()
+        s_hour = (window_start // 3600) * 3600
+        e_hour = (window_end // 3600) * 3600
+        if s_hour not in full_hours:
+            border.add(s_hour)
+        if e_hour not in full_hours:
+            border.add(e_hour)
+        return full_hours, border
+
+    def list_aggregated_activity_for_range(
+        self,
+        proxy_wallet: str,
+        settle_start: int,
+        settle_end: int,
+        buy_start: int,
+        buy_end: int,
+    ) -> Dict[str, Any]:
+        """区间 ROI 方向级汇总（聚合表为主、明细辅助边界）。
+
+        - 完整小时桶：从 leaderboard_user_activity_aggregates（hour_start>0）SUM
+        - 首尾边界小时：从 leaderboard_user_activity 明细精确切分（分钟级窗口不失真）
+        - REDEEM 缺 outcome_index 时按 (condition, outcome) 文本映射归组
+          （与 calc_roi_by_time_range 预扫描一致，防止兜底路径混淆）
+
+        返回 {position_key: {"settle_size_micros","settle_usdc_micros",
+                             "buy_size_micros","buy_usdc_micros",
+                             "outcome","outcome_index"}}
+        """
+        wallet = str(proxy_wallet or "").strip().lower()
+        settle_start = int(settle_start or 0)
+        settle_end = int(settle_end or 0)
+        buy_start = int(buy_start or 0)
+        buy_end = int(buy_end or 0)
+        result: Dict[str, Dict[str, Any]] = {}
+        settlement_count = 0
+        conn = self._get_conn()
+        try:
+            settle_full, settle_border = self._range_full_hour_bounds(settle_start, settle_end)
+            buy_full, buy_border = self._range_full_hour_bounds(buy_start, buy_end)
+
+            # 1) 完整小时桶 → 聚合表
+            def _sum_buckets(hours: List[int], for_settle: bool) -> None:
+                nonlocal settlement_count
+                if not hours:
+                    return
+                rows = conn.execute(f"""
+                    SELECT position_key, condition_id, outcome, outcome_index,
+                           SUM(buy_shares_micros) AS buy_shares,
+                           SUM(invested_usdc_micros) AS invested,
+                           SUM(sell_shares_micros) AS sell_shares,
+                           SUM(sold_usdc_micros) AS sold,
+                           SUM(redeem_shares_micros) AS redeem_shares,
+                           SUM(redeemed_usdc_micros) AS redeemed,
+                           SUM(sell_fill_count) AS sell_fills,
+                           SUM(redeem_count) AS redeem_fills
+                    FROM leaderboard_user_activity_aggregates
+                    WHERE proxy_wallet = ? AND hour_start IN (
+                        {','.join('?' for _ in hours)}
+                    ) GROUP BY position_key, condition_id, outcome, outcome_index
+                """, [wallet, *hours]).fetchall()
+                for row in rows:
+                    key = str(row["position_key"] or "")
+                    entry = result.setdefault(key, {
+                        "settle_size_micros": 0, "settle_usdc_micros": 0,
+                        "buy_size_micros": 0, "buy_usdc_micros": 0,
+                        "window_buy_usdc_micros": 0,
+                        "outcome": str(row["outcome"] or ""),
+                        "outcome_index": row["outcome_index"],
+                        "condition_id": str(row["condition_id"] or ""),
+                    })
+                    if for_settle:
+                        entry["settle_size_micros"] += int(row["sell_shares"] or 0) + int(row["redeem_shares"] or 0)
+                        entry["settle_usdc_micros"] += int(row["sold"] or 0) + int(row["redeemed"] or 0)
+                        # 结算完整小时内全部落在窗口内，BUY 即窗口内买入
+                        entry["window_buy_usdc_micros"] += int(row["invested"] or 0)
+                        settlement_count += int(row["sell_fills"] or 0) + int(row["redeem_fills"] or 0)
+                    else:
+                        entry["buy_size_micros"] += int(row["buy_shares"] or 0)
+                        entry["buy_usdc_micros"] += int(row["invested"] or 0)
+
+            _sum_buckets(settle_full, for_settle=True)
+            _sum_buckets(buy_full, for_settle=False)
+
+            # 2) 边界小时 → 明细精确切分
+            border_hours = (settle_border | buy_border) - set(settle_full) - set(buy_full)
+            if border_hours:
+                min_hour = min(border_hours)
+                max_hour = max(border_hours)
+                detail_rows = conn.execute(
+                    "SELECT condition_id, outcome_index, outcome, activity_type, "
+                    "side, size, usdc_size, timestamp "
+                    "FROM leaderboard_user_activity "
+                    "WHERE proxy_wallet = ? AND timestamp >= ? AND timestamp <= ?",
+                    (wallet, min_hour, max_hour + 3599),
+                ).fetchall()
+                # 文本映射：从买入记录建立 (condition, outcome) -> index
+                text_to_index: Dict[tuple[str, str], int] = {}
+                for raw in detail_rows:
+                    rec = dict(raw)
+                    cid = str(rec.get("condition_id") or "")
+                    otext = str(rec.get("outcome") or "").strip()
+                    oidx = rec.get("outcome_index")
+                    if oidx is None:
+                        oidx = rec.get("outcomeIndex")
+                    if cid and otext and oidx is not None:
+                        text_to_index.setdefault((cid, otext), int(oidx))
+                for raw in detail_rows:
+                    rec = dict(raw)
+                    ts = int(rec.get("timestamp") or 0)
+                    atype = str(rec.get("activity_type") or "").upper()
+                    side = str(rec.get("side") or "").upper()
+                    rec_hour = (ts // 3600) * 3600
+                    cid = str(rec.get("condition_id") or "")
+                    oidx = rec.get("outcome_index")
+                    if oidx is None:
+                        oidx = rec.get("outcomeIndex")
+                    otext = str(rec.get("outcome") or "").strip()
+                    is_income = (atype == "REDEEM" or side == "SELL") and (settle_start <= ts <= settle_end)
+                    is_buy = (side == "BUY") and (buy_start <= ts <= buy_end)
+                    if not (is_income or is_buy):
+                        continue
+                    # 防双计：小时对某窗口是"完整小时"时，该窗口的数据已由聚合桶 SUM，
+                    # 明细只切分属于"各自窗口边界小时"的记录（两窗口边界可不同）。
+                    if is_income and rec_hour not in settle_border:
+                        continue
+                    if is_buy and rec_hour not in buy_border:
+                        continue
+                    key = f"{cid}|outcome:{'' if oidx is None else oidx}"
+                    if is_income and oidx is None and otext:
+                        mapped = text_to_index.get((cid, otext))
+                        if mapped is not None:
+                            oidx = mapped
+                            key = f"{cid}|outcome:{oidx}"
+                    entry = result.setdefault(key, {
+                        "settle_size_micros": 0, "settle_usdc_micros": 0,
+                        "buy_size_micros": 0, "buy_usdc_micros": 0,
+                        "window_buy_usdc_micros": 0,
+                        "outcome": otext, "outcome_index": oidx,
+                        "condition_id": cid,
+                    })
+                    size = _activity_micros(rec.get("size"))
+                    usdc = _activity_micros(rec.get("usdc_size"))
+                    if is_income:
+                        entry["settle_size_micros"] += size
+                        entry["settle_usdc_micros"] += usdc
+                        settlement_count += 1
+                    if is_buy:
+                        entry["buy_size_micros"] += size
+                        entry["buy_usdc_micros"] += usdc
+                        if settle_start <= ts <= settle_end:
+                            entry["window_buy_usdc_micros"] += usdc
+
+            # 3) 统一文本映射：position_key 缺 outcome_index 的结算归并到正确方向
+            #    （聚合桶中 REDEEM 缺 index 时 _activity_position_key 生成空 index）
+            mapping: Dict[tuple[str, str], str] = {}
+            for key, entry in result.items():
+                cid = str(entry.get("condition_id") or "")
+                otext = str(entry.get("outcome") or "")
+                oidx = entry.get("outcome_index")
+                if cid and otext and oidx is not None:
+                    mapping.setdefault((cid, otext), key)
+            for key in list(result.keys()):
+                entry = result[key]
+                if entry.get("outcome_index") is not None:
+                    continue
+                otext = str(entry.get("outcome") or "").strip()
+                if not otext:
+                    continue
+                mapped = mapping.get((str(entry.get("condition_id") or ""), otext))
+                if mapped and mapped != key:
+                    target = result[mapped]
+                    target["settle_size_micros"] += entry["settle_size_micros"]
+                    target["settle_usdc_micros"] += entry["settle_usdc_micros"]
+                    target["window_buy_usdc_micros"] += entry["window_buy_usdc_micros"]
+                    del result[key]
+
+            return {"positions": result, "settlement_count": settlement_count}
+        finally:
+            conn.close()
+
     def get_leaderboard_user_activity_aggregate_bundle(
         self,
         proxy_wallet: str,
@@ -4106,7 +4462,7 @@ class Database:
                 "COALESCE(SUM(invested_usdc_micros), 0) AS invested, "
                 "COALESCE(SUM(sold_usdc_micros + redeemed_usdc_micros), 0) AS returned, "
                 "COALESCE(SUM(sold_usdc_micros + redeemed_usdc_micros - invested_usdc_micros), 0) AS net_cash_pnl "
-                "FROM leaderboard_user_activity_aggregates WHERE proxy_wallet = ?",
+                "FROM leaderboard_user_activity_aggregates WHERE proxy_wallet = ? AND hour_start = -1",
                 (wallet,),
             ).fetchone()
             aggregate_count = int(aggregate_totals_row["cnt"] or 0)
@@ -4191,7 +4547,7 @@ class Database:
                        SUM(invested_usdc_micros) AS invested,
                        SUM(sold_usdc_micros) AS sold,
                        SUM(redeemed_usdc_micros) AS redeemed
-                FROM leaderboard_user_activity_aggregates {where}
+                FROM leaderboard_user_activity_aggregates {"WHERE hour_start = -1" + (" AND proxy_wallet = ?" if wallet else "")}
             """, params).fetchone()
             unmatched = conn.execute(
                 f"SELECT SUM(usdc_size_micros) AS redeemed FROM "
