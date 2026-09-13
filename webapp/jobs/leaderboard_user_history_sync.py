@@ -22,6 +22,9 @@ CLOSED_POSITION_PAGE_SIZE = 50
 CLOSED_POSITION_OFFSET_CAP = 100000
 ACTIVITY_WINDOW_SECONDS = 30 * 24 * 60 * 60
 INCREMENTAL_OVERLAP_SECONDS = 24 * 60 * 60
+# 显式窗口（用户诊断）拉取时，若本地最新活动早于用户起点，
+# 拉取起点向前补 1 天，避免本地最新与用户起点之间的边界数据丢失。
+ACTIVITY_FETCH_LOOKBACK_SECONDS = 24 * 60 * 60
 REQUEST_TIMEOUT_SECONDS = 30
 HISTORY_SYNC_WORKERS = 10
 _WORKER_LOCAL = threading.local()
@@ -288,7 +291,8 @@ def fetch_recent_activity(
     """获取最近活动；首次按月倒推，增量时仅读取带重叠的时间窗口。
 
     显式传入 start_timestamp / end_timestamp（诊断按前端日期回拉）时，
-    直接以该闭区间作为 Polymarket 请求窗口，上界不超出 now_timestamp。
+    以调用方传入的闭区间作为 Polymarket 请求窗口（调用方会按本地最新
+    数据把起点向前补 1 天），上界不超出 now_timestamp。
     """
     target = max(1, int(max_records)) + 1
     now_timestamp = int(time.time()) if now_timestamp is None else int(now_timestamp)
@@ -473,13 +477,24 @@ def _sync_wallet_locked(
                 1,
                 min(sync_cursors) - INCREMENTAL_OVERLAP_SECONDS,
             )
+        # 显式窗口（用户诊断）时：若本地最新活动早于用户起点，拉取起点
+        # 向前补 1 天，避免用户起点与本地最新之间的边界数据丢失；
+        # 本地为空或已覆盖用户起点时不扩展。
+        effective_activity_start = activity_start_timestamp
+        if activity_start_timestamp > 0:
+            local_latest = int(activity_state.get("latest_activity_timestamp") or 0)
+            if local_latest > 0 and local_latest < activity_start_timestamp:
+                effective_activity_start = max(
+                    1,
+                    local_latest - ACTIVITY_FETCH_LOOKBACK_SECONDS,
+                )
         activity_rows, activity_limited = fetch_recent_activity(
             api,
             wallet,
             activity_limit,
             now_timestamp=now_timestamp,
             earliest_timestamp=earliest_timestamp,
-            start_timestamp=activity_start_timestamp,
+            start_timestamp=effective_activity_start,
             end_timestamp=activity_end_timestamp,
         )
         activity_records = _dedupe_records([normalize_activity(row) for row in activity_rows])

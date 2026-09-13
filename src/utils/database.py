@@ -3242,21 +3242,29 @@ class Database:
     def list_leaderboard_user_activity_history(
         self,
         proxy_wallet: str,
+        *,
+        min_timestamp: Optional[int] = None,
     ) -> List[Dict[str, Any]]:
-        """按时间正序读取钱包的原始 Activity，供完整 FIFO 重放使用。"""
+        """按时间正序读取钱包的原始 Activity，供完整 FIFO 重放使用。
+
+        min_timestamp 非空时只返回该时间戳及之后的记录，用于限定
+        区间 ROI 的向前匹配窗口（默认向前 10 天）。
+        """
         wallet = str(proxy_wallet or "").strip().lower()
         conn = self._get_conn()
         try:
-            rows = conn.execute(
-                """
+            sql = """
                 SELECT activity_type, side, condition_id, outcome_index, asset,
                        size, usdc_size, timestamp, id
                 FROM leaderboard_user_activity
                 WHERE proxy_wallet = ?
-                ORDER BY timestamp ASC, id ASC
-                """,
-                (wallet,),
-            ).fetchall()
+            """
+            params: List[Any] = [wallet]
+            if min_timestamp is not None:
+                sql += " AND timestamp >= ?"
+                params.append(max(0, int(min_timestamp)))
+            sql += " ORDER BY timestamp ASC, id ASC"
+            rows = conn.execute(sql, params).fetchall()
             return [dict(row) for row in rows]
         finally:
             conn.close()

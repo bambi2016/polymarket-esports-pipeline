@@ -71,6 +71,11 @@ _PERIOD_HOURS = {
     "month": 720,
 }
 
+# 区间 ROI 向前匹配窗口：最多向前 10 天消耗窗口前买入批次；
+# 仍匹配不到时按每股 0.5 USDC 兜底成本（二元市场中间价，趋近真实成本）。
+MATCH_LOOKBACK_SECONDS = 10 * 86400
+FALLBACK_BUY_PRICE_USDC = 0.5
+
 
 def normalize_recent_trades_roi_n(value: Any) -> int:
     """校验最近 N 单配置，统一限制为 1-700 的整数。"""
@@ -311,7 +316,12 @@ def calculate_wallet_activity_roi_range(
     as_of_timestamp: Optional[int] = None,
     save_snapshot: bool = True,
 ) -> Dict[str, Any]:
-    """按统一 FIFO 口径计算自定义时间区间，并返回区间仓位统计。"""
+    """按统一 FIFO 口径计算自定义时间区间，并返回区间仓位统计。
+
+    向前匹配口径：只允许消耗区间起点前 10 天（MATCH_LOOKBACK_SECONDS）内
+    的买入批次；仍匹配不到的结算部分按每股 0.5 USDC 兜底成本计入，
+    使缺少历史时的 ROI 更趋近真实价格。
+    """
     wallet = str(proxy_wallet or "").strip().lower()
     start = int(start_timestamp)
     end = int(end_timestamp)
@@ -321,7 +331,10 @@ def calculate_wallet_activity_roi_range(
     if start <= 0 or end <= 0 or end < start:
         raise ValueError("开始时间和结束时间无效")
 
-    rows = db.list_leaderboard_user_activity_history(wallet)
+    rows = db.list_leaderboard_user_activity_history(
+        wallet,
+        min_timestamp=max(1, start - MATCH_LOOKBACK_SECONDS),
+    )
     lots: dict[tuple[str, str], list[list[int]]] = {}
     interval_buy = 0
     interval_returned = 0
@@ -379,7 +392,14 @@ def calculate_wallet_activity_roi_range(
             else:
                 position_lots[0] = [lot_shares, lot_cost]
         if remaining > 0:
-            warnings.append(f"{activity_type} {key[0]}:{key[1]} unmatched_size={remaining / 1_000_000:g}")
+            # 向前 10 天内仍匹配不到买入批次：按每股 0.5 USDC 兜底成本，
+            # 避免把未匹配结算的成本按 0 计算导致 ROI 虚高。
+            fallback_cost = remaining * FALLBACK_BUY_PRICE_USDC
+            matched_cost += fallback_cost
+            warnings.append(
+                f"{activity_type} {key[0]}:{key[1]} unmatched_size={remaining / 1_000_000:g} "
+                f"fallback_cost={fallback_cost / 1_000_000:g} USDC @0.5/share"
+            )
         if start <= timestamp <= end:
             interval_returned += proceeds
             interval_profit += proceeds - matched_cost
@@ -418,7 +438,7 @@ def calculate_wallet_activity_roi_range(
         "warnings": warnings[-100:],
         "complete": complete,
         "calculable": interval_buy > 0,
-        "position_definition": "总汇总仓位为区间内每次 Activity 后未平仓 BUY 成本样本之和，平均仓位按 Activity 样本计算；持仓数量为结束时间截面的未平仓市场/结果组合数",
+        "position_definition": "总汇总仓位为区间内每次 Activity 后未平仓 BUY 成本样本之和，平均仓位按 Activity 样本计算；持仓数量为结束时间截面的未平仓市场/结果组合数；成本匹配最多向前消耗 10 天内买入批次，仍匹配不到时按每股 0.5 USDC 兜底",
     }
     if save_snapshot:
         save_wallet_roi_snapshot(db, {
@@ -447,7 +467,8 @@ def sync_and_calculate_wallet_activity_rois(
     """同步一个钱包后计算并保存 ROI；同钱包锁由同步任务统一管理。
 
     activity_start_timestamp / activity_end_timestamp 非空时，
-    增量同步按该闭区间向 Polymarket 拉取 Activity（诊断回拉历史用）。
+    增量同步按该闭区间向 Polymarket 拉取 Activity（诊断回拉历史用，
+    起点会按本地最新数据向前补 1 天，避免边界数据丢失）。
     """
     from webapp.jobs.leaderboard_user_history_sync import PolymarketHistoryApi, _sync_wallet
 
