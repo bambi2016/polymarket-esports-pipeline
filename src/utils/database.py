@@ -5,6 +5,9 @@ from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 from pathlib import Path
+
+from numpy.ma.core import size
+
 from .config import config as cfg
 
 
@@ -37,6 +40,7 @@ def _activity_position_key(record: Dict[str, Any]) -> str:
     # Match the reference algorithm exactly. Missing outcomeIndex is represented
     # by an empty component; asset must not change the position identity.
     return f"{condition_id}|outcome:{'' if outcome_index is None else outcome_index}"
+
 
 
 class Database:
@@ -3254,8 +3258,8 @@ class Database:
         conn = self._get_conn()
         try:
             sql = """
-                SELECT activity_type, side, condition_id, outcome_index, asset,
-                       size, usdc_size, timestamp, id
+                SELECT activity_type, side, condition_id, outcome_index, outcome,
+                       asset, size, usdc_size, timestamp, id
                 FROM leaderboard_user_activity
                 WHERE proxy_wallet = ?
             """

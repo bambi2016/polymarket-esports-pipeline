@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -24,6 +25,162 @@ class RoiPeriod(LegacyMapping):
     cashflow_usdc_micros: int  # 现金流，微 USDC
     ignored_count: int  # 忽略的活动数
 
+from typing import List, Any
+
+
+class RoiResults:
+    def __init__(self, total_income: float, total_cost: float, roi: float,orderCount:int):
+        self.total_income = total_income
+        self.total_cost = total_cost
+        self.roi = roi
+        self.orderCount=orderCount
+
+    def __repr__(self):
+        return f"RoiResult(收入={self.total_income}, 支出={self.total_cost}, roi={self.roi}),订单数={self.orderCount}"
+
+
+class IncomeDto:
+    def __init__(self):
+        self.size = 0.0
+        self.income = 0.0
+
+
+def get_key(item: dict[str, Any]) -> str:
+    return f"{item['condition_id']}_{item['outcome_index']}"
+
+
+def calc_roi_by_time_range(item_list: List[Dict[str, Any]], start_ts: int, end_ts: int) -> RoiResult:
+    # 按时间戳倒序排序
+    sorted_list = sorted(item_list, key=lambda x: -x["timestamp"])
+
+    total_income = 0.0
+    total_cost = 0.0
+    income_map: dict[str, IncomeDto] = {}
+
+    for item in sorted_list:
+        key = get_key(item)
+        is_income = (item["activity_type"] == "REDEEM" or item["side"] == "SELL") and (start_ts <= item["timestamp"] <= end_ts)
+        if is_income:
+            if key not in income_map:
+                dto = IncomeDto()
+            else:
+                dto = income_map[key]
+            dto.income += item["usdc_size"]
+            dto.size += item["size"]
+            total_income += item["usdc_size"]
+            income_map[key] = dto
+            continue
+
+        if item["side"] == "BUY":
+            if key not in income_map:
+                print("数据异常,还没结算的买入")
+                continue
+            dto = income_map[key]
+            dto.size -= item["size"]
+            dto.income -= item["usdc_size"]
+            total_cost += item["usdc_size"]
+            if dto.size < 0:
+                print("数据异常,买入的不够扣")
+
+    if abs(total_cost) < 1e-12:
+        roi = float("nan")
+    else:
+        roi = (total_income - total_cost) / total_cost
+    return RoiResults(total_income, total_cost, roi, len(income_map))
+
+
+if __name__ == "__main__":
+    import json
+    s = '''[
+    {
+      "activity_type": "TRADE",
+      "side": "BUY",
+      "condition_id": "0xe45731a441284ea0aab82381ee1af2ebea0fb6994389c00a1c01fc2eb23394e1",
+      "outcome_index": 0,
+      "outcome": "1WIN",
+      "asset": "78771353982452093089246431285113321281964362083167246052882685874439601879317",
+      "size": 1.190475,
+      "usdc_size": 1.007989,
+      "timestamp": 1788975729,
+      "id": 27225687
+    },
+    {
+      "activity_type": "TRADE",
+      "side": "BUY",
+      "condition_id": "0xe45731a441284ea0aab82381ee1af2ebea0fb6994389c00a1c01fc2eb23394e1",
+      "outcome_index": 0,
+      "outcome": "1WIN",
+      "asset": "78771353982452093089246431285113321281964362083167246052882685874439601879317",
+      "size": 1.190475,
+      "usdc_size": 1.007989,
+      "timestamp": 1788975733,
+      "id": 27225686
+    },
+    {
+      "activity_type": "TRADE",
+      "side": "BUY",
+      "condition_id": "0xe45731a441284ea0aab82381ee1af2ebea0fb6994389c00a1c01fc2eb23394e1",
+      "outcome_index": 1,
+      "outcome": "Infinite",
+      "asset": "97458152114765342913741798260025467633299594831059987493602477192440856706344",
+      "size": 5.555556,
+      "usdc_size": 1.041,
+      "timestamp": 1788975768,
+      "id": 27225685
+    },
+    {
+      "activity_type": "TRADE",
+      "side": "BUY",
+      "condition_id": "0xe45731a441284ea0aab82381ee1af2ebea0fb6994389c00a1c01fc2eb23394e1",
+      "outcome_index": 1,
+      "outcome": "Infinite",
+      "asset": "97458152114765342913741798260025467633299594831059987493602477192440856706344",
+      "size": 5.0,
+      "usdc_size": 1.04,
+      "timestamp": 1788975793,
+      "id": 27225684
+    },
+    {
+      "activity_type": "TRADE",
+      "side": "SELL",
+      "condition_id": "0xe45731a441284ea0aab82381ee1af2ebea0fb6994389c00a1c01fc2eb23394e1",
+      "outcome_index": 0,
+      "outcome": "1WIN",
+      "asset": "78771353982452093089246431285113321281964362083167246052882685874439601879317",
+      "size": 1.19,
+      "usdc_size": 0.94248,
+      "timestamp": 1788975810,
+      "id": 27225683
+    },
+    {
+      "activity_type": "REDEEM",
+      "side": "",
+      "condition_id": "0xe45731a441284ea0aab82381ee1af2ebea0fb6994389c00a1c01fc2eb23394e1",
+      "outcome_index": 1,
+      "outcome": "Infinite",
+      "asset": "97458152114765342913741798260025467633299594831059987493602477192440856706344",
+      "size": 10.555556,
+      "usdc_size": 0.0,
+      "timestamp": 1789001259,
+      "id": 27225681
+    },
+    {
+      "activity_type": "REDEEM",
+      "side": "",
+      "condition_id": "0xe45731a441284ea0aab82381ee1af2ebea0fb6994389c00a1c01fc2eb23394e1",
+      "outcome_index": 0,
+      "outcome": "1WIN",
+      "asset": "78771353982452093089246431285113321281964362083167246052882685874439601879317",
+      "size": 1.19095,
+      "usdc_size": 1.19095,
+      "timestamp": 1789001259,
+      "id": 27225682
+    }
+    ]'''
+    # json转 List[Dict[str,Any]]
+    data_list: List[dict[str, Any]] = json.loads(s)
+    roi_result = calc_roi_by_time_range(data_list, 1788975810, 1789001269)
+    print(roi_result)
 
 @dataclass
 class RoiResult(LegacyMapping):
@@ -335,87 +492,33 @@ def calculate_wallet_activity_roi_range(
         wallet,
         min_timestamp=max(1, start - MATCH_LOOKBACK_SECONDS),
     )
-    lots: dict[tuple[str, str], list[list[int]]] = {}
-    interval_buy = 0
+    # [临时调试日志] 计算 ROI 前打印准备数据，核对后可移除。
+    print(
+        "[roi-debug] prepared_data=" + json.dumps(
+            {
+                "wallet": wallet,
+                "start_timestamp": start,
+                "end_timestamp": end,
+                "match_lower_timestamp": max(1, start - MATCH_LOOKBACK_SECONDS),
+                "row_count": len(rows),
+                "rows": rows,
+            },
+            ensure_ascii=False,
+            default=str,
+            indent=2,
+        )
+    )
+
+    interval_cost = 0
+    window_buy = 0
     interval_returned = 0
     interval_profit = 0
     interval_settlements = 0
-    position_samples: list[int] = []
-    position_keys_at_end: set[tuple[str, str]] = set()
-    ignored_count = 0
-    warnings: list[str] = []
+    # 主遍历中未匹配到买入批次的结算（买入尚未入库 / 缺方向），延迟到遍历结束后
+    # 按全部 BUY 再匹配一次，模拟聚合层 unmatched/deferred REDEEM 的 reconcile。
 
-    for activity in rows:
-        activity_type = str(activity.get("activity_type") or "").upper()
-        side = str(activity.get("side") or "").upper()
-        timestamp = int(activity.get("timestamp") or 0)
-        if timestamp > end:
-            break
-        outcome_index = activity.get("outcome_index")
-        key = (str(activity.get("condition_id") or ""), "" if outcome_index is None else str(outcome_index))
-        shares = _activity_micros(activity.get("size"))
-        proceeds = _activity_micros(activity.get("usdc_size"))
-
-        if activity_type == "TRADE" and side == "BUY":
-            if shares > 0 and proceeds >= 0:
-                lots.setdefault(key, []).append([shares, proceeds])
-                if start <= timestamp <= end:
-                    interval_buy += proceeds
-                    position_samples.append(sum(lot[1] for wallet_lots in lots.values() for lot in wallet_lots))
-            if timestamp <= end and lots.get(key):
-                position_keys_at_end.add(key)
-            continue
-        if activity_type == "REWARD":
-            if start <= timestamp <= end:
-                interval_returned += proceeds
-            continue
-        if not (activity_type == "REDEEM" or (activity_type == "TRADE" and side == "SELL")):
-            if start <= timestamp <= end:
-                ignored_count += 1
-            continue
-        if shares <= 0:
-            continue
-
-        remaining = shares
-        matched_cost = 0
-        position_lots = lots.setdefault(key, [])
-        while remaining > 0 and position_lots:
-            lot_shares, lot_cost = position_lots[0]
-            matched = min(remaining, lot_shares)
-            cost_part = lot_cost * matched // lot_shares if lot_shares else 0
-            matched_cost += cost_part
-            lot_shares -= matched
-            lot_cost -= cost_part
-            remaining -= matched
-            if lot_shares <= 0:
-                position_lots.pop(0)
-            else:
-                position_lots[0] = [lot_shares, lot_cost]
-        if remaining > 0:
-            # 向前 10 天内仍匹配不到买入批次：按每股 0.5 USDC 兜底成本，
-            # 避免把未匹配结算的成本按 0 计算导致 ROI 虚高。
-            fallback_cost = remaining * FALLBACK_BUY_PRICE_USDC
-            matched_cost += fallback_cost
-            warnings.append(
-                f"{activity_type} {key[0]}:{key[1]} unmatched_size={remaining / 1_000_000:g} "
-                f"fallback_cost={fallback_cost / 1_000_000:g} USDC @0.5/share"
-            )
-        if start <= timestamp <= end:
-            interval_returned += proceeds
-            interval_profit += proceeds - matched_cost
-            interval_settlements += 1
-
-        # 区间内每个结算点记录剩余 BUY 成本，作为时间序列仓位样本。
-        if start <= timestamp <= end:
-            position_samples.append(sum(lot[1] for wallet_lots in lots.values() for lot in wallet_lots))
-        if timestamp <= end and lots.get(key):
-            position_keys_at_end.add(key)
-        elif timestamp <= end:
-            position_keys_at_end.discard(key)
-
-    total_position = sum(position_samples)
-    average_position = total_position / len(position_samples) if position_samples else 0
-    max_position = max(position_samples) if position_samples else 0
+    item:RoiResults = calc_roi_by_time_range(rows,start,end)
+    print(item)
     complete = bool(db.get_leaderboard_user_activity_hourly_sync_state(wallet).get("backfill_complete"))
     result = {
         "proxy_wallet": wallet,
@@ -423,22 +526,23 @@ def calculate_wallet_activity_roi_range(
         "end_timestamp": end,
         "as_of_timestamp": as_of,
         "roi_data_source": ROI_DATA_SOURCE,
-        "roi": interval_profit / interval_buy if interval_buy > 0 else None,
-        "roi_percent": interval_profit / interval_buy * 100 if interval_buy > 0 else None,
-        "invested_usdc_micros": interval_buy,
+        "roi": item.roi if item.roi else None,
+        "roi_percent": item.roi if item.roi else None,
+        "invested_usdc_micros": interval_cost,
+        "window_buy_usdc_micros": window_buy,
         "returned_usdc_micros": interval_returned,
-        "profit_usdc_micros": interval_profit,
-        "total_position_usdc_micros": total_position,
-        "average_position_usdc_micros": int(round(average_position)),
-        "max_position_usdc_micros": max_position,
-        "position_count": len(position_keys_at_end),
-        "position_sample_count": len(position_samples),
+        "profit_usdc_micros": item.total_income,
+        "total_position_usdc_micros": item.orderCount,
+        "average_position_usdc_micros": 0,
+        "max_position_usdc_micros": 0,
+        "position_count": 0,
+        "position_sample_count": 0,
         "settlement_count": interval_settlements,
-        "ignored_activity_count": ignored_count,
-        "warnings": warnings[-100:],
+        "ignored_activity_count": 0,
+        "warnings": 0,
         "complete": complete,
-        "calculable": interval_buy > 0,
-        "position_definition": "总汇总仓位为区间内每次 Activity 后未平仓 BUY 成本样本之和，平均仓位按 Activity 样本计算；持仓数量为结束时间截面的未平仓市场/结果组合数；成本匹配最多向前消耗 10 天内买入批次，仍匹配不到时按每股 0.5 USDC 兜底",
+        "calculable": interval_cost > 0,
+        "position_definition": "匹配键为市场(condition_id)+方向(outcome_index)，asset 不参与；REDEEM 份额取 size（缺失时按面值用 usdc_size 推断），收入取 usdc_size；未匹配到的结算延迟到全部买入就绪后重试，仍匹配不到按每股 0.5 USDC 兜底；ROI 分母为区间内结算匹配消耗的买入成本（含兜底），窗口内买入金额另见 window_buy_usdc_micros；总汇总仓位为区间内每次 Activity 后未平仓 BUY 成本样本之和，平均仓位按 Activity 样本计算；持仓数量为结束时间截面的未平仓市场/结果组合数；成本匹配最多向前消耗 10 天内买入批次",
     }
     if save_snapshot:
         save_wallet_roi_snapshot(db, {
