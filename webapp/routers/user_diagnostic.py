@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 import traceback
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import urlparse
-from typing import Any, Dict
+from typing import Any, Dict, List
 
-from fastapi import APIRouter
+import requests
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from src.utils.database import Database
+from src.utils.external_apis import DATA_POSITIONS_API
 from webapp.services.account_activity_roi import (
     calculate_wallet_activity_roi_range,
     sync_and_calculate_wallet_activity_rois,
@@ -23,11 +26,29 @@ from webapp.services.account_activity_roi import (
 from webapp.services.account_pnl import get_or_fetch_account_pnl
 
 router = APIRouter()
+templates = None
+
+
+def init(_templates):
+    """注入 Jinja2 模板对象（由 webapp.main 启动时调用）。"""
+    global templates
+    templates = _templates
+
+
 _WALLET_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 _EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="user-diagnostic")
 _TASK_LOCK = threading.Lock()
 _TASKS: Dict[str, Dict[str, Any]] = {}
 _TASK_LIMIT = 200
+
+# Polymarket data-api /positions 分页规则：
+# - limit 最大 500（默认 100），offset 从 0 开始递增翻页；
+# - 响应为纯数组，没有 total/next 字段，翻页终止条件 = 返回长度 < limit 或空数组；
+# - offset 上限约 10000，超过会返回空或报错，做上限保护避免死循环；
+# - user 参数只支持单用户，批量查询需按钱包循环请求。
+_POSITIONS_LIMIT_MAX = 500
+_POSITIONS_OFFSET_MAX = 10000
+_POSITIONS_REQUEST_TIMEOUT = 30
 
 
 class DiagnosticWalletRequest(BaseModel):
@@ -39,6 +60,11 @@ class RoiDiagnosticRequest(DiagnosticWalletRequest):
     """ROI 诊断请求，时间为北京时间的分钟级输入。"""
     start_date: str = Field(..., min_length=10, description="开始时间 YYYY-MM-DDTHH:mm")
     end_date: str = Field(..., min_length=10, description="结束时间 YYYY-MM-DDTHH:mm")
+
+
+class BatchPositionsRequest(BaseModel):
+    """批量生效持仓查询请求；wallets 支持逗号/中文逗号/空白/换行分隔。"""
+    wallets: str = Field(..., min_length=1, description="逗号或换行分隔的钱包地址列表")
 
 
 def normalize_diagnostic_wallet(value: str) -> str:
@@ -173,6 +199,126 @@ def _overview(wallet: str) -> Dict[str, Any]:
         "positions": positions or [],
         "loaded_at": _now_text(),
     }
+
+
+def _fetch_positions_paginated(
+    proxy_wallet: str,
+    *,
+    size_threshold: float = 0.1,
+    redeemable: bool = False,
+    sort_by: str = "CURRENT",
+    sort_direction: str = "DESC",
+    retries: int = 2,
+) -> List[Dict]:
+    """分页拉取用户在 Polymarket 的生效持仓（防止 limit 截断导致数据缺失）。
+
+    /positions 接口分页规则：
+    - limit 最大 500，offset 从 0 开始递增翻页；
+    - 响应为纯数组、无 total/next 字段，翻页终止条件 = 返回长度 < limit 或空数组；
+    - offset 上限约 10000，超出会返回空或报错，做上限保护避免死循环；
+    - user 只支持单用户，批量查询由调用方按钱包循环。
+    """
+    seen: Dict[str, Dict] = {}
+    limit = _POSITIONS_LIMIT_MAX
+    for offset in range(0, _POSITIONS_OFFSET_MAX + 1, limit):
+        params = {
+            "user": proxy_wallet,
+            "limit": limit,
+            "offset": offset,
+            "sortBy": sort_by,
+            "sortDirection": sort_direction,
+            "sizeThreshold": size_threshold,
+            "redeemable": "true" if redeemable else "false",
+        }
+        data = None
+        for attempt in range(1, retries + 1):
+            try:
+                resp = requests.get(
+                    DATA_POSITIONS_API,
+                    params=params,
+                    timeout=_POSITIONS_REQUEST_TIMEOUT,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                break
+            except Exception:
+                if attempt < retries:
+                    time.sleep(1.0 * attempt)
+                    continue
+                raise
+        if not isinstance(data, list):
+            break
+        for position in data:
+            asset = position.get("asset") or position.get("conditionId")
+            if asset and asset not in seen:
+                seen[asset] = position
+        if len(data) < limit:
+            break
+    return list(seen.values())
+
+
+def _query_batch_positions(wallet: str) -> Dict[str, Any]:
+    """单个钱包的批量持仓查询；单个钱包失败不影响其他钱包。"""
+    try:
+        positions = _fetch_positions_paginated(wallet)
+        total_value = 0.0
+        for position in positions:
+            try:
+                total_value += float(
+                    position.get("currentValue")
+                    or position.get("current_value")
+                    or position.get("value")
+                    or 0
+                )
+            except (TypeError, ValueError):
+                continue
+        return {
+            "wallet": wallet,
+            "positions": positions,
+            "count": len(positions),
+            "total_value": round(total_value, 2),
+            "error": None,
+        }
+    except Exception as exc:  # noqa: BLE001 - 单个钱包失败不阻断批量
+        return {
+            "wallet": wallet,
+            "positions": [],
+            "count": 0,
+            "total_value": 0.0,
+            "error": str(exc)[:300],
+        }
+
+
+@router.get("/positions-batch", tags=["user_diagnostic"])
+async def positions_batch_page(request: Request):
+    """批量持仓查询独立页面（从顶栏“批量持仓查询”按钮新窗口打开）。"""
+    return templates.TemplateResponse(
+        request=request,
+        name="positions_batch.html",
+        context={"active_page": ""},
+    )
+
+
+@router.post("/api/user-diagnostic/positions-batch", tags=["user_diagnostic"])
+async def batch_positions(payload: BatchPositionsRequest):
+    """批量查询多个钱包的生效持仓（直接调 Polymarket /positions，按钱包循环 + 翻页）。"""
+    raw = [part.strip() for part in re.split(r"[,，\s]+", payload.wallets) if part.strip()]
+    wallets: List[str] = []
+    seen: set[str] = set()
+    for part in raw:
+        try:
+            wallet = normalize_diagnostic_wallet(part)
+        except ValueError as exc:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": f"{part}: {exc}"})
+        if wallet not in seen:
+            seen.add(wallet)
+            wallets.append(wallet)
+    if not wallets:
+        return JSONResponse(status_code=400, content={"code": 1, "msg": "未提供有效的钱包地址"})
+
+    futures = [_EXECUTOR.submit(_query_batch_positions, wallet) for wallet in wallets]
+    results = [future.result() for future in futures]
+    return {"code": 0, "data": {"wallets": results}}
 
 
 @router.post("/api/user-diagnostic/overview", tags=["user_diagnostic"])

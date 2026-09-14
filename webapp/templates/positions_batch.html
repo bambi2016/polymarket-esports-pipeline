@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}批量持仓查询 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}批量持仓查询{% endblock %}
+
+{% block extra_head %}
+<style>
+    .pb-panel { background: #fff; border: 1px solid #e6eaf0; border-radius: 8px; box-shadow: 0 1px 3px rgba(15, 23, 42, .08); padding: 1rem 1.1rem; margin-bottom: 1rem; }
+    .pb-title { color: #1f2937; font-size: 1.05rem; font-weight: 700; margin-bottom: .25rem; }
+    .pb-hint { color: #64748b; font-size: .78rem; margin-bottom: .6rem; }
+    .pb-status { color: #55708e; font-size: .8rem; padding: .55rem 0; }
+    .pb-wallet { border: 1px solid #e5eaf1; border-radius: 6px; padding: .55rem .6rem; margin-top: .65rem; background: #fbfcfe; }
+    .pb-wallet-head { display: flex; align-items: baseline; justify-content: space-between; gap: .6rem; margin-bottom: .45rem; flex-wrap: wrap; }
+    .pb-wallet-head .wallet-addr { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .72rem; color: #182230; overflow-wrap: anywhere; }
+    .pb-wallet-head .text-muted { font-size: .75rem; white-space: nowrap; }
+    .pb-error { color: #b02a37; font-size: .78rem; padding: .3rem 0; }
+    .pb-table { margin-bottom: 0; font-size: .8rem; vertical-align: middle; }
+    .pb-table th { color: #7b8794; font-weight: 600; white-space: nowrap; }
+    .pb-table td { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pb-panel">
+    <div class="pb-title">批量持仓查询</div>
+    <div class="pb-hint">输入钱包地址，用逗号、中文逗号或换行分隔，最多 10 个；直接查询 Polymarket 生效持仓（/positions），自动分页取全。</div>
+    <textarea class="form-control form-control-sm" id="pbWallets" rows="5"
+              placeholder="0xa4b366ad22fc0d06f1e934ff468e8922431a87b8,&#10;0xf23c5bc7b547867eb6532920144562718aa49f81"></textarea>
+    <div class="d-flex align-items-center gap-2 mt-2">
+        <button class="btn btn-sm btn-primary" id="pbButton" type="button"><i class="bi bi-search me-1"></i>查询生效持仓</button>
+        <span class="pb-hint mb-0">查询期间请勿关闭页面</span>
+    </div>
+    <div class="pb-status" id="pbStatus" hidden></div>
+    <div id="pbResult"></div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="/static/js/positions_batch.js?v=20260914a"></script>
+{% endblock %}

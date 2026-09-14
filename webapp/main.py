@@ -89,6 +89,7 @@ async def lifespan(app: FastAPI):
     market_management.init(container.templates)
     positions_management.init(container.templates)
     scheduled_tasks.init(container.scheduled_task_manager, container.templates)
+    user_diagnostic.init(container.templates)
     trading.init()
     container.scheduled_task_manager.start()
 
