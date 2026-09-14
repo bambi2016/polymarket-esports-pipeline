@@ -10,7 +10,7 @@ from src.utils.external_apis import USER_PNL_API
 from src.domain import to_dict
 from .contracts import PnlPoint
 
-ALLOWED_INTERVALS = {"1d", "1w", "1m", "1y", "ytd", "all"}
+ALLOWED_INTERVALS = {"1d", "3d", "1w", "1m", "1y", "ytd", "all"}
 ALLOWED_FIDELITY = {"1h", "6h", "1d", "1w"}
 
 _PNL_MEMORY_CACHE: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
@@ -59,9 +59,23 @@ def _cache_key(wallet: str, interval: str, fidelity: str) -> Tuple[str, str, str
     return (str(wallet or "").strip().lower(), interval, fidelity)
 
 
+_INTERVAL_CUTOFF_DAYS = {
+    "1d": 1,
+    "3d": 3,
+    "1w": 7,
+    "1m": 30,
+    "1y": 365,
+}
+
+
 def _slice_points(points: list[PnlPoint], interval: str) -> list[PnlPoint]:
-    if interval == "1y":
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=365)).timestamp()
+    """按区间从全量点中本地切分。
+
+    1d/3d/1w/1m/1y/ytd 统一在本地按截止时间切分，不依赖上游对子区间的支持，
+    避免上游对某些 interval 返回空数据导致曲线不渲染。
+    """
+    if interval in _INTERVAL_CUTOFF_DAYS:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=_INTERVAL_CUTOFF_DAYS[interval])).timestamp()
     elif interval == "ytd":
         now = datetime.now(timezone.utc)
         cutoff = datetime(now.year, 1, 1, tzinfo=timezone.utc).timestamp()
@@ -84,7 +98,7 @@ def get_cached_account_pnl(wallet: str,
     if cached:
         _PNL_MEMORY_CACHE[key] = cached
         return cached
-    if interval in {"1y", "ytd"}:
+    if interval != "all":
         base = get_cached_account_pnl(wallet, "all", fidelity, database)
         if base:
             points = _slice_points(normalize_pnl_points(base.get("points") or []), interval)
@@ -108,7 +122,8 @@ def fetch_account_pnl(wallet: str,
                       timeout: int = 20) -> list[PnlPoint]:
     wallet = str(wallet or "").strip().lower()
     interval, fidelity = normalize_interval(interval, fidelity)
-    upstream_interval = "all" if interval in {"1y", "ytd"} else interval
+    # 统一先取全量（all），再在本地按 interval 切分，规避上游子区间支持不一致导致空数据
+    upstream_interval = "all"
     resp = requests.get(
         USER_PNL_API,
         params={

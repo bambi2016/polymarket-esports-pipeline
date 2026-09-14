@@ -570,6 +570,14 @@ function handlePositionsPnlMouseMove(event) {
             bestDist = dist;
         }
     }
+    // 动态展示到左上角盈亏数字区：数值 = 悬浮点价格，副标题 = 悬浮点时间
+    const valueEl = document.getElementById('positionsPnlValue');
+    const subtitleEl = document.getElementById('positionsPnlSubtitle');
+    if (valueEl) {
+        valueEl.textContent = positionFmtSignedUsd(best.p);
+        valueEl.classList.toggle('negative', best.p < 0);
+    }
+    if (subtitleEl) subtitleEl.textContent = fmtPnlDate(best.t);
     tooltip.innerHTML = `${positionSafeText(fmtPnlDate(best.t))}<span class="pnl">${positionSafeText(positionFmtSignedUsd(best.p))}</span>`;
     tooltip.style.display = 'block';
     tooltip.style.left = `${Math.max(70, Math.min(rect.width - 70, best.x))}px`;
@@ -2238,6 +2246,8 @@ if (positionsPnlCanvas) {
     positionsPnlCanvas.addEventListener('mouseleave', () => {
         const tooltip = document.getElementById('positionsPnlTooltip');
         if (tooltip) tooltip.style.display = 'none';
+        // 移出曲线后，左上角盈亏数字恢复为最后一个点
+        updatePositionsPnlValue(currentPositionsPnlPoints);
     });
 }
 window.addEventListener('resize', () => {
