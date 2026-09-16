@@ -88,6 +88,8 @@ class StatsService:
                 "join_time", "profile_views",
                 "user_name", "proxy_wallet",
                 "position_value", "max_trade_amount", "core_median_amount",
+                "profile_position_value", "profile_total_pnl", "profile_total_volume",
+                "profile_max_win", "profile_total_predictions",
                 "account_score"}
             if sort_by not in allowed_sort:
                 sort_by = "day_roi"

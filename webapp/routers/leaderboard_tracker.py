@@ -1686,6 +1686,34 @@ async def followed_accounts_pnl(
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
+@router.get("/api/followed-accounts/profile-stats", tags=["followed_accounts"])
+async def followed_accounts_profile_stats(
+    wallet: str = Query(default="", description="钱包地址 0x..."),
+    user_name: str = Query(default="", description="用户名，如 penisya"),
+):
+    """实时拉取 Polymarket 中文用户页五个统计指标（持仓价值/总盈亏/交易量/最高赢利/总预测）。
+
+    优先使用 user_name；未提供时用 wallet 反查关注表中的 user_name。
+    """
+    try:
+        from scripts.collect_leaderboard import fetch_profile_stats
+        from src.utils.database import Database
+
+        name = (user_name or "").strip().lstrip("@")
+        if not name and wallet:
+            db = Database()
+            followed = db.get_followed_account(wallet)
+            if followed:
+                name = (followed.get("user_name") or "").strip().lstrip("@")
+        if not name:
+            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少用户名 user_name"})
+        stats = fetch_profile_stats(name)
+        return {"code": 0, "data": stats, "user_name": name}
+    except Exception as e:
+        traceback.print_exc()
+        return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
 @router.post("/api/followed-accounts/positions/meta", tags=["followed_accounts"])
 async def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)): 
     """按市场 slug 批量补齐持仓市场静态信息，如事件开始时间、图标等。"""

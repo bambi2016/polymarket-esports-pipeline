@@ -781,9 +781,9 @@
                     <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
                         <span id="allRoiHeaderText">全部ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
                     </th>
-                    <th class="sortable" onclick="sortBy('position_value')">
+                    <th class="sortable" onclick="sortBy('profile_position_value')">
                         <span class="position-header-cell">
-                            <span>持仓价值 <i class="bi bi-arrow-down-up" id="sortIcon-position_value"></i></span>
+                            <span>持仓价值 <i class="bi bi-arrow-down-up" id="sortIcon-profile_position_value"></i></span>
                             <button type="button" class="position-refresh-btn" id="refreshTrackerPositionBtn" title="批量刷新当前列表持仓价值" onclick="refreshPositionValues(event)">
                                 <i class="bi bi-arrow-clockwise"></i>
                             </button>
@@ -795,14 +795,17 @@
                     <th class="sortable" onclick="sortBy('profile_views')">
                         浏览量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_views"></i>
                     </th>
-                    <th class="sortable" onclick="sortBy('total_predictions')">
-                        总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-total_predictions"></i>
+                    <th class="sortable" onclick="sortBy('profile_total_predictions')">
+                        总预测数 <i class="bi bi-arrow-down-up" id="sortIcon-profile_total_predictions"></i>
                     </th>
-                    <th class="sortable" onclick="sortBy('max_profit')">
-                        最高盈利 <i class="bi bi-arrow-down-up" id="sortIcon-max_profit"></i>
+                    <th class="sortable" onclick="sortBy('profile_total_volume')">
+                        交易量 <i class="bi bi-arrow-down-up" id="sortIcon-profile_total_volume"></i>
                     </th>
-                    <th class="sortable" onclick="sortBy('total_profit')">
-                        总盈利 <i class="bi bi-arrow-down-up" id="sortIcon-total_profit"></i>
+                    <th class="sortable" onclick="sortBy('profile_max_win')">
+                        最高赢利 <i class="bi bi-arrow-down-up" id="sortIcon-profile_max_win"></i>
+                    </th>
+                    <th class="sortable" onclick="sortBy('profile_total_pnl')">
+                        总盈亏 <i class="bi bi-arrow-down-up" id="sortIcon-profile_total_pnl"></i>
                     </th>
                     <th class="sortable" onclick="sortBy('join_time')">
                         加入时间 <i class="bi bi-arrow-down-up" id="sortIcon-join_time"></i>
@@ -1586,12 +1589,13 @@ function renderTrackerRows(items) {
             <td>${roiCell(item, 'week')}</td>
             <td>${roiCell(item, 'month')}</td>
             <td>${roiCell(item, 'all', true)}</td>
-            <td>${fmtMoney(item.position_value)}</td>
+            <td>${fmtMoney(item.profile_position_value ?? item.position_value)}</td>
             <td>${fmtPositions(item.active_positions)}</td>
             <td>${fmtInt(item.profile_views)}</td>
-            <td>${fmtInt(item.total_predictions)}</td>
-            <td class="${profitClass(item.max_profit)}">${fmtMoney(item.max_profit)}</td>
-            <td class="${profitClass(item.total_profit)}">${fmtMoney(item.total_profit)}</td>
+            <td>${fmtInt(item.profile_total_predictions)}</td>
+            <td>${fmtMoney(item.profile_total_volume)}</td>
+            <td class="${profitClass(item.profile_max_win)}">${fmtMoney(item.profile_max_win)}</td>
+            <td class="${profitClass(item.profile_total_pnl)}">${fmtMoney(item.profile_total_pnl)}</td>
             <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
             <td>${fmtMoney(item.max_trade_amount)}</td>
             <td>${fmtMoney(item.core_median_amount)}</td>

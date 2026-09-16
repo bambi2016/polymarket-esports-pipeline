@@ -412,10 +412,91 @@ def _parse_usd_amount(amount: str, suffix: str = "") -> float:
 
 
 def _fetch_position_value(user_name: str, retries: int = 2) -> float:
-    """从 Polymarket 中文用户页提取“持仓价值”金额。"""
+    """从 Polymarket 中文用户页提取“持仓价值”金额（复用完整解析）。"""
+    stats = fetch_profile_stats(user_name, retries=retries)
+    return float(stats.get("position_value") or 0.0)
+
+
+# profile 页面五个统计指标的标签 → 字段名 映射（Polymarket 中文用户页）
+PROFILE_STATS_LABEL_MAP = {
+    "持仓价值": "position_value",
+    "盈亏": "total_pnl",
+    "交易量": "total_volume",
+    "最高赢利": "max_win",
+    "预测": "total_predictions",
+}
+
+
+def _last_amount_before(text_before: str) -> float:
+    """在 label 前的片段中取最后一个金额。
+
+    同时匹配 $ 前缀金额（支持 +$45.6K / $0.00 / $136.0K）与纯数字（“预测”这类指标），
+    取所有候选里位置最后的一个；纯数字匹配会排除落在 $ 金额内部的片段。
+    """
+    dollar_matches = list(re.finditer(r"([+-]?)\$\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KkMm]?)", text_before))
+    candidates: list = []
+    for match in dollar_matches:
+        value = _parse_usd_amount(match.group(2), match.group(3))
+        if match.group(1) == "-":
+            value = -value
+        candidates.append((match.start(), value))
+    occupied = [(match.start(), match.end()) for match in dollar_matches]
+
+    def inside_dollar(pos: int) -> bool:
+        return any(start <= pos < end for start, end in occupied)
+
+    for match in re.finditer(r"([+-]?[0-9][0-9,]*(?:\.\d+)?)", text_before):
+        if not inside_dollar(match.start()):
+            candidates.append((match.start(), float(match.group(1).replace(",", ""))))
+    if not candidates:
+        return 0.0
+    candidates.sort(key=lambda item: item[0])
+    return candidates[-1][1]
+
+
+def parse_profile_stats(html_text: str) -> Dict[str, float]:
+    """从 Polymarket 中文用户页 HTML 解析五个统计指标（纯函数，可复用）。
+
+    返回：{"position_value", "total_pnl", "total_volume", "max_win", "total_predictions"}
+    解析规则：按标签名定位，取标签前最近的一个金额；金额支持 $0.00 / +$45.6K / 2。
+    解析失败或缺失的指标返回 0。
+    """
+    result = {
+        "position_value": 0.0,
+        "total_pnl": 0.0,
+        "total_volume": 0.0,
+        "max_win": 0.0,
+        "total_predictions": 0,
+    }
+    text = html.unescape(str(html_text or ""))
+    for label, key in PROFILE_STATS_LABEL_MAP.items():
+        label_idx = text.find(label)
+        if label_idx < 0:
+            continue
+        before = text[max(0, label_idx - 800):label_idx]
+        value = _last_amount_before(before)
+        if key == "total_predictions":
+            result[key] = int(value)
+        else:
+            result[key] = value
+    return result
+
+
+def fetch_profile_stats(user_name: str, retries: int = 2) -> Dict[str, float]:
+    """拉取 Polymarket 中文用户页 HTML 并解析五个统计指标（供采集与实时接口复用）。
+
+    失败时返回全 0 字典，不抛异常。
+    """
+    empty = {
+        "position_value": 0.0,
+        "total_pnl": 0.0,
+        "total_volume": 0.0,
+        "max_win": 0.0,
+        "total_predictions": 0,
+    }
     user_name = (user_name or "").strip().lstrip("@")
     if not user_name:
-        return 0.0
+        return empty
     url = PROFILE_PAGE_BASE.format(quote(user_name))
     headers = {
         "User-Agent": (
@@ -428,22 +509,14 @@ def _fetch_position_value(user_name: str, retries: int = 2) -> float:
         try:
             resp = requests.get(url, headers=headers, timeout=REQUESTS_TIMEOUT)
             resp.raise_for_status()
-            text = html.unescape(resp.text)
-            label_idx = text.find("持仓价值")
-            if label_idx < 0:
-                return 0.0
-            before_label = text[max(0, label_idx - 1600):label_idx]
-            amounts = re.findall(r"\$\s*([0-9][0-9,]*(?:\.\d+)?)([KkMm]?)", before_label)
-            if not amounts:
-                return 0.0
-            return _parse_usd_amount(*amounts[-1])
+            return parse_profile_stats(resp.text)
         except Exception as e:
             if attempt < retries:
                 time.sleep(1.5 * attempt)
                 continue
-            print(f"  [ERROR] 拉取持仓价值失败 {user_name}: {e}")
-            return 0.0
-    return 0.0
+            print(f"  [ERROR] 拉取用户统计失败 {user_name}: {e}")
+            return empty
+    return empty
 
 
 def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
@@ -600,6 +673,17 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     entry["max_profit"] = stats["largest_win"]
     entry["profile_views"] = stats["profile_views"]
     entry["join_time"] = stats["join_time"]
+
+    # 2.1 用户主页统计（polymarket.com/zh/@user_name 页面五个指标）
+    profile_stats = fetch_profile_stats(entry.get("user_name", ""))
+    entry["profile_position_value"] = profile_stats["position_value"]
+    entry["profile_total_pnl"] = profile_stats["total_pnl"]
+    entry["profile_total_volume"] = profile_stats["total_volume"]
+    entry["profile_max_win"] = profile_stats["max_win"]
+    entry["profile_total_predictions"] = profile_stats["total_predictions"]
+    print(f"  主页统计: 持仓价值={profile_stats['position_value']:.2f} "
+          f"总盈亏={profile_stats['total_pnl']:.2f} 交易量={profile_stats['total_volume']:.2f} "
+          f"最高赢利={profile_stats['max_win']:.2f} 预测数={profile_stats['total_predictions']}")
 
     # 3. 生效持仓
     position_stats = _fetch_position_stats(wallet)

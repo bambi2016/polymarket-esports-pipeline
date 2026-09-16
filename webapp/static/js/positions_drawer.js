@@ -1843,6 +1843,34 @@ function renderPositionsRawActivityRows(rows) {
     }).join('');
 }
 
+async function loadPositionsProfileStats() {
+    const wrap = document.getElementById('positionsProfileStats');
+    if (!wrap) return;
+    wrap.classList.add('d-none');
+    const params = new URLSearchParams();
+    if (currentPositionsName) params.set('user_name', currentPositionsName);
+    if (!params.has('user_name') && currentPositionsWallet) params.set('wallet', currentPositionsWallet);
+    if (!params.has('user_name') && !params.has('wallet')) return;
+    try {
+        const resp = await fetch('/api/followed-accounts/profile-stats?' + params.toString());
+        const result = await resp.json();
+        if (result.code !== 0) return;
+        const stats = result.data || {};
+        const setStat = (id, value) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = value;
+        };
+        setStat('pstatPositionValue', positionFmtMoney(stats.position_value));
+        setStat('pstatTotalPnl', positionFmtMoney(stats.total_pnl));
+        setStat('pstatTotalVolume', positionFmtMoney(stats.total_volume));
+        setStat('pstatMaxWin', positionFmtMoney(stats.max_win));
+        setStat('pstatTotalPredictions', String(stats.total_predictions ?? 0));
+        wrap.classList.remove('d-none');
+    } catch (e) {
+        // 实时抓取失败时静默隐藏，不影响页面其他功能
+    }
+}
+
 async function initPositionsDetailPage(wallet, userName) {
     currentPositionsWallet = String(wallet || '').trim();
     currentPositionsName = String(userName || '').trim();
@@ -1855,6 +1883,7 @@ async function initPositionsDetailPage(wallet, userName) {
     setPositionsTabUi('active');
     clearPositionsPnlChart();
     loadPositionsPnl().catch(() => {});
+    loadPositionsProfileStats();
     await loadPositions();
 }
 

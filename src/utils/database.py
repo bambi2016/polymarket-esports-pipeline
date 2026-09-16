@@ -303,6 +303,11 @@ class Database:
                 join_time TEXT DEFAULT '',
                 profile_views INTEGER DEFAULT 0,
                 position_value REAL DEFAULT 0,
+                profile_position_value REAL DEFAULT 0,
+                profile_total_pnl REAL DEFAULT 0,
+                profile_total_volume REAL DEFAULT 0,
+                profile_max_win REAL DEFAULT 0,
+                profile_total_predictions INTEGER DEFAULT 0,
                 max_trade_amount REAL DEFAULT 0,
                 core_median_amount REAL DEFAULT 0,
                 tracker_tags TEXT DEFAULT '',
@@ -359,6 +364,8 @@ class Database:
                 "month_vol", "month_pnl", "month_roi", "all_vol", "all_pnl", "all_roi",
                 "join_time", "profile_views", "position_value", "max_trade_amount",
                 "core_median_amount", "tracker_tags", "data_date", "created_at",
+                "profile_position_value", "profile_total_pnl", "profile_total_volume",
+                "profile_max_win", "profile_total_predictions",
             ]
             copied_columns = [column for column in target_columns if column in legacy_columns]
             column_sql = ", ".join(copied_columns)
@@ -378,7 +385,9 @@ class Database:
                          "week_vol", "week_pnl", "week_roi",
                          "month_vol", "month_pnl", "month_roi",
                          "all_vol", "all_pnl", "all_roi",
-                         "position_value", "max_trade_amount", "core_median_amount"]:
+                         "position_value", "max_trade_amount", "core_median_amount",
+                         "profile_position_value", "profile_total_pnl", "profile_total_volume",
+                         "profile_max_win", "profile_total_predictions"]:
                 if tcol not in track_cols:
                     ttype = "INTEGER DEFAULT 0" if tcol in ("total_predictions", "active_positions", "profile_views") else "REAL DEFAULT 0"
                     cursor.execute(f"ALTER TABLE leaderboard_trackers ADD COLUMN {tcol} {ttype}")
@@ -4696,6 +4705,11 @@ class Database:
             "max_trade_amount": 0.0,
             "core_median_amount": 0.0,
             "tracker_tags": "",
+            "profile_position_value": 0.0,
+            "profile_total_pnl": 0.0,
+            "profile_total_volume": 0.0,
+            "profile_max_win": 0.0,
+            "profile_total_predictions": 0,
         }
         for period in ("day", "week", "month", "all"):
             defaults[f"{period}_vol"] = 0.0
@@ -4723,6 +4737,8 @@ class Database:
                     all_vol, all_pnl, all_roi,
                     profile_image, total_predictions, active_positions,
                     max_profit, total_profit, join_time, profile_views, position_value,
+                    profile_position_value, profile_total_pnl, profile_total_volume,
+                    profile_max_win, profile_total_predictions,
                     max_trade_amount, core_median_amount, tracker_tags,
                     data_date, created_at
                 ) VALUES (
@@ -4733,6 +4749,8 @@ class Database:
                     :all_vol, :all_pnl, :all_roi,
                     :profile_image, :total_predictions, :active_positions,
                     :max_profit, :total_profit, :join_time, :profile_views, :position_value,
+                    :profile_position_value, :profile_total_pnl, :profile_total_volume,
+                    :profile_max_win, :profile_total_predictions,
                     :max_trade_amount, :core_median_amount, :tracker_tags,
                     :data_date, :created_at
                 )
@@ -4760,6 +4778,11 @@ class Database:
                     join_time=excluded.join_time,
                     profile_views=excluded.profile_views,
                     position_value=excluded.position_value,
+                    profile_position_value=excluded.profile_position_value,
+                    profile_total_pnl=excluded.profile_total_pnl,
+                    profile_total_volume=excluded.profile_total_volume,
+                    profile_max_win=excluded.profile_max_win,
+                    profile_total_predictions=excluded.profile_total_predictions,
                     max_trade_amount=excluded.max_trade_amount,
                     core_median_amount=excluded.core_median_amount,
                     tracker_tags=excluded.tracker_tags,
@@ -5430,8 +5453,8 @@ class Database:
                 ("rs.week_roi", "<=", max_week_roi),
                 ("rs.month_roi", ">=", min_month_roi),
                 ("rs.month_roi", "<=", max_month_roi),
-                ("rs.all_roi", ">=", min_all_roi),
-                ("rs.all_roi", "<=", max_all_roi),
+                (_PROFILE_ALL_ROI_EXPR, ">=", min_all_roi),
+                (_PROFILE_ALL_ROI_EXPR, "<=", max_all_roi),
                 ("lt.max_trade_amount", ">=", min_max_trade_amount),
                 ("lt.max_trade_amount", "<=", max_max_trade_amount),
                 ("lt.core_median_amount", ">=", min_core_median_amount),
@@ -5468,11 +5491,16 @@ class Database:
                 "position_value": "COALESCE(lt.position_value, 0)",
                 "max_profit": "COALESCE(lt.max_profit, 0)",
                 "total_profit": "COALESCE(lt.total_profit, 0)",
+                "profile_position_value": "COALESCE(lt.profile_position_value, 0)",
+                "profile_total_pnl": "COALESCE(lt.profile_total_pnl, 0)",
+                "profile_total_volume": "COALESCE(lt.profile_total_volume, 0)",
+                "profile_max_win": "COALESCE(lt.profile_max_win, 0)",
+                "profile_total_predictions": "COALESCE(lt.profile_total_predictions, 0)",
                 "alert_threshold": "COALESCE(fa.alert_threshold, -1)",
                 "day_roi": "rs.day_roi",
                 "week_roi": "rs.week_roi",
                 "month_roi": "rs.month_roi",
-                "all_roi": "rs.all_roi",
+                "all_roi": _PROFILE_ALL_ROI_EXPR,
                 "recent_trades_roi": "rs.recent_trades_roi",
                 "join_time": "COALESCE(lt.join_time, '')",
                 "max_trade_amount": "COALESCE(lt.max_trade_amount, 0)",
@@ -5532,11 +5560,17 @@ class Database:
                     COALESCE(lt.position_value, 0) AS position_value,
                     COALESCE(lt.max_profit, 0) AS max_profit,
                     COALESCE(lt.total_profit, 0) AS total_profit,
+                    COALESCE(lt.profile_position_value, 0) AS profile_position_value,
+                    COALESCE(lt.profile_total_pnl, 0) AS profile_total_pnl,
+                    COALESCE(lt.profile_total_volume, 0) AS profile_total_volume,
+                    COALESCE(lt.profile_max_win, 0) AS profile_max_win,
+                    COALESCE(lt.profile_total_predictions, 0) AS profile_total_predictions,
                     fa.alert_threshold AS alert_threshold,
                     rs.day_roi AS day_roi,
                     rs.week_roi AS week_roi,
                     rs.month_roi AS month_roi,
                     rs.all_roi AS all_roi,
+                    {_PROFILE_ALL_ROI_EXPR} AS profile_all_roi,
                     rs.recent_trades_roi AS recent_trades_roi,
                     COALESCE(rs.recent_trades_roi_n, 30) AS recent_trades_roi_n,
                     COALESCE(rs.recent_trades_count, 0) AS recent_trades_count,
