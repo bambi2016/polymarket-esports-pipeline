@@ -1865,6 +1865,13 @@ async function loadPositionsProfileStats() {
         setStat('pstatTotalVolume', positionFmtMoney(stats.total_volume));
         setStat('pstatMaxWin', positionFmtMoney(stats.max_win));
         setStat('pstatTotalPredictions', String(stats.total_predictions ?? 0));
+        const pnlVal = parseFloat(stats.total_pnl);
+        const volVal = parseFloat(stats.total_volume);
+        let allRoi = '--';
+        if (!isNaN(pnlVal) && !isNaN(volVal) && volVal > 0) {
+            allRoi = (pnlVal / volVal * 100).toFixed(2) + '%';
+        }
+        setStat('pstatAllRoi', allRoi);
         wrap.classList.remove('d-none');
     } catch (e) {
         // 实时抓取失败时静默隐藏，不影响页面其他功能

@@ -781,6 +781,9 @@
                     <th class="sortable roi-header" onclick="sortBy('all_roi')" style="background:#e8f4f8;">
                         <span id="allRoiHeaderText">全部ROI</span> <i class="bi bi-arrow-down-up" id="sortIcon-all_roi"></i>
                     </th>
+                    <th class="sortable" onclick="sortBy('profile_all_roi')">
+                        全部ROI(新) <i class="bi bi-arrow-down-up" id="sortIcon-profile_all_roi"></i>
+                    </th>
                     <th class="sortable" onclick="sortBy('profile_position_value')">
                         <span class="position-header-cell">
                             <span>持仓价值 <i class="bi bi-arrow-down-up" id="sortIcon-profile_position_value"></i></span>
@@ -1197,6 +1200,11 @@ function roiCell(item, period, strong = false) {
     return `<span class="ratio-badge ${roiClass(value)}"${style}>${fmtROI(value)}</span>${warning}`;
 }
 
+function profileAllRoiCell(item) {
+    const v = item ? item.profile_all_roi : null;
+    return `<span class="ratio-badge ${roiClass(v)}" style="font-weight:600;">${fmtROI(v)}</span>`;
+}
+
 function fmtTrackerTags(tags) {
     tags = (tags || '').trim();
     if (!tags) return '-';
@@ -1589,6 +1597,7 @@ function renderTrackerRows(items) {
             <td>${roiCell(item, 'week')}</td>
             <td>${roiCell(item, 'month')}</td>
             <td>${roiCell(item, 'all', true)}</td>
+            <td>${profileAllRoiCell(item)}</td>
             <td>${fmtMoney(item.profile_position_value ?? item.position_value)}</td>
             <td>${fmtPositions(item.active_positions)}</td>
             <td>${fmtInt(item.profile_views)}</td>
@@ -1935,6 +1944,10 @@ async function queryAccount() {
                         <tr>
                             <th class="bg-light">全部ROI</th>
                             <td>${roiCell(d, 'all', true)}</td>
+                        </tr>
+                        <tr>
+                            <th class="bg-light">全部ROI(新)</th>
+                            <td>${profileAllRoiCell(d)}</td>
                         </tr>
                         <tr>
                             <th class="bg-light">加入时间</th>

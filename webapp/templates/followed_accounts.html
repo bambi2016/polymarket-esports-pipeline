@@ -602,6 +602,7 @@
                     <th class="sortable" onclick="sortBy('week_roi')">周ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-week_roi"></i></th>
                     <th class="sortable" onclick="sortBy('month_roi')">月ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-month_roi"></i></th>
                     <th class="sortable" onclick="sortBy('all_roi')">全部ROI <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-all_roi"></i></th>
+                    <th class="sortable" onclick="sortBy('profile_all_roi')">全部ROI(新) <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_all_roi"></i></th>
                     <th class="sortable" onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_views"></i></th>
                     <th class="sortable" onclick="sortBy('profile_total_volume')">交易量 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_total_volume"></i></th>
                     <th class="sortable" onclick="sortBy('profile_max_win')">最高赢利 <i class="bi bi-arrow-down-up sort-icon" id="sortIcon-profile_max_win"></i></th>
@@ -1211,6 +1212,11 @@ function roiCell(item, period, strong = false) {
     return `<span class="ratio-badge ${roiClass(value)}"${style}>${fmtROI(value)}</span>${warning}`;
 }
 
+function profileAllRoiCell(item) {
+    const v = item ? item.profile_all_roi : null;
+    return `<span class="ratio-badge ${roiClass(v)}" style="font-weight:600;">${fmtROI(v)}</span>`;
+}
+
 function fmtStatus(status) {
     if (status === 'disabled') return '<span class="status-badge status-disabled">停用</span>';
     if (status === 'copying') return '<span class="status-badge status-copying">跟单</span>';
@@ -1456,6 +1462,7 @@ function renderFollowedRows(items) {
             <td>${roiCell(item, 'week')}</td>
             <td>${roiCell(item, 'month')}</td>
             <td>${roiCell(item, 'all', true)}</td>
+            <td>${profileAllRoiCell(item)}</td>
             <td>${fmtInt(item.profile_views)}</td>
             <td>${fmtMoney(item.profile_total_volume)}</td>
             <td class="${profitClass(item.profile_max_win)}">${fmtMoney(item.profile_max_win)}</td>

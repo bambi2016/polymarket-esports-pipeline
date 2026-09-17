@@ -17,6 +17,13 @@ _ACTIVITY_AMOUNT_SCALE = Decimal("1000000")
 _AGGREGATE_ALL_HISTORY_HOUR = -1
 _ACTIVITY_OVERLAP_SECONDS = 24 * 60 * 60
 
+# “全部ROI”计算规则：总盈亏 / 交易量（profile 主页指标），交易量为 0 或无数据时返回 NULL
+_PROFILE_ALL_ROI_EXPR = (
+    "CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0 "
+    "THEN COALESCE(lt.profile_total_pnl, 0) / COALESCE(lt.profile_total_volume, 0) "
+    "ELSE NULL END"
+)
+
 
 def _activity_micros(value: Any) -> int:
     try:
@@ -5453,8 +5460,8 @@ class Database:
                 ("rs.week_roi", "<=", max_week_roi),
                 ("rs.month_roi", ">=", min_month_roi),
                 ("rs.month_roi", "<=", max_month_roi),
-                (_PROFILE_ALL_ROI_EXPR, ">=", min_all_roi),
-                (_PROFILE_ALL_ROI_EXPR, "<=", max_all_roi),
+                ("rs.all_roi", ">=", min_all_roi),
+                ("rs.all_roi", "<=", max_all_roi),
                 ("lt.max_trade_amount", ">=", min_max_trade_amount),
                 ("lt.max_trade_amount", "<=", max_max_trade_amount),
                 ("lt.core_median_amount", ">=", min_core_median_amount),
@@ -5500,7 +5507,8 @@ class Database:
                 "day_roi": "rs.day_roi",
                 "week_roi": "rs.week_roi",
                 "month_roi": "rs.month_roi",
-                "all_roi": _PROFILE_ALL_ROI_EXPR,
+                "all_roi": "rs.all_roi",
+                "profile_all_roi": _PROFILE_ALL_ROI_EXPR,
                 "recent_trades_roi": "rs.recent_trades_roi",
                 "join_time": "COALESCE(lt.join_time, '')",
                 "max_trade_amount": "COALESCE(lt.max_trade_amount, 0)",
@@ -5509,7 +5517,7 @@ class Database:
             }
             sort_expr = sort_fields.get(sort_by, sort_fields["position_value"])
             sort_direction = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
-            if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi", "recent_trades_roi"}:
+            if sort_by in {"day_roi", "week_roi", "month_roi", "all_roi", "recent_trades_roi", "profile_all_roi"}:
                 order_sql = (
                     f"CASE WHEN {sort_expr} IS NULL THEN 1 ELSE 0 END ASC, "
                     f"{sort_expr} {sort_direction}, fa.created_at DESC, fa.id DESC"
