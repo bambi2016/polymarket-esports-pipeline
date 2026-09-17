@@ -482,6 +482,39 @@ def parse_profile_stats(html_text: str) -> Dict[str, float]:
     return result
 
 
+def _parse_avatar_url(html: str) -> str:
+    """从用户页 HTML 提取头像 URL：优先 og:image，其次 class 含 avatar 的 img。"""
+    if not html:
+        return ""
+    match = re.search(
+        r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
+        html,
+        re.IGNORECASE,
+    )
+    if not match:
+        match = re.search(
+            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
+            html,
+            re.IGNORECASE,
+        )
+    if match and match.group(1).startswith("http"):
+        return match.group(1)
+    img_match = re.search(
+        r'<img[^>]+src=["\']([^"\']+)["\'][^>]*class=["\'][^"\']*avatar[^"\']*["\']',
+        html,
+        re.IGNORECASE,
+    )
+    if not img_match:
+        img_match = re.search(
+            r'<img[^>]+class=["\'][^"\']*avatar[^"\']*["\'][^>]*src=["\']([^"\']+)["\']',
+            html,
+            re.IGNORECASE,
+        )
+    if img_match and img_match.group(1).startswith("http"):
+        return img_match.group(1)
+    return ""
+
+
 def fetch_profile_stats(user_name: str, retries: int = 2) -> Dict[str, float]:
     """拉取 Polymarket 中文用户页 HTML 并解析五个统计指标（供采集与实时接口复用）。
 
@@ -493,6 +526,7 @@ def fetch_profile_stats(user_name: str, retries: int = 2) -> Dict[str, float]:
         "total_volume": 0.0,
         "max_win": 0.0,
         "total_predictions": 0,
+        "avatar_url": "",
     }
     user_name = (user_name or "").strip().lstrip("@")
     if not user_name:
@@ -509,7 +543,9 @@ def fetch_profile_stats(user_name: str, retries: int = 2) -> Dict[str, float]:
         try:
             resp = requests.get(url, headers=headers, timeout=REQUESTS_TIMEOUT)
             resp.raise_for_status()
-            return parse_profile_stats(resp.text)
+            stats = parse_profile_stats(resp.text)
+            stats["avatar_url"] = _parse_avatar_url(resp.text)
+            return stats
         except Exception as e:
             if attempt < retries:
                 time.sleep(1.5 * attempt)

@@ -1,0 +1,130 @@
+"""盈亏曲线页路由。
+
+数据：关注账号 ∪ 跟单追踪列表的用户（leaderboard_trackers 指标 + user_pnl_cache 曲线缓存）。
+曲线来源：https://user-pnl-api.polymarket.com/user-pnl?user_address=...&interval=all&fidelity=1d
+自动刷新：查询时若用户缓存上次更新时间距当前超过 24 小时，后台线程触发批量更新。
+"""
+
+import json
+import threading
+from datetime import datetime
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.templating import Jinja2Templates
+
+from src.utils.database import Database
+from webapp.services import user_pnl_curves as pnl_service
+
+router = APIRouter(tags=["pnl_curves"])
+templates = Jinja2Templates(directory="webapp/templates")
+
+_db_lock = threading.Lock()
+_db_cache: Optional[Database] = None
+
+
+def _get_db() -> Database:
+    global _db_cache
+    with _db_lock:
+        if _db_cache is None:
+            _db_cache = Database()
+        return _db_cache
+
+
+@router.get("/pnl-curves", response_class=HTMLResponse)
+async def pnl_curves_page(request: Request):
+    return templates.TemplateResponse(
+        request,
+        "pnl_curves.html",
+        {"active_page": "pnl_curves"},
+    )
+
+
+@router.get("/api/pnl-curves/list")
+async def pnl_curves_list(
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    sort_by: str = Query(default="all_roi", description="all_roi/position_value/total_pnl/total_volume/max_win/total_predictions/profile_views/user_name"),
+    sort_dir: str = Query(default="desc"),
+    keyword: str = Query(default="", description="用户名或钱包关键词"),
+):
+    db = _get_db()
+    data = db.list_user_pnl_dashboard(
+        limit=limit,
+        offset=offset,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+        keyword=keyword.strip(),
+    )
+    items = data["items"]
+    # 计算每个用户缓存是否过期
+    now = datetime.now()
+    for item in items:
+        item["cache_stale"] = pnl_service.is_stale(item.get("fetched_at"), now)
+    # 若存在过期用户且没有任务在跑，后台触发整批刷新（24 小时规则）
+    if any(item["cache_stale"] for item in items) and not pnl_service.is_refreshing():
+        pnl_service.trigger_refresh()
+    return {
+        "code": 0,
+        "data": {
+            "total": data["total"],
+            "items": items,
+            "refreshing": pnl_service.is_refreshing(),
+            "refresh_state": pnl_service.get_refresh_state(),
+        },
+    }
+
+
+@router.get("/api/pnl-curves/curve")
+async def pnl_curves_curve(
+    wallet: str = Query(..., description="用户钱包地址"),
+):
+    db = _get_db()
+    cache = db.get_user_pnl_cache(wallet)
+    if cache is None:
+        return {"code": 0, "data": {"wallet": wallet, "points": [], "fetched_at": "", "stale": True}}
+    try:
+        points = json.loads(cache.get("points_json") or "[]")
+    except (TypeError, ValueError):
+        points = []
+    stale = pnl_service.is_stale(cache.get("fetched_at"))
+    # 单用户缓存过期且无任务在跑 → 后台触发整批刷新
+    if stale and not pnl_service.is_refreshing():
+        pnl_service.trigger_refresh()
+    return {
+        "code": 0,
+        "data": {
+            "wallet": wallet,
+            "points": points,
+            "fetched_at": cache.get("fetched_at") or "",
+            "latest_pnl": cache.get("latest_pnl") or 0,
+            "stale": stale,
+            "refreshing": pnl_service.is_refreshing(),
+        },
+    }
+
+
+@router.post("/api/pnl-curves/refresh")
+async def pnl_curves_refresh():
+    """手动触发批量更新（已有任务在跑时返回 not_started）。"""
+    started = pnl_service.trigger_refresh()
+    return {
+        "code": 0,
+        "data": {
+            "started": started,
+            "refreshing": pnl_service.is_refreshing(),
+            "refresh_state": pnl_service.get_refresh_state(),
+        },
+    }
+
+
+@router.get("/api/pnl-curves/refresh-status")
+async def pnl_curves_refresh_status():
+    return {
+        "code": 0,
+        "data": {
+            "refreshing": pnl_service.is_refreshing(),
+            "refresh_state": pnl_service.get_refresh_state(),
+        },
+    }

@@ -1,0 +1,384 @@
+{% extends "base.html" %}
+{% block title %}盈亏曲线 - Polymarket 数据后台{% endblock %}
+{% block topbar_title %}盈亏曲线{% endblock %}
+
+{% block extra_head %}
+<style>
+    .pnl-page { padding: 0.9rem 1rem; }
+    .pnl-top {
+        display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+        padding: 0.85rem 1rem; background: #fff; border: 1px solid #e6eaf0;
+        border-radius: 8px; box-shadow: 0 1px 3px rgba(15,23,42,.08); margin-bottom: 0.9rem;
+    }
+    .pnl-title-line { display: flex; align-items: baseline; gap: 0.6rem; min-width: 0; }
+    .pnl-title { font-size: 1.02rem; font-weight: 600; color: #0f172a; }
+    .pnl-subtle { font-size: 0.78rem; color: #64748b; }
+    .pnl-refresh-badge { font-size: 0.75rem; }
+    .pnl-panel { background: #fff; border: 1px solid #e6eaf0; border-radius: 8px; box-shadow: 0 1px 3px rgba(15,23,42,.08); overflow: hidden; }
+    .pnl-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    .pnl-table th {
+        background: #f8fafc; color: #475569; font-weight: 600; text-align: left;
+        padding: 0.55rem 0.7rem; border-bottom: 1px solid #e9ecef; white-space: nowrap;
+        cursor: pointer; user-select: none; position: sticky; top: 0; z-index: 1;
+    }
+    .pnl-table td { padding: 0.5rem 0.7rem; border-bottom: 1px solid #f1f5f9; white-space: nowrap; }
+    .pnl-table tbody tr:hover { background: #f8fafc; cursor: pointer; }
+    .pnl-avatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; background: #e2e8f0; }
+    .pnl-avatar-fallback {
+        width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
+        align-items: center; justify-content: center; font-size: 0.72rem;
+        font-weight: 600; color: #fff; background: #64748b; flex-shrink: 0;
+    }
+    .pnl-user-cell { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
+    .pnl-name { font-weight: 600; color: #0f172a; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+    .pnl-wallet { font-size: 0.7rem; color: #94a3b8; max-width: 120px; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
+    .pnl-stale { color: #f59e0b; font-size: 0.72rem; }
+    .pnl-fresh { color: #10b981; font-size: 0.72rem; }
+    .pnl-modal-metrics { display: flex; flex-wrap: wrap; gap: 0.75rem 1.4rem; padding: 0.8rem 1rem; }
+    .pnl-modal-metric b { display: block; font-size: 0.95rem; color: #0f172a; font-variant-numeric: tabular-nums; }
+    .pnl-modal-metric span { font-size: 0.72rem; color: #64748b; }
+    .pnl-chart-wrap { padding: 0.5rem 1rem 1rem; }
+    #pnlChart { width: 100%; height: 320px; display: block; background: #fff; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="pnl-page">
+    <div class="pnl-top">
+        <div class="pnl-title-line">
+            <span class="pnl-title">盈亏曲线</span>
+            <span class="pnl-subtle" id="pnlTotalText">加载中...</span>
+        </div>
+        <span class="pnl-refresh-badge" id="pnlRefreshBadge"></span>
+        <div style="margin-left:auto; display:flex; gap:0.5rem; align-items:center;">
+            <input id="pnlKeyword" type="text" class="form-control form-control-sm" style="width:200px;" placeholder="搜索用户名/钱包">
+            <button class="btn btn-sm btn-outline-secondary" onclick="loadPnlCurves(true)">搜索</button>
+            <button class="btn btn-sm btn-primary" onclick="triggerRefresh()">
+                <i class="bi bi-arrow-clockwise me-1"></i>批量更新
+            </button>
+        </div>
+    </div>
+
+    <div class="pnl-panel">
+        <table class="pnl-table">
+            <thead>
+                <tr>
+                    <th onclick="sortBy('all_roi')">全部ROI <i class="bi bi-arrow-down-up"></i></th>
+                    <th>用户</th>
+                    <th onclick="sortBy('position_value')">持仓价值 <i class="bi bi-arrow-down-up"></i></th>
+                    <th onclick="sortBy('total_pnl')">总盈亏 <i class="bi bi-arrow-down-up"></i></th>
+                    <th onclick="sortBy('total_volume')">交易量 <i class="bi bi-arrow-down-up"></i></th>
+                    <th onclick="sortBy('max_win')">最高赢利 <i class="bi bi-arrow-down-up"></i></th>
+                    <th onclick="sortBy('total_predictions')">总预测 <i class="bi bi-arrow-down-up"></i></th>
+                    <th onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up"></i></th>
+                    <th>上次更新</th>
+                </tr>
+            </thead>
+            <tbody id="pnlTableBody"></tbody>
+        </table>
+        <div id="pnlEmpty" class="text-center text-muted py-4 d-none">暂无数据，点击右上角「批量更新」拉取盈亏曲线</div>
+        <div id="pnlLoading" class="text-center text-muted py-4">加载中...</div>
+    </div>
+</div>
+
+<!-- 曲线弹窗 -->
+<div class="modal fade" id="pnlCurveModal" tabindex="-1">
+    <div class="modal-dialog modal-lg modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h6 class="modal-title">盈亏曲线</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body p-0" id="pnlCurveModalBody">
+                <div class="pnl-modal-metrics" id="pnlModalMetrics"></div>
+                <div class="pnl-chart-wrap">
+                    <canvas id="pnlChart" width="900" height="320"></canvas>
+                    <div id="pnlChartTooltip" style="position:relative;height:0;overflow:visible;pointer-events:none;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+(function () {
+    let pnlState = {
+        sortBy: 'all_roi',
+        sortDir: 'desc',
+        keyword: '',
+        items: [],
+        selected: null,
+        points: [],
+    };
+
+    function fmtMoney(n) {
+        if (n == null || n === undefined) return '-';
+        n = parseFloat(n);
+        if (isNaN(n)) return '-';
+        const sign = n < 0 ? '-' : '';
+        const abs = Math.abs(n);
+        if (abs >= 10000) return sign + (abs / 10000).toFixed(2) + '万';
+        return sign + abs.toFixed(2);
+    }
+
+    function fmtROI(r) {
+        if (r == null || r === undefined) return '--';
+        r = parseFloat(r);
+        if (isNaN(r)) return '--';
+        return (r * 100).toFixed(2) + '%';
+    }
+
+    function roiClass(r) {
+        if (r == null) return '';
+        r = parseFloat(r);
+        if (r > 0.03) return 'text-success';
+        if (r >= 0) return 'text-dark';
+        return 'text-danger';
+    }
+
+    function fmtTime(iso) {
+        if (!iso) return '从未更新';
+        try {
+            const d = new Date(iso);
+            if (isNaN(d.getTime())) return iso;
+            const pad = (x) => String(x).padStart(2, '0');
+            return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        } catch (e) { return iso; }
+    }
+
+    function avatarHtml(item) {
+        const name = (item.user_name || '?').trim();
+        const initial = name ? name.charAt(0).toUpperCase() : '?';
+        if (item.avatar_url) {
+            return '<img class="pnl-avatar" src="' + item.avatar_url + '" alt="" onerror="this.outerHTML=\'<span class=&quot;pnl-avatar-fallback&quot;>' + initial + '</span>\'">';
+        }
+        return '<span class="pnl-avatar-fallback">' + initial + '</span>';
+    }
+
+    function renderItems() {
+        const body = document.getElementById('pnlTableBody');
+        const empty = document.getElementById('pnlEmpty');
+        const loading = document.getElementById('pnlLoading');
+        if (loading) loading.classList.add('d-none');
+        if (!pnlState.items.length) {
+            body.innerHTML = '';
+            if (empty) empty.classList.remove('d-none');
+            document.getElementById('pnlTotalText').textContent = '共 0 位用户';
+            return;
+        }
+        if (empty) empty.classList.add('d-none');
+        document.getElementById('pnlTotalText').textContent = '共 ' + pnlState.items.length + ' 位用户';
+        body.innerHTML = pnlState.items.map(function (item) {
+            const stale = item.cache_stale;
+            return '<tr onclick="openCurve(\'' + item.proxy_wallet + '\', event)">' +
+                '<td class="' + roiClass(item.all_roi) + '" style="font-weight:600;">' + fmtROI(item.all_roi) + '</td>' +
+                '<td><div class="pnl-user-cell">' + avatarHtml(item) +
+                    '<div style="min-width:0;"><div class="pnl-name">' + (item.user_name || '-') + '</div>' +
+                    '<div class="pnl-wallet" title="' + item.proxy_wallet + '">' + item.proxy_wallet + '</div></div></div></td>' +
+                '<td>' + fmtMoney(item.position_value) + '</td>' +
+                '<td class="' + (parseFloat(item.total_pnl) >= 0 ? 'text-success' : 'text-danger') + '">' + fmtMoney(item.total_pnl) + '</td>' +
+                '<td>' + fmtMoney(item.total_volume) + '</td>' +
+                '<td>' + fmtMoney(item.max_win) + '</td>' +
+                '<td>' + (item.total_predictions ?? 0) + '</td>' +
+                '<td>' + (item.profile_views ?? 0) + '</td>' +
+                '<td><span class="' + (stale ? 'pnl-stale' : 'pnl-fresh') + '">' + fmtTime(item.fetched_at) + (stale ? '（过期）' : '') + '</span></td>' +
+                '</tr>';
+        }).join('');
+    }
+
+    async function loadPnlCurves(keepSort) {
+        if (!keepSort) { pnlState.sortBy = 'all_roi'; pnlState.sortDir = 'desc'; }
+        pnlState.keyword = (document.getElementById('pnlKeyword').value || '').trim();
+        const params = new URLSearchParams({
+            limit: 500, offset: 0,
+            sort_by: pnlState.sortBy, sort_dir: pnlState.sortDir,
+            keyword: pnlState.keyword,
+        });
+        try {
+            const resp = await fetch('/api/pnl-curves/list?' + params.toString());
+            const result = await resp.json();
+            if (result.code !== 0) throw new Error(result.msg || 'load failed');
+            pnlState.items = result.data.items || [];
+            renderItems();
+            updateRefreshBadge(result.data.refreshing, result.data.refresh_state);
+        } catch (e) {
+            console.error(e);
+            document.getElementById('pnlLoading').textContent = '加载失败：' + e.message;
+        }
+    }
+
+    function updateRefreshBadge(refreshing, state) {
+        const badge = document.getElementById('pnlRefreshBadge');
+        if (!badge) return;
+        if (refreshing) {
+            badge.innerHTML = '<span class="badge bg-warning text-dark">批量更新中（' + (state ? (state.ok + state.fail) : 0) + '/' + (state ? state.total : 0) + '）</span>';
+        } else {
+            const st = state || {};
+            const done = st.last_finished_at ? fmtTime(st.last_finished_at) : '';
+            badge.innerHTML = '<span class="badge bg-secondary">' + (st.total ? ('上次更新 ' + st.total + ' 个账号 ' + done) : '尚未批量更新') + '</span>';
+        }
+    }
+
+    function sortBy(field) {
+        if (pnlState.sortBy === field) {
+            pnlState.sortDir = pnlState.sortDir === 'desc' ? 'asc' : 'desc';
+        } else {
+            pnlState.sortBy = field;
+            pnlState.sortDir = 'desc';
+        }
+        loadPnlCurves(true);
+    }
+
+    async function triggerRefresh() {
+        try {
+            const resp = await fetch('/api/pnl-curves/refresh', { method: 'POST' });
+            const result = await resp.json();
+            if (result.code !== 0) throw new Error(result.msg || 'refresh failed');
+            updateRefreshBadge(result.data.refreshing, result.data.refresh_state);
+            alert(result.data.started ? '已触发批量更新，将在后台执行' : '已有批量更新任务在运行');
+        } catch (e) {
+            alert('触发失败：' + e.message);
+        }
+    }
+
+    // 折线图：Canvas 自绘，支持 hover 显示时间与值
+    function drawPnlChart(points) {
+        const canvas = document.getElementById('pnlChart');
+        if (!canvas) return;
+        const ctx = canvas.getContext('2d');
+        const dpr = window.devicePixelRatio || 1;
+        const rect = canvas.getBoundingClientRect();
+        const width = Math.max(320, Math.floor(rect.width || canvas.clientWidth || 900));
+        const height = 320;
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, width, height);
+        pnlState.points = points;
+        if (!points || points.length < 2) {
+            ctx.fillStyle = '#94a3b8';
+            ctx.font = '13px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('暂无曲线数据', width / 2, height / 2);
+            return;
+        }
+        const pad = { left: 56, right: 16, top: 16, bottom: 28 };
+        const plotW = width - pad.left - pad.right;
+        const plotH = height - pad.top - pad.bottom;
+        const ts = points.map(function (p) { return p.t; });
+        const vals = points.map(function (p) { return p.p; });
+        const tMin = ts[0], tMax = ts[ts.length - 1];
+        let vMin = Math.min.apply(null, vals), vMax = Math.max.apply(null, vals);
+        if (vMax - vMin < 1e-9) { vMin -= 1; vMax += 1; }
+        const x = function (t) { return pad.left + (t - tMin) / (tMax - tMin) * plotW; };
+        const y = function (v) { return pad.top + (1 - (v - vMin) / (vMax - vMin)) * plotH; };
+
+        // 网格 + Y 轴
+        ctx.strokeStyle = '#eef2f7';
+        ctx.fillStyle = '#64748b';
+        ctx.font = '10px sans-serif';
+        ctx.textAlign = 'right';
+        for (let i = 0; i <= 4; i++) {
+            const v = vMin + (vMax - vMin) * i / 4;
+            const yy = y(v);
+            ctx.beginPath(); ctx.moveTo(pad.left, yy); ctx.lineTo(width - pad.right, yy); ctx.stroke();
+            ctx.fillText(fmtMoney(v), pad.left - 6, yy + 3);
+        }
+        // X 轴时间标签（均匀取 6 个）
+        ctx.textAlign = 'center';
+        for (let i = 0; i <= 5; i++) {
+            const t = tMin + (tMax - tMin) * i / 5;
+            const d = new Date(t * 1000);
+            const label = (d.getMonth() + 1) + '-' + d.getDate();
+            ctx.fillText(label, x(t), height - 8);
+        }
+        // 折线 + 渐变填充
+        ctx.beginPath();
+        points.forEach(function (p, idx) {
+            if (idx === 0) ctx.moveTo(x(p.t), y(p.p));
+            else ctx.lineTo(x(p.t), y(p.p));
+        });
+        ctx.strokeStyle = '#3b82f6';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        // 末点标记
+        const last = points[points.length - 1];
+        ctx.beginPath();
+        ctx.arc(x(last.t), y(last.p), 3, 0, Math.PI * 2);
+        ctx.fillStyle = '#3b82f6';
+        ctx.fill();
+        // 零线
+        if (vMin < 0 && vMax > 0) {
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(pad.left, y(0)); ctx.lineTo(width - pad.right, y(0)); ctx.stroke();
+            ctx.setLineDash([]);
+        }
+        // hover
+        canvas.onmousemove = function (ev) {
+            const r = canvas.getBoundingClientRect();
+            const mx = ev.clientX - r.left;
+            const nx = (mx - pad.left) / plotW * (tMax - tMin) + tMin;
+            let best = points[0];
+            for (let i = 1; i < points.length; i++) {
+                if (Math.abs(points[i].t - nx) < Math.abs(best.t - nx)) best = points[i];
+            }
+            const d = new Date(best.t * 1000);
+            const label = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') +
+                ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+            const tip = document.getElementById('pnlChartTooltip');
+            if (tip) tip.innerHTML = '<div style="position:absolute;left:' + x(best.t) + 'px;top:' + (y(best.p) - 34) +
+                'px;transform:translateX(-50%);background:rgba(15,23,42,.88);color:#fff;font-size:11px;padding:4px 8px;border-radius:6px;white-space:nowrap;">' +
+                label + '<br>' + fmtMoney(best.p) + ' USDC</div>';
+        };
+        canvas.onmouseleave = function () {
+            const tip = document.getElementById('pnlChartTooltip');
+            if (tip) tip.innerHTML = '';
+        };
+    }
+
+    window.openCurve = async function (wallet, event) {
+        if (event) event.stopPropagation();
+        const modal = new bootstrap.Modal(document.getElementById('pnlCurveModal'));
+        document.getElementById('pnlChartTooltip').innerHTML = '';
+        const item = pnlState.items.find(function (i) { return i.proxy_wallet === wallet; }) || {};
+        document.getElementById('pnlModalMetrics').innerHTML =
+            '<div class="pnl-modal-metric"><b>' + fmtROI(item.all_roi) + '</b><span>全部ROI</span></div>' +
+            '<div class="pnl-modal-metric"><b>' + fmtMoney(item.position_value) + '</b><span>持仓价值</span></div>' +
+            '<div class="pnl-modal-metric"><b>' + fmtMoney(item.total_pnl) + '</b><span>总盈亏</span></div>' +
+            '<div class="pnl-modal-metric"><b>' + fmtMoney(item.total_volume) + '</b><span>交易量</span></div>' +
+            '<div class="pnl-modal-metric"><b>' + fmtMoney(item.max_win) + '</b><span>最高赢利</span></div>' +
+            '<div class="pnl-modal-metric"><b>' + (item.total_predictions ?? 0) + '</b><span>总预测</span></div>' +
+            '<div class="pnl-modal-metric"><b>' + (item.profile_views ?? 0) + '</b><span>浏览量</span></div>' +
+            '<div class="pnl-modal-metric" style="min-width:180px;"><b style="font-size:0.8rem;overflow:hidden;text-overflow:ellipsis;max-width:180px;">' + (item.user_name || '-') + '</b><span>' + wallet + '</span></div>';
+        modal.show();
+        drawPnlChart([]);
+        try {
+            const resp = await fetch('/api/pnl-curves/curve?wallet=' + encodeURIComponent(wallet));
+            const result = await resp.json();
+            if (result.code === 0) {
+                drawPnlChart(result.data.points || []);
+                updateRefreshBadge(result.data.refreshing, null);
+            }
+        } catch (e) {
+            console.error(e);
+        }
+    };
+
+    window.sortBy = sortBy;
+    window.loadPnlCurves = loadPnlCurves;
+    window.triggerRefresh = triggerRefresh;
+    document.getElementById('pnlKeyword').addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') loadPnlCurves(true);
+    });
+    loadPnlCurves(false);
+    setInterval(function () {
+        fetch('/api/pnl-curves/refresh-status').then(function (r) { return r.json(); }).then(function (res) {
+            if (res.code === 0) updateRefreshBadge(res.data.refreshing, res.data.refresh_state);
+        }).catch(function () {});
+    }, 15000);
+})();
+</script>
+{% endblock %}

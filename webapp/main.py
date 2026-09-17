@@ -33,7 +33,7 @@ from webapp.services.scheduled_tasks import ScheduledTaskManager
 from webapp.jobs.followed_position_monitor import FollowedPositionMonitor
 
 # ── 路由 ────────────────────────────────────────────────────────────────
-from webapp.routers import account_score, leaderboard_tracker, market_management, positions_management, scheduled_tasks, trading, user_diagnostic
+from webapp.routers import account_score, leaderboard_tracker, market_management, pnl_curves, positions_management, scheduled_tasks, trading, user_diagnostic
 from src.utils.database import Database
 
 
@@ -150,6 +150,7 @@ async def catch_exceptions(request: Request, call_next):
 
 # 注册路由
 app.include_router(leaderboard_tracker.router)
+app.include_router(pnl_curves.router)
 app.include_router(account_score.router)
 app.include_router(market_management.router)
 app.include_router(positions_management.router)

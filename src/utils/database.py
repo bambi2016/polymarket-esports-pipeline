@@ -889,6 +889,24 @@ class Database:
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS user_pnl_cache (
+                proxy_wallet TEXT PRIMARY KEY,
+                user_name TEXT DEFAULT '',
+                avatar_url TEXT DEFAULT '',
+                all_roi REAL,
+                latest_pnl REAL DEFAULT 0,
+                points_json TEXT DEFAULT '[]',
+                fetched_at TEXT DEFAULT '',
+                created_at TEXT DEFAULT (datetime('now')),
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        cursor.execute("""
+            CREATE INDEX IF NOT EXISTS idx_user_pnl_cache_fetched_at
+            ON user_pnl_cache(fetched_at DESC)
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS polymarket_order_attempts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 market_title TEXT DEFAULT '',
@@ -6041,6 +6059,176 @@ class Database:
             return [dict(r) for r in rows]
         finally:
             conn.close()
+
+    def upsert_user_pnl_cache(self, record: Dict[str, Any]) -> bool:
+        """保存盈亏曲线页缓存：曲线点 + 全部ROI快照 + 头像 + 上次更新时间。"""
+        wallet = str(record.get("proxy_wallet") or record.get("wallet") or "").strip().lower()
+        if not wallet:
+            return False
+        points = record.get("points") or record.get("data") or []
+        clean_points = []
+        if isinstance(points, list):
+            for item in points:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    t = float(item.get("t") or item.get("timestamp") or item.get("time") or 0)
+                    p = float(item.get("p") or item.get("pnl") or item.get("value") or item.get("profit") or 0)
+                except (TypeError, ValueError):
+                    continue
+                if t <= 0:
+                    continue
+                clean_points.append({"t": int(t), "p": p})
+        clean_points.sort(key=lambda item: item["t"])
+        latest_pnl = float(clean_points[-1].get("p") or 0) if clean_points else 0.0
+        fetched_at = str(record.get("fetched_at") or datetime.now().isoformat())
+        user_name = str(record.get("user_name") or "").strip()
+        avatar_url = str(record.get("avatar_url") or "").strip()
+        all_roi = record.get("all_roi")
+        conn = self._get_conn()
+        cursor = conn.cursor()
+        try:
+            cursor.execute("""
+                INSERT INTO user_pnl_cache (
+                    proxy_wallet, user_name, avatar_url, all_roi,
+                    latest_pnl, points_json, fetched_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                ON CONFLICT(proxy_wallet) DO UPDATE SET
+                    user_name=excluded.user_name,
+                    avatar_url=CASE WHEN excluded.avatar_url != '' THEN excluded.avatar_url ELSE user_pnl_cache.avatar_url END,
+                    all_roi=excluded.all_roi,
+                    latest_pnl=excluded.latest_pnl,
+                    points_json=excluded.points_json,
+                    fetched_at=excluded.fetched_at,
+                    updated_at=datetime('now')
+            """, (
+                wallet, user_name, avatar_url,
+                all_roi if all_roi is not None else None,
+                latest_pnl,
+                json.dumps(clean_points, ensure_ascii=False),
+                fetched_at,
+            ))
+            conn.commit()
+            return True
+        except Exception as exc:
+            print(f"Upsert user_pnl_cache error: {exc}")
+            return False
+        finally:
+            conn.close()
+
+    def list_pnl_curve_accounts(self) -> List[Dict[str, str]]:
+        """盈亏曲线页用户集合：关注账号 ∪ 跟单追踪列表（按钱包去重）。"""
+        conn = self._get_conn()
+        try:
+            rows = conn.execute("""
+                SELECT wallet, user_name FROM (
+                    SELECT proxy_wallet AS wallet, user_name FROM followed_accounts
+                    WHERE proxy_wallet IS NOT NULL AND proxy_wallet != ''
+                    UNION
+                    SELECT proxy_wallet AS wallet, user_name FROM leaderboard_trackers
+                    WHERE proxy_wallet IS NOT NULL AND proxy_wallet != ''
+                ) GROUP BY wallet
+                ORDER BY wallet
+            """).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def get_user_pnl_cache(self, proxy_wallet: str) -> Optional[Dict[str, Any]]:
+        """查询单个用户的盈亏曲线缓存。"""
+        wallet = str(proxy_wallet or "").strip().lower()
+        if not wallet:
+            return None
+        conn = self._get_conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM user_pnl_cache WHERE proxy_wallet = ?",
+                (wallet,),
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+    def list_user_pnl_dashboard(
+        self,
+        limit: int = 100,
+        offset: int = 0,
+        sort_by: str = "all_roi",
+        sort_dir: str = "desc",
+        keyword: str = "",
+    ) -> Dict[str, Any]:
+        """盈亏曲线页列表：关联 leaderboard_trackers 指标 + user_pnl_cache 曲线缓存。
+
+        全部ROI 统一按 总盈亏/交易量（profile_total_pnl / profile_total_volume）计算，
+        交易量为 0 或无数据时为 NULL。
+        """
+        conn = self._get_conn()
+        conditions = []
+        params: list = []
+        if keyword:
+            conditions.append("(COALESCE(lt.user_name, '') LIKE ? OR lt.proxy_wallet LIKE ?)")
+            params += [f"%{keyword}%", f"%{keyword}%"]
+        where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""
+        sort_dir_sql = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
+        sort_expr_map = {
+            "all_roi": "COALESCE(lt.profile_total_volume, 0) > 0",
+            "position_value": "lt.profile_position_value",
+            "total_pnl": "lt.profile_total_pnl",
+            "total_volume": "lt.profile_total_volume",
+            "max_win": "lt.profile_max_win",
+            "total_predictions": "lt.profile_total_predictions",
+            "profile_views": "lt.profile_views",
+            "user_name": "COALESCE(NULLIF(lt.user_name, ''), upc.user_name, '')",
+        }
+        if sort_by not in sort_expr_map:
+            sort_by = "all_roi"
+        if sort_by == "all_roi":
+            order_sql = (
+                "CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0 THEN 0 ELSE 1 END ASC, "
+                "CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0 "
+                "THEN COALESCE(lt.profile_total_pnl, 0) / COALESCE(lt.profile_total_volume, 0) "
+                "ELSE NULL END " + sort_dir_sql
+            )
+        else:
+            expr = sort_expr_map[sort_by]
+            order_sql = f"{expr} {sort_dir_sql}"
+        # 只取每个钱包最新 data_date 的行
+        latest_sql = """
+            FROM leaderboard_trackers lt
+            INNER JOIN (
+                SELECT proxy_wallet AS w3, MAX(data_date) AS d3
+                FROM leaderboard_trackers GROUP BY proxy_wallet
+            ) ml ON ml.w3 = lt.proxy_wallet AND ml.d3 = lt.data_date
+            LEFT JOIN user_pnl_cache upc ON upc.proxy_wallet = lt.proxy_wallet
+        """
+        total = conn.execute(
+            f"SELECT COUNT(*) AS cnt {latest_sql} {where_sql}",
+            tuple(params),
+        ).fetchone()["cnt"]
+        rows = conn.execute(
+            f"""SELECT
+                    lt.proxy_wallet,
+                    COALESCE(NULLIF(lt.user_name, ''), upc.user_name, '') AS user_name,
+                    upc.avatar_url,
+                    CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0
+                         THEN COALESCE(lt.profile_total_pnl, 0) / COALESCE(lt.profile_total_volume, 0)
+                         ELSE NULL END AS all_roi,
+                    COALESCE(lt.profile_position_value, 0) AS position_value,
+                    COALESCE(lt.profile_total_pnl, 0) AS total_pnl,
+                    COALESCE(lt.profile_total_volume, 0) AS total_volume,
+                    COALESCE(lt.profile_max_win, 0) AS max_win,
+                    COALESCE(lt.profile_total_predictions, 0) AS total_predictions,
+                    COALESCE(lt.profile_views, 0) AS profile_views,
+                    upc.latest_pnl,
+                    upc.fetched_at,
+                    upc.updated_at
+                {latest_sql}
+                {where_sql}
+                ORDER BY {order_sql}
+                LIMIT ? OFFSET ?""",
+            tuple(params) + (limit, offset),
+        ).fetchall()
+        return {"total": total, "items": [dict(r) for r in rows]}
 
     def close(self):
         pass
