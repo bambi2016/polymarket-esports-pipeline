@@ -71,6 +71,9 @@
     .pnl-name { font-weight: 600; color: #0f172a; max-width: 130px; overflow: hidden; text-overflow: ellipsis; display: block; }
     .pnl-name:hover { color: #003b95; text-decoration: underline; }
     .pnl-wallet { font-size: 0.7rem; color: #94a3b8; max-width: 120px; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
+    .pnl-follow-btn { font-size: 0.7rem; padding: 0.08rem 0.55rem; line-height: 1.3; border-radius: 6px; margin-top: 0.25rem; color: #003b95; border: 1px solid #003b95; background: #fff; cursor: pointer; }
+    .pnl-follow-btn:hover { background: #eef4ff; }
+    .pnl-follow-btn.followed { color: #10b981; border-color: #10b981; background: #f0fdf4; cursor: default; }
     .pnl-stale { color: #f59e0b; font-size: 0.72rem; }
     .pnl-fresh { color: #10b981; font-size: 0.72rem; }
     .pnl-pager { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 1rem; border-top: 1px solid #e9ecef; flex-wrap: wrap; }
@@ -285,6 +288,29 @@
         return 'https://polymarket.com/zh/@' + encodeURIComponent(name);
     }
 
+    // 关注账号：调 /api/followed-accounts/add
+    window.followAccount = function (wallet, btn, ev) {
+        if (ev) ev.stopPropagation();
+        if (!wallet || (btn && btn.dataset.loading === '1')) return;
+        if (btn) { btn.dataset.loading = '1'; btn.textContent = '处理中...'; }
+        fetch('/api/followed-accounts/add?wallet=' + encodeURIComponent(wallet), { method: 'POST' })
+            .then(function (r) { return r.json(); })
+            .then(function (res) {
+                if (btn) { btn.dataset.loading = ''; }
+                if (res.code === 0) {
+                    if (btn) { btn.disabled = true; btn.textContent = '已关注'; btn.classList.add('followed'); }
+                    if (window.showToast) window.showToast('已加入关注列表');
+                } else {
+                    if (btn) { btn.textContent = '＋ 关注'; }
+                    if (window.showToast) window.showToast(res.msg || '关注失败', 'danger');
+                }
+            })
+            .catch(function () {
+                if (btn) { btn.dataset.loading = ''; btn.textContent = '＋ 关注'; }
+                if (window.showToast) window.showToast('关注失败，请重试', 'danger');
+            });
+    };
+
     // 固定 6 个月时间窗口（今天往前约 6 个月），曲线右对齐到「今天」
     function sixMonthWindow() {
         const tEnd = Math.floor(Date.now() / 1000);
@@ -371,13 +397,17 @@
             const nameHtml = profileUrl
                 ? '<a class="pnl-name" href="' + profileUrl + '" target="_blank" rel="noopener" title="打开 Polymarket 用户主页" onclick="event.stopPropagation()">' + (item.user_name || '-') + '</a>'
                 : '<span class="pnl-name">' + (item.user_name || '-') + '</span>';
+            const followBtnHtml = (item.is_followed == 1)
+                ? '<button type="button" class="pnl-follow-btn followed" disabled>已关注</button>'
+                : '<button type="button" class="pnl-follow-btn" onclick="window.followAccount(\'' + item.proxy_wallet + '\', this, event)">＋ 关注</button>';
             return '<tr onclick="openCurve(\'' + item.proxy_wallet + '\', event)">' +
                 '<td colspan="9"><div class="pnl-row">' +
                     '<div class="pnl-row-top">' +
                         '<div class="pnl-cell"><span class="pnl-cell-label">全部ROI</span><span class="' + roiClass(item.all_roi) + '" style="font-weight:600;font-size:0.9rem;">' + fmtROI(item.all_roi) + '</span></div>' +
                         '<div class="pnl-cell"><div class="pnl-user-cell">' + avatarHtml(item) +
                             '<div style="min-width:0;">' + nameHtml +
-                            '<div class="pnl-wallet" title="' + item.proxy_wallet + '">' + item.proxy_wallet + '</div></div></div></div>' +
+                            '<div class="pnl-wallet" title="' + item.proxy_wallet + '">' + item.proxy_wallet + '</div>' +
+                            followBtnHtml + '</div></div></div>' +
                         '<div class="pnl-cell"><span class="pnl-cell-label">持仓价值</span><span>' + fmtMoney(item.position_value) + '</span></div>' +
                         '<div class="pnl-cell"><span class="pnl-cell-label">总盈亏</span><span class="' + pnlColor + '">' + fmtMoney(item.total_pnl) + '</span></div>' +
                         '<div class="pnl-cell"><span class="pnl-cell-label">交易量</span><span>' + fmtMoney(item.total_volume) + '</span></div>' +

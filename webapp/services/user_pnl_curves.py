@@ -68,6 +68,16 @@ def _latest_profile_metrics(db: Database, wallet: str):
         conn.close()
 
 
+def _f(value, default: float = 0.0) -> float:
+    """安全转 float。"""
+    if value is None or value == "":
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> dict:
     """更新单个用户的盈亏曲线缓存，返回状态信息。"""
     wallet = str(wallet or "").strip().lower()
@@ -82,31 +92,44 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
     except Exception as exc:
         return {"wallet": wallet, "ok": False, "reason": f"pnl fetch failed: {exc}"}
 
-    # 2) 头像（有 user_name 才抓，抓不到不阻塞）
-    avatar_url = ""
+    # 2) 用户页 5 指标 + 头像（有 user_name 才抓，抓不到不阻塞）
     user_name = (user_name or "").strip().lstrip("@")
+    profile = {}
     if user_name:
         try:
-            profile = fetch_profile_stats(user_name)
-            avatar_url = profile.get("avatar_url") or ""
+            profile = fetch_profile_stats(user_name) or {}
         except Exception:
-            avatar_url = ""
+            profile = {}
+    avatar_url = str(profile.get("avatar_url") or "").strip()
+    pos_value = _f(profile.get("position_value"))
+    prof_pnl = _f(profile.get("total_pnl"))
+    prof_volume = _f(profile.get("total_volume"))
+    prof_max_win = _f(profile.get("max_win"))
+    prof_pred = int(_f(profile.get("total_predictions")) or 0)
 
-    # 3) 全部ROI = 总盈亏/交易量（leaderboard_trackers 最新采集值）
+    # 3) 全部ROI = 总盈亏/交易量：优先用户页实时值，fallback leaderboard_trackers
     all_roi = None
-    try:
-        pnl = float(_latest_profile_metrics(db, wallet)[0] or 0)
-        volume = float(_latest_profile_metrics(db, wallet)[1] or 0)
-        if volume > 0:
-            all_roi = pnl / volume
-    except (TypeError, ValueError):
-        all_roi = None
+    if prof_volume > 0:
+        all_roi = prof_pnl / prof_volume
+    else:
+        try:
+            pnl = float(_latest_profile_metrics(db, wallet)[0] or 0)
+            volume = float(_latest_profile_metrics(db, wallet)[1] or 0)
+            if volume > 0:
+                all_roi = pnl / volume
+        except (TypeError, ValueError):
+            all_roi = None
 
     ok = db.upsert_user_pnl_cache({
         "proxy_wallet": wallet,
         "user_name": user_name,
         "avatar_url": avatar_url,
         "all_roi": all_roi,
+        "position_value": pos_value,
+        "total_pnl": prof_pnl,
+        "total_volume": prof_volume,
+        "max_win": prof_max_win,
+        "total_predictions": prof_pred,
         "points": points,
         "fetched_at": datetime.now().isoformat(),
     })

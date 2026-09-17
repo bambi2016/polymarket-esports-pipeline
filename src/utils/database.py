@@ -58,6 +58,16 @@ def _activity_hour_bucket(timestamp: Any) -> int:
 
 
 
+def _as_float(value, default: float = 0.0) -> float:
+    """安全转 float；None/非法返回 default。"""
+    if value is None or value == "":
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 class Database:
     """数据库操作封装"""
 
@@ -896,11 +906,30 @@ class Database:
                 all_roi REAL,
                 latest_pnl REAL DEFAULT 0,
                 points_json TEXT DEFAULT '[]',
+                position_value REAL DEFAULT 0,
+                total_pnl REAL DEFAULT 0,
+                total_volume REAL DEFAULT 0,
+                max_win REAL DEFAULT 0,
+                total_predictions INTEGER DEFAULT 0,
                 fetched_at TEXT DEFAULT '',
                 created_at TEXT DEFAULT (datetime('now')),
                 updated_at TEXT DEFAULT (datetime('now'))
             )
         """)
+        # 老库迁移：补齐新增的 profile 指标列
+        existing_cols = {
+            row["name"]
+            for row in cursor.execute("PRAGMA table_info(user_pnl_cache)").fetchall()
+        }
+        for col, col_type in [
+            ("position_value", "REAL DEFAULT 0"),
+            ("total_pnl", "REAL DEFAULT 0"),
+            ("total_volume", "REAL DEFAULT 0"),
+            ("max_win", "REAL DEFAULT 0"),
+            ("total_predictions", "INTEGER DEFAULT 0"),
+        ]:
+            if col not in existing_cols:
+                cursor.execute(f"ALTER TABLE user_pnl_cache ADD COLUMN {col} {col_type}")
         cursor.execute("""
             CREATE INDEX IF NOT EXISTS idx_user_pnl_cache_fetched_at
             ON user_pnl_cache(fetched_at DESC)
@@ -6085,20 +6114,31 @@ class Database:
         user_name = str(record.get("user_name") or "").strip()
         avatar_url = str(record.get("avatar_url") or "").strip()
         all_roi = record.get("all_roi")
+        pos_value = _as_float(record.get("position_value"))
+        total_pnl = _as_float(record.get("total_pnl"))
+        total_volume = _as_float(record.get("total_volume"))
+        max_win = _as_float(record.get("max_win"))
+        total_pred = int(_as_float(record.get("total_predictions")) or 0)
         conn = self._get_conn()
         cursor = conn.cursor()
         try:
             cursor.execute("""
                 INSERT INTO user_pnl_cache (
                     proxy_wallet, user_name, avatar_url, all_roi,
-                    latest_pnl, points_json, fetched_at, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+                    latest_pnl, points_json, position_value, total_pnl, total_volume,
+                    max_win, total_predictions, fetched_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
                 ON CONFLICT(proxy_wallet) DO UPDATE SET
                     user_name=excluded.user_name,
                     avatar_url=CASE WHEN excluded.avatar_url != '' THEN excluded.avatar_url ELSE user_pnl_cache.avatar_url END,
                     all_roi=excluded.all_roi,
                     latest_pnl=excluded.latest_pnl,
                     points_json=excluded.points_json,
+                    position_value=excluded.position_value,
+                    total_pnl=excluded.total_pnl,
+                    total_volume=excluded.total_volume,
+                    max_win=excluded.max_win,
+                    total_predictions=excluded.total_predictions,
                     fetched_at=excluded.fetched_at,
                     updated_at=datetime('now')
             """, (
@@ -6106,6 +6146,7 @@ class Database:
                 all_roi if all_roi is not None else None,
                 latest_pnl,
                 json.dumps(clean_points, ensure_ascii=False),
+                pos_value, total_pnl, total_volume, max_win, total_pred,
                 fetched_at,
             ))
             conn.commit()
@@ -6174,14 +6215,15 @@ class Database:
             conditions.append("(COALESCE(lt.user_name, '') LIKE ? OR lt.proxy_wallet LIKE ?)")
             params += [f"%{keyword}%", f"%{keyword}%"]
         filter_exprs = {
-            "all_roi": "CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0 "
-                       "THEN COALESCE(lt.profile_total_pnl, 0) / COALESCE(lt.profile_total_volume, 0) "
+            "all_roi": "CASE WHEN COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) > 0 "
+                       "THEN COALESCE(NULLIF(upc.total_pnl, 0), lt.profile_total_pnl, 0) "
+                       "/ COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) "
                        "ELSE NULL END",
-            "position_value": "COALESCE(lt.profile_position_value, 0)",
-            "total_pnl": "COALESCE(lt.profile_total_pnl, 0)",
-            "total_volume": "COALESCE(lt.profile_total_volume, 0)",
-            "max_win": "COALESCE(lt.profile_max_win, 0)",
-            "total_predictions": "COALESCE(lt.profile_total_predictions, 0)",
+            "position_value": "COALESCE(NULLIF(upc.position_value, 0), lt.profile_position_value, 0)",
+            "total_pnl": "COALESCE(NULLIF(upc.total_pnl, 0), lt.profile_total_pnl, 0)",
+            "total_volume": "COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0)",
+            "max_win": "COALESCE(NULLIF(upc.max_win, 0), lt.profile_max_win, 0)",
+            "total_predictions": "COALESCE(NULLIF(upc.total_predictions, 0), lt.profile_total_predictions, 0)",
             "profile_views": "COALESCE(lt.profile_views, 0)",
         }
         filters = filters or {}
@@ -6201,22 +6243,23 @@ class Database:
         where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""
         sort_dir_sql = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
         sort_expr_map = {
-            "all_roi": "COALESCE(lt.profile_total_volume, 0) > 0",
-            "position_value": "lt.profile_position_value",
-            "total_pnl": "lt.profile_total_pnl",
-            "total_volume": "lt.profile_total_volume",
-            "max_win": "lt.profile_max_win",
-            "total_predictions": "lt.profile_total_predictions",
-            "profile_views": "lt.profile_views",
+            "all_roi": "COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) > 0",
+            "position_value": "COALESCE(NULLIF(upc.position_value, 0), lt.profile_position_value, 0)",
+            "total_pnl": "COALESCE(NULLIF(upc.total_pnl, 0), lt.profile_total_pnl, 0)",
+            "total_volume": "COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0)",
+            "max_win": "COALESCE(NULLIF(upc.max_win, 0), lt.profile_max_win, 0)",
+            "total_predictions": "COALESCE(NULLIF(upc.total_predictions, 0), lt.profile_total_predictions, 0)",
+            "profile_views": "COALESCE(lt.profile_views, 0)",
             "user_name": "COALESCE(NULLIF(lt.user_name, ''), upc.user_name, '')",
         }
         if sort_by not in sort_expr_map:
             sort_by = "all_roi"
         if sort_by == "all_roi":
             order_sql = (
-                "CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0 THEN 0 ELSE 1 END ASC, "
-                "CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0 "
-                "THEN COALESCE(lt.profile_total_pnl, 0) / COALESCE(lt.profile_total_volume, 0) "
+                "CASE WHEN COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) > 0 THEN 0 ELSE 1 END ASC, "
+                "CASE WHEN COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) > 0 "
+                "THEN COALESCE(NULLIF(upc.total_pnl, 0), lt.profile_total_pnl, 0) "
+                "/ COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) "
                 "ELSE NULL END " + sort_dir_sql
             )
         else:
@@ -6230,6 +6273,7 @@ class Database:
                 FROM leaderboard_trackers GROUP BY proxy_wallet
             ) ml ON ml.w3 = lt.proxy_wallet AND ml.d3 = lt.data_date
             LEFT JOIN user_pnl_cache upc ON upc.proxy_wallet = lt.proxy_wallet
+            LEFT JOIN followed_accounts fa ON fa.proxy_wallet = lt.proxy_wallet
         """
         total = conn.execute(
             f"SELECT COUNT(*) AS cnt {latest_sql} {where_sql}",
@@ -6238,16 +6282,18 @@ class Database:
         rows = conn.execute(
             f"""SELECT
                     lt.proxy_wallet,
+                    CASE WHEN fa.proxy_wallet IS NOT NULL THEN 1 ELSE 0 END AS is_followed,
                     COALESCE(NULLIF(lt.user_name, ''), upc.user_name, '') AS user_name,
                     upc.avatar_url,
-                    CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0
-                         THEN COALESCE(lt.profile_total_pnl, 0) / COALESCE(lt.profile_total_volume, 0)
+                    CASE WHEN COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) > 0
+                         THEN COALESCE(NULLIF(upc.total_pnl, 0), lt.profile_total_pnl, 0)
+                         / COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0)
                          ELSE NULL END AS all_roi,
-                    COALESCE(lt.profile_position_value, 0) AS position_value,
-                    COALESCE(lt.profile_total_pnl, 0) AS total_pnl,
-                    COALESCE(lt.profile_total_volume, 0) AS total_volume,
-                    COALESCE(lt.profile_max_win, 0) AS max_win,
-                    COALESCE(lt.profile_total_predictions, 0) AS total_predictions,
+                    COALESCE(NULLIF(upc.position_value, 0), lt.profile_position_value, 0) AS position_value,
+                    COALESCE(NULLIF(upc.total_pnl, 0), lt.profile_total_pnl, 0) AS total_pnl,
+                    COALESCE(NULLIF(upc.total_volume, 0), lt.profile_total_volume, 0) AS total_volume,
+                    COALESCE(NULLIF(upc.max_win, 0), lt.profile_max_win, 0) AS max_win,
+                    COALESCE(NULLIF(upc.total_predictions, 0), lt.profile_total_predictions, 0) AS total_predictions,
                     COALESCE(lt.profile_views, 0) AS profile_views,
                     upc.latest_pnl,
                     upc.fetched_at,

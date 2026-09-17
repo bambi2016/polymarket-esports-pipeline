@@ -424,6 +424,7 @@ PROFILE_STATS_LABEL_MAP = {
     "交易量": "total_volume",
     "最高赢利": "max_win",
     "预测": "total_predictions",
+    "浏览量": "profile_views",
 }
 
 
@@ -454,12 +455,39 @@ def _last_amount_before(text_before: str) -> float:
     return candidates[-1][1]
 
 
-def parse_profile_stats(html_text: str) -> Dict[str, float]:
-    """从 Polymarket 中文用户页 HTML 解析五个统计指标（纯函数，可复用）。
+def _parse_amount_text(amount_text: str) -> Optional[float]:
+    """解析指标金额文本：支持 $0.00 / +$45.6K / $1.1M / 47 / 5179。失败返回 None。"""
+    text = re.sub(r"<!--.*?-->", "", amount_text or "", flags=re.DOTALL).strip()
+    if not text:
+        return None
+    dollar = re.match(r"^([+-]?)\$\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KkMm]?)$", text)
+    if dollar:
+        value = _parse_usd_amount(dollar.group(2), dollar.group(3))
+        return -value if dollar.group(1) == "-" else value
+    plain = re.match(r"^([+-]?[0-9][0-9,]*(?:\.\d+)?)$", text)
+    if plain:
+        return float(plain.group(1).replace(",", ""))
+    return None
 
-    返回：{"position_value", "total_pnl", "total_volume", "max_win", "total_predictions"}
-    解析规则：按标签名定位，取标签前最近的一个金额；金额支持 $0.00 / +$45.6K / 2。
-    解析失败或缺失的指标返回 0。
+
+# 结构化配对：金额 <p class="text-lg..."> 与其后紧跟的标签 <p class="text-xs..."> 成对
+_STAT_PAIR_RE = re.compile(
+    r'<p[^>]*class="[^"]*text-lg[^"]*"[^>]*>(.*?)</p>\s*(?:<!--.*?-->\s*)*'
+    r'<p[^>]*class="[^"]*text-xs[^"]*"[^>]*>(.*?)</p>',
+    re.IGNORECASE | re.DOTALL,
+)
+# 浏览量：header 里的 <span>51<!-- --> <!-- -->浏览量</span>
+_VIEWS_RE = re.compile(r"([0-9][0-9,]*)\s*(?:<!--.*?-->\s*)*\s*浏览量")
+
+
+def parse_profile_stats(html_text: str) -> Dict[str, float]:
+    """从 Polymarket 中文用户页 HTML 解析五个统计指标 + 浏览量（纯函数，可复用）。
+
+    返回：{"position_value", "total_pnl", "total_volume", "max_win",
+          "total_predictions", "profile_views"}
+    解析规则：按「金额 <p class=text-lg> + 标签 <p class=text-xs>」相邻 DOM 结构配对，
+    不受页面其他位置同名文字干扰；金额支持 $0.00 / +$45.6K / $1.1M / 纯数字。
+    浏览量解析 header 中「N 浏览量」文本。解析失败或缺失的指标返回 0。
     """
     result = {
         "position_value": 0.0,
@@ -467,18 +495,29 @@ def parse_profile_stats(html_text: str) -> Dict[str, float]:
         "total_volume": 0.0,
         "max_win": 0.0,
         "total_predictions": 0,
+        "profile_views": 0,
     }
     text = html.unescape(str(html_text or ""))
-    for label, key in PROFILE_STATS_LABEL_MAP.items():
-        label_idx = text.find(label)
-        if label_idx < 0:
+    for amount_html, label_html in _STAT_PAIR_RE.findall(text):
+        label = html.unescape(re.sub(r"<[^>]+>", "", label_html)).strip()
+        key = PROFILE_STATS_LABEL_MAP.get(label)
+        if not key:
             continue
-        before = text[max(0, label_idx - 800):label_idx]
-        value = _last_amount_before(before)
-        if key == "total_predictions":
+        value = _parse_amount_text(amount_html)
+        if value is None:
+            continue
+        if key == "total_predictions" or key == "profile_views":
             result[key] = int(value)
         else:
             result[key] = value
+    # header 浏览量兜底（span 结构）：取第一个「N 浏览量」匹配
+    if result.get("profile_views", 0) == 0:
+        views_match = _VIEWS_RE.search(text)
+        if views_match:
+            try:
+                result["profile_views"] = int(views_match.group(1).replace(",", ""))
+            except (TypeError, ValueError):
+                pass
     return result
 
 
@@ -526,6 +565,7 @@ def fetch_profile_stats(user_name: str, retries: int = 2) -> Dict[str, float]:
         "total_volume": 0.0,
         "max_win": 0.0,
         "total_predictions": 0,
+        "profile_views": 0,
         "avatar_url": "",
     }
     user_name = (user_name or "").strip().lstrip("@")
