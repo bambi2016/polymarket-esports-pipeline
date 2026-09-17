@@ -15,14 +15,52 @@
     .pnl-subtle { font-size: 0.78rem; color: #64748b; }
     .pnl-refresh-badge { font-size: 0.75rem; }
     .pnl-panel { background: #fff; border: 1px solid #e6eaf0; border-radius: 8px; box-shadow: 0 1px 3px rgba(15,23,42,.08); overflow: hidden; }
-    .pnl-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
-    .pnl-table th {
-        background: #f8fafc; color: #475569; font-weight: 600; text-align: left;
-        padding: 0.55rem 0.7rem; border-bottom: 1px solid #e9ecef; white-space: nowrap;
-        cursor: pointer; user-select: none; position: sticky; top: 0; z-index: 1;
+    .pnl-panel-toolbar {
+        display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;
+        padding: 0.55rem 0.9rem; border-bottom: 1px solid #e9ecef; background: #fcfdfe;
     }
-    .pnl-table td { padding: 0.5rem 0.7rem; border-bottom: 1px solid #f1f5f9; white-space: nowrap; }
+    .pnl-table-wrap { overflow-x: auto; }
+    .pnl-table { width: 100%; border-collapse: collapse; font-size: 0.82rem; min-width: 1120px; }
+    .pnl-table th {
+        text-align: left; white-space: nowrap;
+    }
+    .pnl-table .header-row th {
+        background: #f8fafc; color: #4b5563; border-bottom: 1px solid #dfe5ee;
+        font-weight: 600; padding: 0.55rem 0.7rem; cursor: pointer; user-select: none;
+        position: sticky; top: 0; z-index: 2;
+    }
+    .pnl-table .header-row th .sort-icon { margin-left: 0.22rem; font-size: 0.72rem; }
+    .pnl-table .header-row th:hover { background: #e7f0ff; color: #003b95; }
+    .pnl-table .filter-row th {
+        background: #fff; border-bottom: 1px solid #dfe5ee;
+        padding: 0.38rem 0.28rem 0.45rem; vertical-align: bottom;
+        position: sticky; top: 31px; z-index: 1;
+    }
+    .pnl-table td { padding: 0; border-bottom: 1px solid #f1f5f9; white-space: normal; vertical-align: middle; }
     .pnl-table tbody tr:hover { background: #f8fafc; cursor: pointer; }
+    .pnl-row { padding: 0; }
+    .pnl-row-top {
+        display: grid;
+        grid-template-columns: 92px 1.7fr 104px 104px 104px 104px 62px 62px 150px;
+        gap: 0.5rem;
+        align-items: center;
+        padding: 0.6rem 0.7rem 0.45rem;
+        white-space: nowrap;
+    }
+    .pnl-row-top .pnl-cell { min-width: 0; }
+    .pnl-row-top .pnl-cell .pnl-cell-label { font-size: 0.68rem; color: #94a3b8; display: block; }
+    .pnl-row-curve { padding: 0 0.7rem 0.55rem; }
+    .pnl-row-curve .pnl-curve-svg {
+        display: block; width: 100%; height: 85px;
+        background: linear-gradient(180deg, #fbfdff, #fff);
+        border: 1px solid #eef2f7; border-radius: 8px;
+    }
+    .pnl-row-curve .pnl-curve-empty {
+        display: flex; align-items: center; justify-content: center;
+        width: 100%; height: 85px; color: #cbd5e1; font-size: 0.78rem;
+        background: linear-gradient(180deg, #fbfdff, #fff);
+        border: 1px dashed #e2e8f0; border-radius: 8px;
+    }
     .pnl-avatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; background: #e2e8f0; }
     .pnl-avatar-fallback {
         width: 30px; height: 30px; border-radius: 50%; display: inline-flex;
@@ -30,10 +68,35 @@
         font-weight: 600; color: #fff; background: #64748b; flex-shrink: 0;
     }
     .pnl-user-cell { display: flex; align-items: center; gap: 0.5rem; min-width: 0; }
-    .pnl-name { font-weight: 600; color: #0f172a; max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+    .pnl-name { font-weight: 600; color: #0f172a; max-width: 130px; overflow: hidden; text-overflow: ellipsis; display: block; }
+    .pnl-name:hover { color: #003b95; text-decoration: underline; }
     .pnl-wallet { font-size: 0.7rem; color: #94a3b8; max-width: 120px; overflow: hidden; text-overflow: ellipsis; direction: rtl; }
     .pnl-stale { color: #f59e0b; font-size: 0.72rem; }
     .pnl-fresh { color: #10b981; font-size: 0.72rem; }
+    .pnl-pager { display: flex; align-items: center; gap: 0.5rem; padding: 0.6rem 1rem; border-top: 1px solid #e9ecef; flex-wrap: wrap; }
+    .range-filter {
+        display: grid;
+        grid-template-rows: 24px 24px;
+        gap: 0.18rem;
+    }
+    .range-filter .form-control {
+        min-height: 24px;
+        padding: 0.12rem 0.3rem;
+        border-radius: 6px;
+        font-size: 0.68rem;
+    }
+    .name-filter-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+    .name-filter-cell .form-control {
+        min-width: 0;
+        min-height: 24px;
+        padding: 0.12rem 0.3rem;
+        border-radius: 6px;
+        font-size: 0.68rem;
+    }
     .pnl-modal-metrics { display: flex; flex-wrap: wrap; gap: 0.75rem 1.4rem; padding: 0.8rem 1rem; }
     .pnl-modal-metric b { display: block; font-size: 0.95rem; color: #0f172a; font-variant-numeric: tabular-nums; }
     .pnl-modal-metric span { font-size: 0.72rem; color: #64748b; }
@@ -47,37 +110,95 @@
     <div class="pnl-top">
         <div class="pnl-title-line">
             <span class="pnl-title">盈亏曲线</span>
-            <span class="pnl-subtle" id="pnlTotalText">加载中...</span>
-        </div>
-        <span class="pnl-refresh-badge" id="pnlRefreshBadge"></span>
-        <div style="margin-left:auto; display:flex; gap:0.5rem; align-items:center;">
-            <input id="pnlKeyword" type="text" class="form-control form-control-sm" style="width:200px;" placeholder="搜索用户名/钱包">
-            <button class="btn btn-sm btn-outline-secondary" onclick="loadPnlCurves(true)">搜索</button>
-            <button class="btn btn-sm btn-primary" onclick="triggerRefresh()">
-                <i class="bi bi-arrow-clockwise me-1"></i>批量更新
-            </button>
+            <span class="pnl-subtle">以曲线为核心的用户盈亏总览</span>
         </div>
     </div>
 
     <div class="pnl-panel">
-        <table class="pnl-table">
-            <thead>
-                <tr>
-                    <th onclick="sortBy('all_roi')">全部ROI <i class="bi bi-arrow-down-up"></i></th>
-                    <th>用户</th>
-                    <th onclick="sortBy('position_value')">持仓价值 <i class="bi bi-arrow-down-up"></i></th>
-                    <th onclick="sortBy('total_pnl')">总盈亏 <i class="bi bi-arrow-down-up"></i></th>
-                    <th onclick="sortBy('total_volume')">交易量 <i class="bi bi-arrow-down-up"></i></th>
-                    <th onclick="sortBy('max_win')">最高赢利 <i class="bi bi-arrow-down-up"></i></th>
-                    <th onclick="sortBy('total_predictions')">总预测 <i class="bi bi-arrow-down-up"></i></th>
-                    <th onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up"></i></th>
-                    <th>上次更新</th>
-                </tr>
-            </thead>
-            <tbody id="pnlTableBody"></tbody>
-        </table>
-        <div id="pnlEmpty" class="text-center text-muted py-4 d-none">暂无数据，点击右上角「批量更新」拉取盈亏曲线</div>
+        <div class="pnl-panel-toolbar">
+            <span class="pnl-subtle" id="pnlTotalText">加载中...</span>
+            <span class="pnl-refresh-badge" id="pnlRefreshBadge"></span>
+            <div style="margin-left:auto; display:flex; gap:0.5rem; align-items:center;">
+                <button class="btn btn-sm btn-primary" onclick="triggerRefresh()">
+                    <i class="bi bi-arrow-clockwise me-1"></i>刷新盈亏曲线
+                </button>
+            </div>
+        </div>
+        <div class="pnl-table-wrap">
+            <table class="pnl-table">
+                <thead>
+                    <tr class="header-row">
+                        <th onclick="sortBy('all_roi')">全部ROI <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                        <th>用户</th>
+                        <th onclick="sortBy('position_value')">持仓价值 <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                        <th onclick="sortBy('total_pnl')">总盈亏 <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                        <th onclick="sortBy('total_volume')">交易量 <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                        <th onclick="sortBy('max_win')">最高赢利 <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                        <th onclick="sortBy('total_predictions')">总预测 <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                        <th onclick="sortBy('profile_views')">浏览量 <i class="bi bi-arrow-down-up sort-icon"></i></th>
+                        <th>上次更新</th>
+                    </tr>
+                    <tr class="filter-row">
+                        <th>
+                            <div class="range-filter">
+                                <input type="number" class="form-control form-control-sm" id="maxAllRoi" min="0" step="0.01" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="minAllRoi" min="0" step="0.01" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th>
+                            <div class="name-filter-cell">
+                                <input type="text" class="form-control form-control-sm" id="pnlNameFilter" placeholder="用户名/钱包" onkeydown="if(event.key==='Enter') applyPnlFilters()">
+                            </div>
+                        </th>
+                        <th>
+                            <div class="range-filter">
+                                <input type="number" class="form-control form-control-sm" id="maxPositionValue" min="0" step="1000" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="minPositionValue" min="0" step="1000" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th>
+                            <div class="range-filter">
+                                <input type="number" class="form-control form-control-sm" id="maxTotalPnl" step="1000" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="minTotalPnl" step="1000" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th>
+                            <div class="range-filter">
+                                <input type="number" class="form-control form-control-sm" id="maxTotalVolume" min="0" step="1000" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="minTotalVolume" min="0" step="1000" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th>
+                            <div class="range-filter">
+                                <input type="number" class="form-control form-control-sm" id="maxMaxWin" min="0" step="1000" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="minMaxWin" min="0" step="1000" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th>
+                            <div class="range-filter">
+                                <input type="number" class="form-control form-control-sm" id="maxTotalPredictions" min="0" step="1" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="minTotalPredictions" min="0" step="1" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th>
+                            <div class="range-filter">
+                                <input type="number" class="form-control form-control-sm" id="maxProfileViews" min="0" step="100" placeholder="最大值">
+                                <input type="number" class="form-control form-control-sm" id="minProfileViews" min="0" step="100" placeholder="最小值">
+                            </div>
+                        </th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody id="pnlTableBody"></tbody>
+            </table>
+        </div>
+        <div id="pnlEmpty" class="text-center text-muted py-4 d-none">暂无数据，点击上方「刷新盈亏曲线」拉取</div>
         <div id="pnlLoading" class="text-center text-muted py-4">加载中...</div>
+        <div class="pnl-pager" id="pnlPager" style="display:none;">
+            <button class="btn btn-sm btn-outline-secondary" id="pnlPrevBtn" onclick="goPage(-1)">上一页</button>
+            <span id="pnlPageInfo" class="text-muted" style="font-size:0.8rem;"></span>
+            <button class="btn btn-sm btn-outline-secondary" id="pnlNextBtn" onclick="goPage(1)">下一页</button>
+        </div>
     </div>
 </div>
 
@@ -104,13 +225,13 @@
 {% block extra_scripts %}
 <script>
 (function () {
+    const PAGE_SIZE = 100;
     let pnlState = {
         sortBy: 'all_roi',
         sortDir: 'desc',
-        keyword: '',
+        page: 1,
+        total: 0,
         items: [],
-        selected: null,
-        points: [],
     };
 
     function fmtMoney(n) {
@@ -157,6 +278,78 @@
         return '<span class="pnl-avatar-fallback">' + initial + '</span>';
     }
 
+    // 用户名 → Polymarket 用户首页
+    function userProfileUrl(item) {
+        const name = (item.user_name || '').trim();
+        if (!name) return '';
+        return 'https://polymarket.com/zh/@' + encodeURIComponent(name);
+    }
+
+    // 固定 6 个月时间窗口（今天往前约 6 个月），曲线右对齐到「今天」
+    function sixMonthWindow() {
+        const tEnd = Math.floor(Date.now() / 1000);
+        const tStart = tEnd - 6 * 30.44 * 86400; // ≈ 6 个月
+        return [tStart, tEnd];
+    }
+
+    // 行内大曲线：X 轴固定 6 个月窗口、右对齐；数据不足 6 个月只占对应宽度
+    function curveSvg(points) {
+        if (!points || points.length < 2) {
+            return '<div class="pnl-curve-empty">暂无曲线数据</div>';
+        }
+        const W = 960, H = 85, pad = 6;
+        const [tStart, tEnd] = sixMonthWindow();
+        const span = tEnd - tStart;
+        const visible = points.filter(function (p) { return p.t >= tStart; });
+        if (!visible.length) {
+            return '<div class="pnl-curve-empty">数据早于 6 个月窗口</div>';
+        }
+        let vMin = Infinity, vMax = -Infinity;
+        points.forEach(function (p) { if (p.p < vMin) vMin = p.p; if (p.p > vMax) vMax = p.p; });
+        if (vMax - vMin < 1e-9) { vMin -= 1; vMax += 1; }
+        const px = function (t) { return pad + (Math.max(tStart, t) - tStart) / span * (W - pad * 2); };
+        const py = function (v) { return H - pad - (v - vMin) / (vMax - vMin) * (H - pad * 2); };
+        const line = visible.map(function (p, i) { return (i === 0 ? 'M' : 'L') + px(p.t).toFixed(1) + ',' + py(p.p).toFixed(1); }).join('');
+        const first = visible[0], last = visible[visible.length - 1];
+        const area = line + 'L' + px(last.t).toFixed(1) + ',' + (H - pad) + 'L' + px(first.t).toFixed(1) + ',' + (H - pad) + 'Z';
+        const color = vMax >= 0 && vMin < 0 ? '#64748b' : (vMax >= 0 ? '#10b981' : '#ef4444');
+        return '<svg class="pnl-curve-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+            '<path d="' + area + '" fill="' + color + '" fill-opacity="0.12"/>' +
+            '<path d="' + line + '" fill="none" stroke="' + color + '" stroke-width="2"/>' +
+            '<circle cx="' + px(last.t).toFixed(1) + '" cy="' + py(last.p).toFixed(1) + '" r="4" fill="' + color + '"/>' +
+            '</svg>';
+    }
+
+    // 与关注账号一致的筛选收集：读取表头下方 min/max 输入框
+    function collectFilters() {
+        const filters = {};
+        const nums = [
+            ['maxAllRoi', 'max_all_roi'],
+            ['minAllRoi', 'min_all_roi'],
+            ['maxPositionValue', 'max_position_value'],
+            ['minPositionValue', 'min_position_value'],
+            ['maxTotalPnl', 'max_total_pnl'],
+            ['minTotalPnl', 'min_total_pnl'],
+            ['maxTotalVolume', 'max_total_volume'],
+            ['minTotalVolume', 'min_total_volume'],
+            ['maxMaxWin', 'max_max_win'],
+            ['minMaxWin', 'min_max_win'],
+            ['maxTotalPredictions', 'max_total_predictions'],
+            ['minTotalPredictions', 'min_total_predictions'],
+            ['maxProfileViews', 'max_profile_views'],
+            ['minProfileViews', 'min_profile_views'],
+        ];
+        nums.forEach(function ([id, key]) {
+            const v = document.getElementById(id).value;
+            if (v === '' || v == null) return;
+            const n = parseFloat(v);
+            if (!isNaN(n)) filters[key] = n;
+        });
+        const kw = (document.getElementById('pnlNameFilter').value || '').trim();
+        if (kw) filters.keyword = kw;
+        return filters;
+    }
+
     function renderItems() {
         const body = document.getElementById('pnlTableBody');
         const empty = document.getElementById('pnlEmpty');
@@ -166,41 +359,74 @@
             body.innerHTML = '';
             if (empty) empty.classList.remove('d-none');
             document.getElementById('pnlTotalText').textContent = '共 0 位用户';
+            renderPager();
             return;
         }
         if (empty) empty.classList.add('d-none');
-        document.getElementById('pnlTotalText').textContent = '共 ' + pnlState.items.length + ' 位用户';
+        document.getElementById('pnlTotalText').textContent = '共 ' + pnlState.total + ' 位用户';
         body.innerHTML = pnlState.items.map(function (item) {
             const stale = item.cache_stale;
+            const pnlColor = parseFloat(item.total_pnl) >= 0 ? 'text-success' : 'text-danger';
+            const profileUrl = userProfileUrl(item);
+            const nameHtml = profileUrl
+                ? '<a class="pnl-name" href="' + profileUrl + '" target="_blank" rel="noopener" title="打开 Polymarket 用户主页" onclick="event.stopPropagation()">' + (item.user_name || '-') + '</a>'
+                : '<span class="pnl-name">' + (item.user_name || '-') + '</span>';
             return '<tr onclick="openCurve(\'' + item.proxy_wallet + '\', event)">' +
-                '<td class="' + roiClass(item.all_roi) + '" style="font-weight:600;">' + fmtROI(item.all_roi) + '</td>' +
-                '<td><div class="pnl-user-cell">' + avatarHtml(item) +
-                    '<div style="min-width:0;"><div class="pnl-name">' + (item.user_name || '-') + '</div>' +
-                    '<div class="pnl-wallet" title="' + item.proxy_wallet + '">' + item.proxy_wallet + '</div></div></div></td>' +
-                '<td>' + fmtMoney(item.position_value) + '</td>' +
-                '<td class="' + (parseFloat(item.total_pnl) >= 0 ? 'text-success' : 'text-danger') + '">' + fmtMoney(item.total_pnl) + '</td>' +
-                '<td>' + fmtMoney(item.total_volume) + '</td>' +
-                '<td>' + fmtMoney(item.max_win) + '</td>' +
-                '<td>' + (item.total_predictions ?? 0) + '</td>' +
-                '<td>' + (item.profile_views ?? 0) + '</td>' +
-                '<td><span class="' + (stale ? 'pnl-stale' : 'pnl-fresh') + '">' + fmtTime(item.fetched_at) + (stale ? '（过期）' : '') + '</span></td>' +
+                '<td colspan="9"><div class="pnl-row">' +
+                    '<div class="pnl-row-top">' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">全部ROI</span><span class="' + roiClass(item.all_roi) + '" style="font-weight:600;font-size:0.9rem;">' + fmtROI(item.all_roi) + '</span></div>' +
+                        '<div class="pnl-cell"><div class="pnl-user-cell">' + avatarHtml(item) +
+                            '<div style="min-width:0;">' + nameHtml +
+                            '<div class="pnl-wallet" title="' + item.proxy_wallet + '">' + item.proxy_wallet + '</div></div></div></div>' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">持仓价值</span><span>' + fmtMoney(item.position_value) + '</span></div>' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">总盈亏</span><span class="' + pnlColor + '">' + fmtMoney(item.total_pnl) + '</span></div>' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">交易量</span><span>' + fmtMoney(item.total_volume) + '</span></div>' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">最高赢利</span><span>' + fmtMoney(item.max_win) + '</span></div>' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">总预测</span><span>' + (item.total_predictions ?? 0) + '</span></div>' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">浏览量</span><span>' + (item.profile_views ?? 0) + '</span></div>' +
+                        '<div class="pnl-cell"><span class="pnl-cell-label">上次更新</span><span class="' + (stale ? 'pnl-stale' : 'pnl-fresh') + '">' + fmtTime(item.fetched_at) + (stale ? '（过期）' : '') + '</span></div>' +
+                    '</div>' +
+                    '<div class="pnl-row-curve">' + curveSvg(item.spark_points) + '</div>' +
+                '</div></td>' +
                 '</tr>';
         }).join('');
+        renderPager();
+    }
+
+    function renderPager() {
+        const pager = document.getElementById('pnlPager');
+        const total = pnlState.total || 0;
+        const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+        if (total === 0) { pager.style.display = 'none'; return; }
+        pager.style.display = 'flex';
+        document.getElementById('pnlPageInfo').textContent = '第 ' + pnlState.page + ' / ' + pages + ' 页，共 ' + total + ' 条（每页 ' + PAGE_SIZE + ' 条）';
+        document.getElementById('pnlPrevBtn').disabled = pnlState.page <= 1;
+        document.getElementById('pnlNextBtn').disabled = pnlState.page >= pages;
+    }
+
+    function buildQuery() {
+        const params = new URLSearchParams({
+            limit: PAGE_SIZE,
+            offset: (pnlState.page - 1) * PAGE_SIZE,
+            sort_by: pnlState.sortBy,
+            sort_dir: pnlState.sortDir,
+        });
+        const filters = collectFilters();
+        Object.keys(filters).forEach(function (k) {
+            params.set(k, filters[k]);
+        });
+        return params.toString();
     }
 
     async function loadPnlCurves(keepSort) {
         if (!keepSort) { pnlState.sortBy = 'all_roi'; pnlState.sortDir = 'desc'; }
-        pnlState.keyword = (document.getElementById('pnlKeyword').value || '').trim();
-        const params = new URLSearchParams({
-            limit: 500, offset: 0,
-            sort_by: pnlState.sortBy, sort_dir: pnlState.sortDir,
-            keyword: pnlState.keyword,
-        });
+        const params = buildQuery();
         try {
-            const resp = await fetch('/api/pnl-curves/list?' + params.toString());
+            const resp = await fetch('/api/pnl-curves/list?' + params);
             const result = await resp.json();
             if (result.code !== 0) throw new Error(result.msg || 'load failed');
             pnlState.items = result.data.items || [];
+            pnlState.total = result.data.total || 0;
             renderItems();
             updateRefreshBadge(result.data.refreshing, result.data.refresh_state);
         } catch (e) {
@@ -228,6 +454,20 @@
             pnlState.sortBy = field;
             pnlState.sortDir = 'desc';
         }
+        pnlState.page = 1;
+        loadPnlCurves(true);
+    }
+
+    function goPage(delta) {
+        const pages = Math.max(1, Math.ceil((pnlState.total || 0) / PAGE_SIZE));
+        const target = pnlState.page + delta;
+        if (target < 1 || target > pages) return;
+        pnlState.page = target;
+        loadPnlCurves(true);
+    }
+
+    function applyPnlFilters() {
+        pnlState.page = 1;
         loadPnlCurves(true);
     }
 
@@ -237,13 +477,13 @@
             const result = await resp.json();
             if (result.code !== 0) throw new Error(result.msg || 'refresh failed');
             updateRefreshBadge(result.data.refreshing, result.data.refresh_state);
-            alert(result.data.started ? '已触发批量更新，将在后台执行' : '已有批量更新任务在运行');
+            alert(result.data.started ? '已触发批量更新（10 线程并发），将在后台执行' : '已有批量更新任务在运行');
         } catch (e) {
             alert('触发失败：' + e.message);
         }
     }
 
-    // 折线图：Canvas 自绘，支持 hover 显示时间与值
+    // 弹窗内完整曲线：Canvas 自绘，支持 hover 显示时间与值
     function drawPnlChart(points) {
         const canvas = document.getElementById('pnlChart');
         if (!canvas) return;
@@ -267,15 +507,15 @@
         const pad = { left: 56, right: 16, top: 16, bottom: 28 };
         const plotW = width - pad.left - pad.right;
         const plotH = height - pad.top - pad.bottom;
-        const ts = points.map(function (p) { return p.t; });
         const vals = points.map(function (p) { return p.p; });
-        const tMin = ts[0], tMax = ts[ts.length - 1];
+        // 与行内曲线一致：X 轴固定 6 个月窗口，右对齐到「今天」
+        const [tStart, tEnd] = sixMonthWindow();
+        const span = tEnd - tStart;
         let vMin = Math.min.apply(null, vals), vMax = Math.max.apply(null, vals);
         if (vMax - vMin < 1e-9) { vMin -= 1; vMax += 1; }
-        const x = function (t) { return pad.left + (t - tMin) / (tMax - tMin) * plotW; };
+        const x = function (t) { return pad.left + (Math.max(tStart, t) - tStart) / span * plotW; };
         const y = function (v) { return pad.top + (1 - (v - vMin) / (vMax - vMin)) * plotH; };
 
-        // 网格 + Y 轴
         ctx.strokeStyle = '#eef2f7';
         ctx.fillStyle = '#64748b';
         ctx.font = '10px sans-serif';
@@ -286,45 +526,46 @@
             ctx.beginPath(); ctx.moveTo(pad.left, yy); ctx.lineTo(width - pad.right, yy); ctx.stroke();
             ctx.fillText(fmtMoney(v), pad.left - 6, yy + 3);
         }
-        // X 轴时间标签（均匀取 6 个）
         ctx.textAlign = 'center';
-        for (let i = 0; i <= 5; i++) {
-            const t = tMin + (tMax - tMin) * i / 5;
+        for (let i = 0; i <= 6; i++) {
+            const t = tStart + span * i / 6;
             const d = new Date(t * 1000);
             const label = (d.getMonth() + 1) + '-' + d.getDate();
             ctx.fillText(label, x(t), height - 8);
         }
-        // 折线 + 渐变填充
-        ctx.beginPath();
-        points.forEach(function (p, idx) {
-            if (idx === 0) ctx.moveTo(x(p.t), y(p.p));
-            else ctx.lineTo(x(p.t), y(p.p));
-        });
-        ctx.strokeStyle = '#3b82f6';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        // 末点标记
-        const last = points[points.length - 1];
-        ctx.beginPath();
-        ctx.arc(x(last.t), y(last.p), 3, 0, Math.PI * 2);
-        ctx.fillStyle = '#3b82f6';
-        ctx.fill();
-        // 零线
+        // 只绘制 6 个月窗口内的点（更早的数据裁剪到窗口左缘）
+        const visible = points.filter(function (p) { return p.t >= tStart; });
+        if (visible.length) {
+            ctx.beginPath();
+            visible.forEach(function (p, idx) {
+                if (idx === 0) ctx.moveTo(x(p.t), y(p.p));
+                else ctx.lineTo(x(p.t), y(p.p));
+            });
+            ctx.strokeStyle = '#3b82f6';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            const last = visible[visible.length - 1];
+            ctx.beginPath();
+            ctx.arc(x(last.t), y(last.p), 3, 0, Math.PI * 2);
+            ctx.fillStyle = '#3b82f6';
+            ctx.fill();
+        }
         if (vMin < 0 && vMax > 0) {
             ctx.strokeStyle = '#cbd5e1';
             ctx.setLineDash([4, 4]);
             ctx.beginPath(); ctx.moveTo(pad.left, y(0)); ctx.lineTo(width - pad.right, y(0)); ctx.stroke();
             ctx.setLineDash([]);
         }
-        // hover
         canvas.onmousemove = function (ev) {
             const r = canvas.getBoundingClientRect();
             const mx = ev.clientX - r.left;
-            const nx = (mx - pad.left) / plotW * (tMax - tMin) + tMin;
-            let best = points[0];
-            for (let i = 1; i < points.length; i++) {
-                if (Math.abs(points[i].t - nx) < Math.abs(best.t - nx)) best = points[i];
+            const nx = (mx - pad.left) / plotW * span + tStart;
+            let best = null;
+            for (let i = 0; i < points.length; i++) {
+                if (points[i].t < tStart) continue;
+                if (!best || Math.abs(points[i].t - nx) < Math.abs(best.t - nx)) best = points[i];
             }
+            if (!best) return;
             const d = new Date(best.t * 1000);
             const label = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') +
                 ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -370,9 +611,8 @@
     window.sortBy = sortBy;
     window.loadPnlCurves = loadPnlCurves;
     window.triggerRefresh = triggerRefresh;
-    document.getElementById('pnlKeyword').addEventListener('keydown', function (e) {
-        if (e.key === 'Enter') loadPnlCurves(true);
-    });
+    window.applyPnlFilters = applyPnlFilters;
+    window.goPage = goPage;
     loadPnlCurves(false);
     setInterval(function () {
         fetch('/api/pnl-curves/refresh-status').then(function (r) { return r.json(); }).then(function (res) {

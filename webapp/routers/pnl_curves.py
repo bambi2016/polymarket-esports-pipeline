@@ -48,14 +48,40 @@ async def pnl_curves_list(
     sort_by: str = Query(default="all_roi", description="all_roi/position_value/total_pnl/total_volume/max_win/total_predictions/profile_views/user_name"),
     sort_dir: str = Query(default="desc"),
     keyword: str = Query(default="", description="用户名或钱包关键词"),
+    min_all_roi: float = Query(default=None),
+    max_all_roi: float = Query(default=None),
+    min_position_value: float = Query(default=None),
+    max_position_value: float = Query(default=None),
+    min_total_pnl: float = Query(default=None),
+    max_total_pnl: float = Query(default=None),
+    min_total_volume: float = Query(default=None),
+    max_total_volume: float = Query(default=None),
+    min_max_win: float = Query(default=None),
+    max_max_win: float = Query(default=None),
+    min_total_predictions: float = Query(default=None),
+    max_total_predictions: float = Query(default=None),
+    min_profile_views: float = Query(default=None),
+    max_profile_views: float = Query(default=None),
 ):
     db = _get_db()
+    filters = {}
+    for name in [
+        "all_roi", "position_value", "total_pnl", "total_volume",
+        "max_win", "total_predictions", "profile_views",
+    ]:
+        min_val = locals().get(f"min_{name}")
+        max_val = locals().get(f"max_{name}")
+        if min_val is not None:
+            filters[f"min_{name}"] = min_val
+        if max_val is not None:
+            filters[f"max_{name}"] = max_val
     data = db.list_user_pnl_dashboard(
         limit=limit,
         offset=offset,
         sort_by=sort_by,
         sort_dir=sort_dir,
         keyword=keyword.strip(),
+        filters=filters,
     )
     items = data["items"]
     # 计算每个用户缓存是否过期

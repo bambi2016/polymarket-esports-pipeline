@@ -2,6 +2,7 @@
 
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 
@@ -118,39 +119,66 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
     }
 
 
+WORKERS = 10
+
+
 def _do_update(db: Database, accounts: List[Dict[str, str]]) -> None:
-    """执行批量更新主体（同步，负责统计与状态落盘）。"""
+    """执行批量更新主体（同步，10 线程并发抓取，负责统计与状态落盘）。"""
     ok_count = 0
     fail_count = 0
     started = time.time()
-    for idx, account in enumerate(accounts, start=1):
-        result = update_user_pnl_curves(db, account["wallet"], account.get("user_name") or "")
-        if result["ok"]:
-            ok_count += 1
-        else:
-            fail_count += 1
-        print(f"[{idx}/{len(accounts)}] {'OK' if result['ok'] else 'FAIL'} "
-              f"{result['wallet']} reason={result.get('reason', '')}")
+    total = len(accounts)
+    done = 0
+    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        futures = {
+            pool.submit(
+                update_user_pnl_curves, db, account["wallet"], account.get("user_name") or ""
+            ): account for account in accounts
+        }
+        for future in as_completed(futures):
+            account = futures[future]
+            try:
+                result = future.result()
+            except Exception as exc:
+                result = {"wallet": account["wallet"], "ok": False, "reason": str(exc)}
+            with _refresh_lock:
+                if result["ok"]:
+                    ok_count += 1
+                else:
+                    fail_count += 1
+                done += 1
+                cur_total = _refresh_state["total"]
+            print(f"[{done}/{total}] {'OK' if result['ok'] else 'FAIL'} "
+                  f"{result['wallet']} reason={result.get('reason', '')}")
     with _refresh_lock:
         _refresh_state.update({
             "running": False,
             "last_finished_at": datetime.now().isoformat(),
-            "total": len(accounts),
+            "total": total,
             "ok": ok_count,
             "fail": fail_count,
         })
     print(f"完成：更新 {ok_count} 个钱包，失败 {fail_count} 个，耗时 {time.time() - started:.1f}s")
 
 
-def run_update(limit: int = 0, only_wallet: str = "") -> dict:
-    """同步批量更新（脚本/手动调用）。已有任务在跑时直接返回当前状态。"""
-    db = Database()
+def _resolve_accounts(db: Database, limit: int = 0, only_wallet: str = "") -> List[Dict[str, str]]:
+    """解析待更新用户列表；only_wallet 时补全该钱包在关注/跟单表中的名字。"""
     if only_wallet:
-        accounts = [{"wallet": only_wallet.strip().lower(), "user_name": ""}]
-    else:
-        accounts = db.list_pnl_curve_accounts()
-        if limit and limit > 0:
-            accounts = accounts[:limit]
+        wallet = only_wallet.strip().lower()
+        for account in db.list_pnl_curve_accounts():
+            if account["wallet"] == wallet:
+                return [account]
+        return [{"wallet": wallet, "user_name": ""}]
+    accounts = db.list_pnl_curve_accounts()
+    if limit and limit > 0:
+        accounts = accounts[:limit]
+    return accounts
+
+
+def run_update(limit: int = 0, only_wallet: str = "", db: Optional[Database] = None) -> dict:
+    """同步批量更新（脚本/手动调用）。已有任务在跑时直接返回当前状态。"""
+    db = db or Database()
+    accounts = _resolve_accounts(db, limit=limit, only_wallet=only_wallet)
     with _refresh_lock:
         if _refresh_state["running"]:
             return dict(_refresh_state)
@@ -167,15 +195,10 @@ def run_update(limit: int = 0, only_wallet: str = "") -> dict:
     return dict(_refresh_state)
 
 
-def trigger_refresh(limit: int = 0, only_wallet: str = "") -> bool:
+def trigger_refresh(limit: int = 0, only_wallet: str = "", db: Optional[Database] = None) -> bool:
     """后台线程触发批量刷新；已有任务在跑时返回 False。"""
-    db = Database()
-    if only_wallet:
-        accounts = [{"wallet": only_wallet.strip().lower(), "user_name": ""}]
-    else:
-        accounts = db.list_pnl_curve_accounts()
-        if limit and limit > 0:
-            accounts = accounts[:limit]
+    db = db or Database()
+    accounts = _resolve_accounts(db, limit=limit, only_wallet=only_wallet)
     with _refresh_lock:
         if _refresh_state["running"]:
             return False

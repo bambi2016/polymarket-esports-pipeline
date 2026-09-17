@@ -6156,11 +6156,16 @@ class Database:
         sort_by: str = "all_roi",
         sort_dir: str = "desc",
         keyword: str = "",
+        filters: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """盈亏曲线页列表：关联 leaderboard_trackers 指标 + user_pnl_cache 曲线缓存。
 
         全部ROI 统一按 总盈亏/交易量（profile_total_pnl / profile_total_volume）计算，
         交易量为 0 或无数据时为 NULL。
+
+        filters 支持按字段范围筛选，键形如 min_<field> / max_<field>，
+        可筛字段：all_roi, position_value, total_pnl, total_volume,
+        max_win, total_predictions, profile_views。
         """
         conn = self._get_conn()
         conditions = []
@@ -6168,6 +6173,31 @@ class Database:
         if keyword:
             conditions.append("(COALESCE(lt.user_name, '') LIKE ? OR lt.proxy_wallet LIKE ?)")
             params += [f"%{keyword}%", f"%{keyword}%"]
+        filter_exprs = {
+            "all_roi": "CASE WHEN COALESCE(lt.profile_total_volume, 0) > 0 "
+                       "THEN COALESCE(lt.profile_total_pnl, 0) / COALESCE(lt.profile_total_volume, 0) "
+                       "ELSE NULL END",
+            "position_value": "COALESCE(lt.profile_position_value, 0)",
+            "total_pnl": "COALESCE(lt.profile_total_pnl, 0)",
+            "total_volume": "COALESCE(lt.profile_total_volume, 0)",
+            "max_win": "COALESCE(lt.profile_max_win, 0)",
+            "total_predictions": "COALESCE(lt.profile_total_predictions, 0)",
+            "profile_views": "COALESCE(lt.profile_views, 0)",
+        }
+        filters = filters or {}
+        for key, value in filters.items():
+            if value is None or value == "":
+                continue
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                continue
+            if key.startswith("min_") and key[4:] in filter_exprs:
+                conditions.append(f"COALESCE({filter_exprs[key[4:]]}, -9e99) >= ?")
+                params.append(num)
+            elif key.startswith("max_") and key[4:] in filter_exprs:
+                conditions.append(f"COALESCE({filter_exprs[key[4:]]}, 9e99) <= ?")
+                params.append(num)
         where_sql = (" WHERE " + " AND ".join(conditions)) if conditions else ""
         sort_dir_sql = "ASC" if str(sort_dir).lower() == "asc" else "DESC"
         sort_expr_map = {
@@ -6221,14 +6251,54 @@ class Database:
                     COALESCE(lt.profile_views, 0) AS profile_views,
                     upc.latest_pnl,
                     upc.fetched_at,
-                    upc.updated_at
+                    upc.updated_at,
+                    upc.points_json
                 {latest_sql}
                 {where_sql}
                 ORDER BY {order_sql}
                 LIMIT ? OFFSET ?""",
             tuple(params) + (limit, offset),
         ).fetchall()
-        return {"total": total, "items": [dict(r) for r in rows]}
+        items = []
+        for row in rows:
+            item = dict(row)
+            spark = self._downsample_points_json(item.pop("points_json", None), max_points=80)
+            item["spark_points"] = spark
+            items.append(item)
+        return {"total": total, "items": items}
+
+    @staticmethod
+    def _downsample_points_json(points_json: str, max_points: int = 80) -> List[Dict[str, Any]]:
+        """把缓存曲线降采样为最多 max_points 个点（按时间均匀抽取），供列表行内迷你曲线。"""
+        if not points_json:
+            return []
+        try:
+            points = json.loads(points_json)
+        except (TypeError, ValueError):
+            return []
+        if not isinstance(points, list) or not points:
+            return []
+        clean = []
+        for item in points:
+            if not isinstance(item, dict):
+                continue
+            try:
+                t = int(item.get("t") or 0)
+                p = float(item.get("p") or 0)
+            except (TypeError, ValueError):
+                continue
+            if t > 0:
+                clean.append({"t": t, "p": p})
+        if not clean:
+            return []
+        clean.sort(key=lambda x: x["t"])
+        if len(clean) <= max_points:
+            return clean
+        step = (len(clean) - 1) / (max_points - 1)
+        picked = [clean[int(round(i * step))] for i in range(max_points)]
+        if picked[-1]["t"] != clean[-1]["t"]:
+            picked[-1] = clean[-1]
+        return picked
 
     def close(self):
         pass
