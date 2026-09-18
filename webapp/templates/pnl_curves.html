@@ -122,7 +122,10 @@
             <span class="pnl-subtle" id="pnlTotalText">加载中...</span>
             <span class="pnl-refresh-badge" id="pnlRefreshBadge"></span>
             <div style="margin-left:auto; display:flex; gap:0.5rem; align-items:center;">
-                <button class="btn btn-sm btn-primary" onclick="triggerRefresh()">
+                <button class="btn btn-sm btn-outline-primary" onclick="refreshList()" title="仅按当前筛选条件重新查询数据库，不触发 Polymarket 刷新">
+                    <i class="bi bi-arrow-clockwise me-1"></i>刷新列表
+                </button>
+                <button class="btn btn-sm btn-primary" onclick="triggerRefresh()" title="去 Polymarket 重新抓取盈亏曲线数据">
                     <i class="bi bi-arrow-clockwise me-1"></i>刷新盈亏曲线
                 </button>
             </div>
@@ -434,13 +437,14 @@
         document.getElementById('pnlNextBtn').disabled = pnlState.page >= pages;
     }
 
-    function buildQuery() {
+    function buildQuery(noAutoRefresh) {
         const params = new URLSearchParams({
             limit: PAGE_SIZE,
             offset: (pnlState.page - 1) * PAGE_SIZE,
             sort_by: pnlState.sortBy,
             sort_dir: pnlState.sortDir,
         });
+        if (noAutoRefresh) params.set('auto_refresh', 'false');
         const filters = collectFilters();
         Object.keys(filters).forEach(function (k) {
             params.set(k, filters[k]);
@@ -448,9 +452,9 @@
         return params.toString();
     }
 
-    async function loadPnlCurves(keepSort) {
+    async function loadPnlCurves(keepSort, noAutoRefresh) {
         if (!keepSort) { pnlState.sortBy = 'all_roi'; pnlState.sortDir = 'desc'; }
-        const params = buildQuery();
+        const params = buildQuery(noAutoRefresh);
         try {
             const resp = await fetch('/api/pnl-curves/list?' + params);
             const result = await resp.json();
@@ -499,6 +503,11 @@
     function applyPnlFilters() {
         pnlState.page = 1;
         loadPnlCurves(true);
+    }
+
+    // 仅按当前筛选条件重新查询数据库（不触发 Polymarket 刷新）
+    async function refreshList() {
+        await loadPnlCurves(true, true);
     }
 
     async function triggerRefresh() {
@@ -640,6 +649,7 @@
 
     window.sortBy = sortBy;
     window.loadPnlCurves = loadPnlCurves;
+    window.refreshList = refreshList;
     window.triggerRefresh = triggerRefresh;
     window.applyPnlFilters = applyPnlFilters;
     window.goPage = goPage;

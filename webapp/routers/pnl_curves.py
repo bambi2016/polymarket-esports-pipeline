@@ -62,6 +62,7 @@ async def pnl_curves_list(
     max_total_predictions: float = Query(default=None),
     min_profile_views: float = Query(default=None),
     max_profile_views: float = Query(default=None),
+    auto_refresh: bool = Query(default=True, description="是否在有过期用户时自动触发后台批量刷新；刷新列表时应传 false"),
 ):
     db = _get_db()
     filters = {}
@@ -88,8 +89,8 @@ async def pnl_curves_list(
     now = datetime.now()
     for item in items:
         item["cache_stale"] = pnl_service.is_stale(item.get("fetched_at"), now)
-    # 若存在过期用户且没有任务在跑，后台触发整批刷新（24 小时规则）
-    if any(item["cache_stale"] for item in items) and not pnl_service.is_refreshing():
+    # 若存在过期用户且没有任务在跑，后台触发整批刷新（24 小时规则）；auto_refresh=false 时仅查库不触发
+    if auto_refresh and any(item["cache_stale"] for item in items) and not pnl_service.is_refreshing():
         pnl_service.trigger_refresh()
     return {
         "code": 0,
