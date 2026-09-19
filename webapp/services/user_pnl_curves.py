@@ -13,6 +13,9 @@ from scripts.collect_leaderboard import fetch_profile_stats
 REFRESH_TTL_SECONDS = 24 * 60 * 60
 REQUESTS_TIMEOUT = 20
 
+# 全部ROI 入库阈值：all_roi < MIN_ALL_ROI 的用户不写入盈亏曲线缓存（不新增到数据库）。
+MIN_ALL_ROI = 0.03
+
 _refresh_lock = threading.Lock()
 _refresh_state = {
     "running": False,
@@ -120,25 +123,39 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
         except (TypeError, ValueError):
             all_roi = None
 
-    ok = db.upsert_user_pnl_cache({
-        "proxy_wallet": wallet,
-        "user_name": user_name,
-        "avatar_url": avatar_url,
-        "all_roi": all_roi,
-        "position_value": pos_value,
-        "total_pnl": prof_pnl,
-        "total_volume": prof_volume,
-        "max_win": prof_max_win,
-        "total_predictions": prof_pred,
-        "points": points,
-        "fetched_at": datetime.now().isoformat(),
-    })
+    # 4) [临时调试日志] 插入数据库前打印用户 id（核对后可移除）。
+    if all_roi is not None and all_roi >= MIN_ALL_ROI:
+        print(
+            f"[pnl-debug] 入库: wallet={wallet} all_roi={all_roi:.4f} "
+            f"total_pnl={prof_pnl} total_volume={prof_volume}"
+        )
+        ok = db.upsert_user_pnl_cache({
+            "proxy_wallet": wallet,
+            "user_name": user_name,
+            "avatar_url": avatar_url,
+            "all_roi": all_roi,
+            "position_value": pos_value,
+            "total_pnl": prof_pnl,
+            "total_volume": prof_volume,
+            "max_win": prof_max_win,
+            "total_predictions": prof_pred,
+            "points": points,
+            "fetched_at": datetime.now().isoformat(),
+        })
+    else:
+        # 全部ROI < 3%（或无法计算）→ 直接忽略，不新增到数据库。
+        print(
+            f"[pnl-debug] 忽略入库: wallet={wallet} all_roi={all_roi} "
+            f"(<{MIN_ALL_ROI:.0%}) total_pnl={prof_pnl} total_volume={prof_volume}"
+        )
+        ok = False
     return {
         "wallet": wallet,
         "user_name": user_name,
         "ok": ok,
         "points": len(points),
         "all_roi": all_roi,
+        "skipped": ok is False,
     }
 
 
@@ -149,6 +166,7 @@ def _do_update(db: Database, accounts: List[Dict[str, str]]) -> None:
     """执行批量更新主体（同步，10 线程并发抓取，负责统计与状态落盘）。"""
     ok_count = 0
     fail_count = 0
+    skip_count = 0
     started = time.time()
     total = len(accounts)
     done = 0
@@ -167,12 +185,14 @@ def _do_update(db: Database, accounts: List[Dict[str, str]]) -> None:
             with _refresh_lock:
                 if result["ok"]:
                     ok_count += 1
+                elif result.get("skipped"):
+                    skip_count += 1
                 else:
                     fail_count += 1
                 done += 1
                 cur_total = _refresh_state["total"]
-            print(f"[{done}/{total}] {'OK' if result['ok'] else 'FAIL'} "
-                  f"{result['wallet']} reason={result.get('reason', '')}")
+            tag = "OK" if result["ok"] else ("SKIP" if result.get("skipped") else "FAIL")
+            print(f"[{done}/{total}] {tag} {result['wallet']} reason={result.get('reason', '')}")
     with _refresh_lock:
         _refresh_state.update({
             "running": False,
@@ -180,8 +200,9 @@ def _do_update(db: Database, accounts: List[Dict[str, str]]) -> None:
             "total": total,
             "ok": ok_count,
             "fail": fail_count,
+            "skip": skip_count,
         })
-    print(f"完成：更新 {ok_count} 个钱包，失败 {fail_count} 个，耗时 {time.time() - started:.1f}s")
+    print(f"完成：更新 {ok_count} 个钱包，跳过 {skip_count} 个（ROI<3%），失败 {fail_count} 个，耗时 {time.time() - started:.1f}s")
 
 
 def _resolve_accounts(
