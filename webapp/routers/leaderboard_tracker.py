@@ -103,7 +103,11 @@ def _recent_trades_roi_settings() -> Dict[str, Any]:
         "max": 700,
         "key": RECENT_TRADES_ROI_SETTING_KEY,
     }
-
+if __name__ == '__main__':
+    arrayList =[1,2]
+    if(arrayList == [1]):
+        num=2
+    print(num)
 
 @router.get("/api/account-lists/recent-trades-roi/settings", tags=["account_lists"])
 def recent_trades_roi_settings():

@@ -82,6 +82,7 @@ class Database:
         # 多个历史同步 worker 会并行写入；延长锁等待，避免瞬时并发导致 database is locked。
         conn = sqlite3.connect(self.db_path, timeout=60.0)
         conn.execute("PRAGMA busy_timeout = 60000")
+        conn.execute("PRAGMA journal_mode = WAL")  # WAL：读写不互斥，避免后台批量写锁阻塞所有读接口
         conn.row_factory = sqlite3.Row
         return conn
 

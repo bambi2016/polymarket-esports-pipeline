@@ -116,9 +116,7 @@ def pnl_curves_curve(
     except (TypeError, ValueError):
         points = []
     stale = pnl_service.is_stale(cache.get("fetched_at"))
-    # 单用户缓存过期且无任务在跑 → 后台触发整批刷新
-    if stale and not pnl_service.is_refreshing():
-        pnl_service.trigger_refresh()
+    # 不自动触发批量刷新：只有用户主动点击「刷新盈亏曲线」才去 Polymarket
     return {
         "code": 0,
         "data": {
