@@ -1,11 +1,11 @@
 """排行榜用户盈亏曲线同步任务。
 
 每 5 天从 Polymarket 月榜（按 VOL 排序）分页拉取前 10000 个用户，
-随后批量更新这些用户的盈亏曲线（user-pnl 曲线 + profile 画像指标）。
+每成功拉取一页（50 人）后立即批量更新这些用户的盈亏曲线
+（user-pnl 曲线 + profile 画像指标），边拉边更新，不等待全部拉完。
 
 入库规则（在 webapp/services/user_pnl_curves.py 的 update_user_pnl_curves 中
 统一执行）：全部ROI < 3% 的用户直接忽略，不写入盈亏曲线缓存。
-本任务只负责：拉榜 → 去重 → 触发批量更新。
 """
 
 import time
@@ -19,22 +19,28 @@ from webapp.services.user_pnl_curves import run_update
 
 LEADERBOARD_PAGE_SIZE = 50
 LEADERBOARD_MAX_OFFSET = 10000
-LEADERBOARD_TIMEOUT = (5.0, 10.0)
+# leaderboard 月榜单页数据量大（50 条 × 多字段），且本机走代理，给足读超时。
+LEADERBOARD_TIMEOUT = (10.0, 30.0)
+LEADERBOARD_RETRIES = 2  # 单页失败重试次数（退避 1.5s / 3s）
 PAGE_SLEEP_SECONDS = 0.15  # 分页间隔，避免请求过频
+CONSECUTIVE_FAIL_LIMIT = 3  # 连续失败页数达到该值时停止任务
 
 
-def fetch_leaderboard_wallets(
-    max_offset: int = LEADERBOARD_MAX_OFFSET,
+class LeaderboardPageError(Exception):
+    """单页拉取重试后仍失败。"""
+
+
+def fetch_leaderboard_page(
+    offset: int,
     page_size: int = LEADERBOARD_PAGE_SIZE,
-) -> Dict[str, Any]:
-    """分页拉取月榜（VOL）前 max_offset 个用户的钱包。
+) -> List[str]:
+    """拉取单页排行榜用户钱包（自动重试）。
 
-    返回 {"ok": bool, "wallets": [...], "pages": int, "error": str|None}。
+    返回该页钱包列表；空列表表示没有更多数据。
+    重试后仍失败时抛 LeaderboardPageError。
     """
-    wallets: List[str] = []
-    pages = 0
-    offset = 0
-    while offset <= max_offset:
+    last_error = ""
+    for attempt in range(1 + LEADERBOARD_RETRIES):
         try:
             resp = requests.get(
                 LEADERBOARD_API,
@@ -51,12 +57,14 @@ def fetch_leaderboard_wallets(
             resp.raise_for_status()
             data = resp.json()
         except Exception as exc:  # noqa: BLE001
-            return {
-                "ok": False,
-                "wallets": wallets,
-                "pages": pages,
-                "error": f"{type(exc).__name__}: {exc}",
-            }
+            last_error = f"{type(exc).__name__}: {exc}"
+            if attempt < LEADERBOARD_RETRIES:
+                print(
+                    f"[leaderboard-pnl-sync] 第 {offset // page_size + 1} 页"
+                    f"（offset={offset}）失败（第 {attempt + 1} 次）: {last_error}，重试中..."
+                )
+                time.sleep(1.5 * (attempt + 1))
+            continue
         if isinstance(data, dict):
             items = (
                 data.get("data")
@@ -68,8 +76,7 @@ def fetch_leaderboard_wallets(
             items = data
         else:
             items = []
-        if not items:
-            break
+        wallets: List[str] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -82,51 +89,76 @@ def fetch_leaderboard_wallets(
             wallet = str(wallet or "").strip().lower()
             if wallet:
                 wallets.append(wallet)
-        pages += 1
-        offset += page_size
-        if len(items) < page_size:
-            break
-        time.sleep(PAGE_SLEEP_SECONDS)
-    return {"ok": True, "wallets": wallets, "pages": pages, "error": None}
+        return wallets
+    raise LeaderboardPageError(last_error or "unknown error")
 
 
 def sync_leaderboard_pnl(
     max_offset: int = LEADERBOARD_MAX_OFFSET,
     page_size: int = LEADERBOARD_PAGE_SIZE,
 ) -> Dict[str, Any]:
-    """任务主入口：拉榜 → 去重 → 批量更新盈亏曲线。
+    """任务主入口：逐页拉榜，每页成功后立即更新该页用户的盈亏曲线。
 
-    ROI 过滤在 update_user_pnl_curves 入库前统一执行（<3% 不写入缓存）。
+    单页失败跳过继续（重试已在单页内完成）；连续失败 CONSECUTIVE_FAIL_LIMIT 页
+    则停止任务返回错误，避免空转。ROI 过滤在 update_user_pnl_curves 入库前执行。
     """
     started_at = time.time()
-    fetched = fetch_leaderboard_wallets(
-        max_offset=max_offset, page_size=page_size
-    )
-    if not fetched["ok"]:
-        return {
-            "status": "error",
-            "message": f"拉取排行榜失败: {fetched['error']}",
-            "fetched_users": len(fetched["wallets"]),
-            "pages": fetched["pages"],
-            "updated_users": 0,
-            "elapsed_seconds": round(time.time() - started_at, 2),
-        }
-    wallets = list(dict.fromkeys(fetched["wallets"]))  # 去重保序
     db = Database()
-    state = run_update(wallets=wallets, db=db)
-    busy = bool(state.get("running"))
+    seen: set = set()
+    pages_ok = 0
+    pages_fail = 0
+    consecutive_fail = 0
+    offset = 0
+    while offset <= max_offset:
+        try:
+            wallets = fetch_leaderboard_page(offset, page_size=page_size)
+        except LeaderboardPageError as exc:
+            pages_fail += 1
+            consecutive_fail += 1
+            print(
+                f"[leaderboard-pnl-sync] 第 {offset // page_size + 1} 页"
+                f"（offset={offset}）重试后仍失败，跳过: {exc}"
+            )
+            if consecutive_fail >= CONSECUTIVE_FAIL_LIMIT:
+                return {
+                    "status": "error",
+                    "message": (
+                        f"连续 {consecutive_fail} 页拉取失败，任务已停止: {exc}"
+                    ),
+                    "fetched_users": len(seen),
+                    "pages": pages_ok,
+                    "failed_pages": pages_fail,
+                    "updated_users": len(seen),
+                    "elapsed_seconds": round(time.time() - started_at, 2),
+                }
+            offset += page_size
+            continue
+        consecutive_fail = 0
+        if not wallets:
+            break  # 空页 = 排行榜已到末尾
+        # 该页内去重 + 与已处理用户去重
+        new_wallets = [w for w in dict.fromkeys(wallets) if w not in seen]
+        seen.update(new_wallets)
+        pages_ok += 1
+        if new_wallets:
+            print(
+                f"[leaderboard-pnl-sync] 第 {offset // page_size + 1} 页"
+                f"（offset={offset}）获取 {len(new_wallets)} 位用户，立即更新..."
+            )
+            run_update(wallets=new_wallets, db=db)
+        offset += page_size
+        time.sleep(PAGE_SLEEP_SECONDS)
+    elapsed = round(time.time() - started_at, 2)
     return {
         "status": "success",
         "message": (
-            f"拉取 {len(wallets)} 位排行榜用户并触发盈亏曲线更新"
-            + "（全部ROI<3% 的用户将在入库前被忽略）"
-            + ("（已有刷新任务在运行，本次沿用该任务）" if busy else "")
+            f"逐页拉取并更新完成：{len(seen)} 位排行榜用户触发盈亏曲线更新"
+            + f"，成功页 {pages_ok}，失败页 {pages_fail}"
+            + "（全部ROI<3% 的用户已在入库前被忽略）"
         ),
-        "fetched_users": len(wallets),
-        "pages": fetched["pages"],
-        "updated_users": state.get("total", 0),
-        "refresh_ok": state.get("ok", 0),
-        "refresh_fail": state.get("fail", 0),
-        "busy": busy,
-        "elapsed_seconds": round(time.time() - started_at, 2),
+        "fetched_users": len(seen),
+        "pages": pages_ok,
+        "failed_pages": pages_fail,
+        "updated_users": len(seen),
+        "elapsed_seconds": elapsed,
     }
