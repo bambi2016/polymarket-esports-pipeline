@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import threading
 import time
@@ -290,7 +291,7 @@ def _query_batch_positions(wallet: str) -> Dict[str, Any]:
 
 
 @router.get("/positions-batch", tags=["user_diagnostic"])
-async def positions_batch_page(request: Request):
+def positions_batch_page(request: Request):
     """批量持仓查询独立页面（从顶栏“批量持仓查询”按钮新窗口打开）。"""
     return templates.TemplateResponse(
         request=request,
@@ -317,12 +318,13 @@ async def batch_positions(payload: BatchPositionsRequest):
         return JSONResponse(status_code=400, content={"code": 1, "msg": "未提供有效的钱包地址"})
 
     futures = [_EXECUTOR.submit(_query_batch_positions, wallet) for wallet in wallets]
-    results = [future.result() for future in futures]
+    await asyncio.gather(*(asyncio.wrap_future(f) for f in futures))
+    results = [f.result() for f in futures]
     return {"code": 0, "data": {"wallets": results}}
 
 
 @router.post("/api/user-diagnostic/overview", tags=["user_diagnostic"])
-async def start_user_diagnostic(payload: DiagnosticWalletRequest):
+def start_user_diagnostic(payload: DiagnosticWalletRequest):
     """异步加载指定钱包的盈亏曲线和生效持仓。"""
     try:
         wallet = normalize_diagnostic_wallet(payload.wallet)
@@ -333,7 +335,7 @@ async def start_user_diagnostic(payload: DiagnosticWalletRequest):
 
 
 @router.post("/api/user-diagnostic/roi", tags=["user_diagnostic"])
-async def start_roi_diagnostic(payload: RoiDiagnosticRequest):
+def start_roi_diagnostic(payload: RoiDiagnosticRequest):
     """异步同步 Activity 并计算指定日期区间 ROI。"""
     try:
         wallet = normalize_diagnostic_wallet(payload.wallet)
@@ -371,7 +373,7 @@ async def start_roi_diagnostic(payload: RoiDiagnosticRequest):
 
 
 @router.get("/api/user-diagnostic/status/{run_id}", tags=["user_diagnostic"])
-async def user_diagnostic_status(run_id: str):
+def user_diagnostic_status(run_id: str):
     """查询用户诊断后台任务状态。"""
     task = _get_task(run_id)
     if not task:

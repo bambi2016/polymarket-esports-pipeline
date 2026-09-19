@@ -24,7 +24,7 @@ def init():
 
 
 @router.get("/api/trading/price-history")
-async def price_history(
+def price_history(
     market: str = Query(..., description="token id"),
     interval: str = Query(default="1h", description="1h/6h/1d/1w/max"),
     fidelity: int = Query(default=1, ge=1, description="分钟级精度"),
@@ -55,7 +55,7 @@ async def price_history(
 
 
 @router.post("/api/trading/order-preview", response_model=OrderPreviewResponse)
-async def order_preview(payload: OrderRequestBody = Body(...)):
+def order_preview(payload: OrderRequestBody = Body(...)):
     try:
         if _service is None:
             init()

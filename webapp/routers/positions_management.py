@@ -95,7 +95,7 @@ def _fetch_clob_cash_balance() -> Dict[str, Any]:
 
 
 @router.get("/positions-management", tags=["positions_management"])
-async def positions_management_page(request: Request):
+def positions_management_page(request: Request):
     """持仓管理页面。"""
     return templates.TemplateResponse(
         request=request,
@@ -105,7 +105,7 @@ async def positions_management_page(request: Request):
 
 
 @router.get("/positions-management/detail", tags=["positions_management"])
-async def positions_management_detail_page(
+def positions_management_detail_page(
     request: Request,
     wallet: str = Query(default=""),
     user_name: str = Query(default=""),
@@ -198,7 +198,7 @@ async def positions_management_list():
 
 
 @router.get("/api/positions-management/trades", tags=["positions_management"])
-async def positions_management_trades(
+def positions_management_trades(
     limit: int = Query(default=100, ge=1, le=300),
     offset: int = Query(default=0, ge=0),
 ):

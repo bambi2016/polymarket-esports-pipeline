@@ -33,7 +33,7 @@ def _get_db() -> Database:
 
 
 @router.get("/pnl-curves", response_class=HTMLResponse)
-async def pnl_curves_page(request: Request):
+def pnl_curves_page(request: Request):
     return templates.TemplateResponse(
         request,
         "pnl_curves.html",
@@ -42,7 +42,7 @@ async def pnl_curves_page(request: Request):
 
 
 @router.get("/api/pnl-curves/list")
-async def pnl_curves_list(
+def pnl_curves_list(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     sort_by: str = Query(default="all_roi", description="all_roi/position_value/total_pnl/total_volume/max_win/total_predictions/profile_views/user_name"),
@@ -104,7 +104,7 @@ async def pnl_curves_list(
 
 
 @router.get("/api/pnl-curves/curve")
-async def pnl_curves_curve(
+def pnl_curves_curve(
     wallet: str = Query(..., description="用户钱包地址"),
 ):
     db = _get_db()
@@ -133,7 +133,7 @@ async def pnl_curves_curve(
 
 
 @router.post("/api/pnl-curves/refresh")
-async def pnl_curves_refresh():
+def pnl_curves_refresh():
     """手动触发批量更新（已有任务在跑时返回 not_started）。"""
     started = pnl_service.trigger_refresh()
     return {
@@ -147,7 +147,7 @@ async def pnl_curves_refresh():
 
 
 @router.get("/api/pnl-curves/refresh-status")
-async def pnl_curves_refresh_status():
+def pnl_curves_refresh_status():
     return {
         "code": 0,
         "data": {

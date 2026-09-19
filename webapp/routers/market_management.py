@@ -830,7 +830,7 @@ def _normalize_event_item(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.get("/market-management", tags=["market_management"])
-async def market_management_page(request: Request):
+def market_management_page(request: Request):
     """市场管理页面。"""
     return templates.TemplateResponse(
         request=request,
@@ -840,7 +840,7 @@ async def market_management_page(request: Request):
 
 
 @router.get("/market-management/history-prices", tags=["market_management"])
-async def market_management_history_prices_page(request: Request):
+def market_management_history_prices_page(request: Request):
     """历史高交易量事件价格曲线页面。"""
     return templates.TemplateResponse(
         request=request,
@@ -850,7 +850,7 @@ async def market_management_history_prices_page(request: Request):
 
 
 @router.get("/api/market-management/events", tags=["market_management"])
-async def market_management_events(
+def market_management_events(
     start_after: str = Query(default=""),
     start_before: str = Query(default=""),
     keyword: str = Query(default=""),
@@ -1006,7 +1006,7 @@ def _normalize_realtime_monitor_alert(item: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.get("/api/market-management/history-price-collection/events", tags=["market_management"])
-async def market_management_history_price_events(
+def market_management_history_price_events(
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
 ):
@@ -1038,7 +1038,7 @@ async def market_management_history_price_events(
 
 
 @router.get("/api/market-management/history-price-collection/detail", tags=["market_management"])
-async def market_management_history_price_detail(
+def market_management_history_price_detail(
     event_id: str = Query(default=""),
 ):
     """查询某个事件下按 conditionId 分组的价格曲线。"""
@@ -1096,7 +1096,7 @@ async def market_management_history_price_detail(
 
 
 @router.post("/api/market-management/history-price-collection/start", tags=["market_management"])
-async def market_management_history_price_start(payload: Dict[str, Any] = Body(default={})):
+def market_management_history_price_start(payload: Dict[str, Any] = Body(default={})):
     """提交历史价格曲线后台采集任务。"""
     try:
         from webapp.jobs.history_price_collection import start_history_price_collection
@@ -1109,7 +1109,7 @@ async def market_management_history_price_start(payload: Dict[str, Any] = Body(d
 
 
 @router.get("/api/market-management/history-price-collection/status", tags=["market_management"])
-async def market_management_history_price_status(task_id: str = Query(default="")):
+def market_management_history_price_status(task_id: str = Query(default="")):
     """查询历史价格曲线采集任务状态。"""
     try:
         from webapp.jobs.history_price_collection import get_history_price_collection_status
@@ -1124,7 +1124,7 @@ async def market_management_history_price_status(task_id: str = Query(default=""
 
 
 @router.get("/market-management/realtime-prices", tags=["market_management"])
-async def market_management_realtime_prices_page(request: Request):
+def market_management_realtime_prices_page(request: Request):
     """实时价格曲线监控页面。"""
     return templates.TemplateResponse(
         request=request,
@@ -1137,7 +1137,7 @@ async def market_management_realtime_prices_page(request: Request):
 
 
 @router.get("/api/market-management/realtime-price-monitor/events", tags=["market_management"])
-async def market_management_realtime_price_monitor_events(
+def market_management_realtime_price_monitor_events(
     status: str = Query(default="all"),
     keyword: str = Query(default=""),
     limit: int = Query(default=50, ge=1, le=200),
@@ -1177,7 +1177,7 @@ async def market_management_realtime_price_monitor_events(
 
 
 @router.get("/api/market-management/realtime-price-monitor/detail", tags=["market_management"])
-async def market_management_realtime_price_monitor_detail(
+def market_management_realtime_price_monitor_detail(
     event_id: str = Query(default=""),
 ):
     """查询某个实时监控事件的价格曲线详情。"""
@@ -1327,7 +1327,7 @@ async def market_management_realtime_price_monitor_detail(
 
 
 @router.delete("/api/market-management/realtime-price-monitor/event", tags=["market_management"])
-async def market_management_realtime_price_monitor_delete_event(event_id: str = Query(default="")):
+def market_management_realtime_price_monitor_delete_event(event_id: str = Query(default="")):
     """删除单条实时价格监控事件。"""
     try:
         event_id = str(event_id or "").strip()
@@ -1344,7 +1344,7 @@ async def market_management_realtime_price_monitor_delete_event(event_id: str = 
 
 
 @router.post("/api/market-management/realtime-price-monitor/start", tags=["market_management"])
-async def market_management_realtime_price_monitor_start(payload: Dict[str, Any] = Body(default={})):
+def market_management_realtime_price_monitor_start(payload: Dict[str, Any] = Body(default={})):
     """提交实时价格监控任务。"""
     try:
         from webapp.jobs.realtime_price_monitor import start_realtime_price_monitor
@@ -1357,7 +1357,7 @@ async def market_management_realtime_price_monitor_start(payload: Dict[str, Any]
 
 
 @router.get("/api/market-management/realtime-price-monitor/settings", tags=["market_management"])
-async def market_management_realtime_price_monitor_settings():
+def market_management_realtime_price_monitor_settings():
     """查询实时价格监控配置。"""
     try:
         return {"code": 0, "data": get_realtime_price_monitor_settings()}
@@ -1367,7 +1367,7 @@ async def market_management_realtime_price_monitor_settings():
 
 
 @router.post("/api/market-management/realtime-price-monitor/settings", tags=["market_management"])
-async def market_management_realtime_price_monitor_update_settings(payload: Dict[str, Any] = Body(default={})):
+def market_management_realtime_price_monitor_update_settings(payload: Dict[str, Any] = Body(default={})):
     """保存实时价格监控配置。"""
     try:
         volume_min = payload.get("event_volume_min")
@@ -1404,7 +1404,7 @@ async def market_management_realtime_price_monitor_update_settings(payload: Dict
 
 
 @router.get("/api/market-management/realtime-price-monitor/status", tags=["market_management"])
-async def market_management_realtime_price_monitor_status(task_id: str = Query(default="")):
+def market_management_realtime_price_monitor_status(task_id: str = Query(default="")):
     """查询实时价格监控任务状态。"""
     try:
         from webapp.jobs.realtime_price_monitor import get_realtime_price_monitor_status
@@ -1419,7 +1419,7 @@ async def market_management_realtime_price_monitor_status(task_id: str = Query(d
 
 
 @router.post("/api/market-management/import-url", tags=["market_management"])
-async def market_management_import_url(payload: Dict[str, Any] = Body(...)):
+def market_management_import_url(payload: Dict[str, Any] = Body(...)):
     """按 Polymarket URL 或 slug 查询事件；本地不存在则从 Gamma 拉取并保存。"""
     try:
         raw_value = str(payload.get("url") or payload.get("slug") or "").strip()
@@ -1450,7 +1450,7 @@ async def market_management_import_url(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/api/market-management/top-holder-analysis", tags=["market_management"])
-async def market_management_top_holder_analysis(
+def market_management_top_holder_analysis(
     event_id: str = Query(default=""),
     slug: str = Query(default=""),
     min_volume: float = Query(default=10000, ge=0),
@@ -1522,7 +1522,7 @@ async def market_management_top_holder_analysis(
 
 
 @router.get("/api/market-management/top-holder-analysis-status", tags=["market_management"])
-async def market_management_top_holder_analysis_status(
+def market_management_top_holder_analysis_status(
     task_id: str = Query(default=""),
 ):
     """查询顶级持仓者后台分析任务状态。"""
@@ -1537,7 +1537,7 @@ async def market_management_top_holder_analysis_status(
 
 
 @router.get("/api/market-management/top-holder-analysis", tags=["market_management"])
-async def market_management_top_holder_analysis_legacy(
+def market_management_top_holder_analysis_legacy(
     event_id: str = Query(default=""),
     slug: str = Query(default=""),
     min_volume: float = Query(default=10000, ge=0),

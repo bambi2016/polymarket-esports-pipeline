@@ -37,7 +37,7 @@ CRON_EXAMPLES = [
 
 
 @router.get("/scheduled-tasks")
-async def scheduled_tasks_page(request: Request):
+def scheduled_tasks_page(request: Request):
     return _templates.TemplateResponse(
         request=request,
         name="scheduled_tasks.html",
@@ -46,7 +46,7 @@ async def scheduled_tasks_page(request: Request):
 
 
 @router.get("/api/scheduled-tasks/list")
-async def list_scheduled_tasks():
+def list_scheduled_tasks():
     if not _manager:
         return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
     try:
@@ -64,7 +64,7 @@ async def list_scheduled_tasks():
 
 
 @router.post("/api/scheduled-tasks/run")
-async def run_scheduled_task(task_id: str = Query(...)):
+def run_scheduled_task(task_id: str = Query(...)):
     if not _manager:
         return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
     try:
@@ -81,7 +81,7 @@ async def run_scheduled_task(task_id: str = Query(...)):
 
 
 @router.post("/api/scheduled-tasks/config")
-async def update_scheduled_task_config(req: ScheduledTaskConfigRequest):
+def update_scheduled_task_config(req: ScheduledTaskConfigRequest):
     if not _manager:
         return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
     try:
@@ -99,7 +99,7 @@ async def update_scheduled_task_config(req: ScheduledTaskConfigRequest):
 
 
 @router.post("/api/scheduled-tasks/global-enabled")
-async def update_scheduled_tasks_global_enabled(req: ScheduledTaskGlobalRequest):
+def update_scheduled_tasks_global_enabled(req: ScheduledTaskGlobalRequest):
     if not _manager:
         return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
     try:
@@ -111,7 +111,7 @@ async def update_scheduled_tasks_global_enabled(req: ScheduledTaskGlobalRequest)
 
 
 @router.get("/api/scheduled-tasks/history")
-async def scheduled_task_history(task_id: str = Query(default=""),
+def scheduled_task_history(task_id: str = Query(default=""),
                                  page: int = Query(default=1, ge=1),
                                  per_page: int = Query(default=20, ge=1, le=300),
                                  result_keyword: str = Query(default="", description="结果模糊匹配关键字")):
@@ -144,7 +144,7 @@ async def scheduled_task_history(task_id: str = Query(default=""),
 
 
 @router.get("/api/scheduled-tasks/runs/{run_id}")
-async def scheduled_task_run_detail(run_id: str):
+def scheduled_task_run_detail(run_id: str):
     if not _manager:
         return JSONResponse({"code": 1, "msg": "定时任务管理器未初始化"}, status_code=500)
     row = _manager.store.get_scheduled_task_run(run_id)

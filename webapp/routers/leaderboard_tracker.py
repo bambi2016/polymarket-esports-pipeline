@@ -106,12 +106,12 @@ def _recent_trades_roi_settings() -> Dict[str, Any]:
 
 
 @router.get("/api/account-lists/recent-trades-roi/settings", tags=["account_lists"])
-async def recent_trades_roi_settings():
+def recent_trades_roi_settings():
     return {"code": 0, "data": _recent_trades_roi_settings()}
 
 
 @router.post("/api/account-lists/recent-trades-roi/settings", tags=["account_lists"])
-async def update_recent_trades_roi_settings(payload: Dict[str, Any] = Body(default={} )):
+def update_recent_trades_roi_settings(payload: Dict[str, Any] = Body(default={} )):
     try:
         value = payload.get("n") if isinstance(payload, dict) else None
         recent_n = normalize_recent_trades_roi_n(value)
@@ -125,7 +125,7 @@ async def update_recent_trades_roi_settings(payload: Dict[str, Any] = Body(defau
 
 
 @router.get("/api/current-wallet", tags=["config"])
-async def current_wallet():
+def current_wallet():
     """返回当前系统配置的钱包地址，供前端做本地持仓匹配。"""
     wallet = (POLYMARKET_WALLET_ADDRESS or "").strip().lower()
     return {"code": 0, "data": {"wallet": wallet}}
@@ -349,7 +349,7 @@ def _load_position_market_meta_batch(db, slugs: list) -> Dict[str, Dict[str, Any
 
 
 @router.get("/leaderboard-tracker", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_page(request: Request):
+def leaderboard_tracker_page(request: Request):
     """跟单账号追踪页面"""
     return templates.TemplateResponse(
         request=request,
@@ -359,7 +359,7 @@ async def leaderboard_tracker_page(request: Request):
 
 
 @router.get("/followed-accounts", tags=["followed_accounts"])
-async def followed_accounts_page(request: Request):
+def followed_accounts_page(request: Request):
     """关注账号页面"""
     return templates.TemplateResponse(
         request=request,
@@ -369,7 +369,7 @@ async def followed_accounts_page(request: Request):
 
 
 @router.get("/api/leaderboard-tracker/list", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_list(
+def leaderboard_tracker_list(
     data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，为空则返回最新日期"),
     user_name: str = Query(default="", description="用户名关键词"),
     sort_by: str = Query(default="day_roi", description="排序字段: day_roi/week_roi/month_roi/all_roi"),
@@ -452,7 +452,7 @@ async def leaderboard_tracker_list(
 
 
 @router.delete("/api/leaderboard-tracker/rows", tags=["leaderboard_tracker"])
-async def delete_leaderboard_tracker_rows(payload: TrackerDeleteRequest):
+def delete_leaderboard_tracker_rows(payload: TrackerDeleteRequest):
     """事务内按钱包+日期精确删除选中追踪行。"""
     rows = [(row.proxy_wallet, row.data_date) for row in payload.rows]
     if not rows:
@@ -466,7 +466,7 @@ async def delete_leaderboard_tracker_rows(payload: TrackerDeleteRequest):
 
 
 @router.get("/api/leaderboard-tracker/dates", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_dates():
+def leaderboard_tracker_dates():
     """获取所有有数据的采集日期"""
     try:
         dates = stats_service.get_leaderboard_tracker_dates()
@@ -477,7 +477,7 @@ async def leaderboard_tracker_dates():
 
 
 @router.post("/api/leaderboard-tracker/refresh-position-values", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = Body(...)):
+def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = Body(...)):
     """提交批量刷新当前列表账号持仓价值和生效持仓数的后台任务。"""
     global _position_refresh_task
     try:
@@ -525,7 +525,7 @@ async def leaderboard_tracker_refresh_position_values(payload: Dict[str, Any] = 
 
 
 @router.get("/api/leaderboard-tracker/refresh-position-values-status", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_refresh_position_values_status():
+def leaderboard_tracker_refresh_position_values_status():
     """查询持仓价值后台刷新任务状态。"""
     global _position_refresh_task
     if _position_refresh_task is None:
@@ -540,7 +540,7 @@ async def leaderboard_tracker_refresh_position_values_status():
 
 
 @router.post("/api/leaderboard-tracker/clear-latest-insert-tags", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_clear_latest_insert_tags(payload: Dict[str, Any] = Body(...)):
+def leaderboard_tracker_clear_latest_insert_tags(payload: Dict[str, Any] = Body(...)):
     """清除指定账号中的“最新插入”标签。"""
     try:
         from src.utils.database import Database
@@ -665,7 +665,7 @@ def _run_position_refresh_task(accounts: list):
 
 
 @router.post("/api/leaderboard-tracker/refresh", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_refresh(
+def leaderboard_tracker_refresh(
     top_n_day: int = Query(default=40, ge=0, le=600, description="日排名查询前多少个用户，0 表示不查询"),
     top_n_week: int = Query(default=100, ge=0, le=600, description="星期排名查询前多少个用户，0 表示不查询"),
     top_n_month: int = Query(default=150, ge=0, le=600, description="月排名查询前多少个用户，0 表示不查询"),
@@ -703,7 +703,7 @@ async def leaderboard_tracker_refresh(
 
 
 @router.get("/api/leaderboard-tracker/refresh-status", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_refresh_status():
+def leaderboard_tracker_refresh_status():
     """查询后台刷新任务状态"""
     global _refresh_task
     if _refresh_task is None:
@@ -907,7 +907,7 @@ def _update_local_pnl_and_score(db, wallet: str, metrics: Dict[str, Any]) -> Dic
 
 
 @router.get("/api/followed-accounts/list", tags=["followed_accounts"])
-async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
+def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
                                  offset: int = Query(default=0, ge=0),
                                  sort_by: str = Query(default="position_value", description="排序字段"),
                                  sort_dir: str = Query(default="desc", description="排序方向 asc/desc"),
@@ -1001,7 +1001,7 @@ async def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
 
 
 @router.post("/api/followed-accounts/manual-add", tags=["followed_accounts"])
-async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
+def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
     try:
         from scripts.collect_leaderboard import collect_single_account, resolve_wallet_from_identifier
         from src.utils.database import Database
@@ -1063,7 +1063,7 @@ async def followed_accounts_manual_add(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/api/followed-accounts/inspect-account", tags=["followed_accounts"])
-async def followed_accounts_inspect_account(payload: Dict[str, Any] = Body(...)):
+def followed_accounts_inspect_account(payload: Dict[str, Any] = Body(...)):
     """提交单个钱包统计任务；相同钱包运行中复用原任务。"""
     try:
         identifier = str(payload.get("identifier") or "").strip()
@@ -1128,7 +1128,7 @@ async def followed_accounts_inspect_account(payload: Dict[str, Any] = Body(...))
 
 
 @router.get("/api/followed-accounts/inspect-account/status", tags=["followed_accounts"])
-async def followed_accounts_inspect_account_status(
+def followed_accounts_inspect_account_status(
     wallet: str = Query(..., description="钱包地址 0x..."),
     task_id: str = Query(default="", description="提交任务时返回的任务 ID"),
 ):
@@ -1307,7 +1307,7 @@ def _run_inspect_account_task(wallet: str, task_id: str):
 
 
 @router.post("/api/followed-accounts/add", tags=["followed_accounts"])
-async def followed_accounts_add(
+def followed_accounts_add(
     wallet: str = Query(..., description="钱包地址 0x..."),
     data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，可选"),
 ):
@@ -1341,7 +1341,7 @@ async def followed_accounts_add(
 
 
 @router.post("/api/followed-accounts/delete", tags=["followed_accounts"])
-async def followed_accounts_delete(wallet: str = Query(..., description="钱包地址 0x...")):
+def followed_accounts_delete(wallet: str = Query(..., description="钱包地址 0x...")):
     try:
         from src.utils.database import Database
         db = Database()
@@ -1358,7 +1358,7 @@ async def followed_accounts_delete(wallet: str = Query(..., description="钱包�
 
 
 @router.post("/api/followed-accounts/status", tags=["followed_accounts"])
-async def followed_accounts_status(
+def followed_accounts_status(
     wallet: str = Query(..., description="钱包地址 0x..."),
     status: str = Query(..., description="enabled/disabled/copying"),
 ):
@@ -1380,7 +1380,7 @@ async def followed_accounts_status(
 
 
 @router.post("/api/followed-accounts/note", tags=["followed_accounts"])
-async def followed_accounts_note(payload: Dict[str, Any] = Body(...)):
+def followed_accounts_note(payload: Dict[str, Any] = Body(...)):
     try:
         from src.utils.database import Database
 
@@ -1400,7 +1400,7 @@ async def followed_accounts_note(payload: Dict[str, Any] = Body(...)):
 
 
 @router.post("/api/followed-accounts/alert-threshold", tags=["followed_accounts"])
-async def followed_accounts_alert_threshold(payload: Dict[str, Any] = Body(...)):
+def followed_accounts_alert_threshold(payload: Dict[str, Any] = Body(...)):
     try:
         from src.utils.database import Database
 
@@ -1429,7 +1429,7 @@ async def followed_accounts_alert_threshold(payload: Dict[str, Any] = Body(...))
 
 
 @router.post("/api/followed-accounts/refresh", tags=["followed_accounts"])
-async def followed_accounts_refresh(wallet: str = Query(..., description="钱包地址 0x...")):
+def followed_accounts_refresh(wallet: str = Query(..., description="钱包地址 0x...")):
     """提交单个关注账号刷新任务，立即返回，避免阻塞页面其它操作。"""
     try:
         normalized_wallet = (wallet or "").strip().lower()
@@ -1474,7 +1474,7 @@ async def followed_accounts_refresh(wallet: str = Query(..., description="钱包
 
 
 @router.get("/api/followed-accounts/refresh-status", tags=["followed_accounts"])
-async def followed_accounts_refresh_status(wallet: str = Query(..., description="钱包地址 0x...")):
+def followed_accounts_refresh_status(wallet: str = Query(..., description="钱包地址 0x...")):
     """查询单个关注账号后台刷新任务状态。"""
     normalized_wallet = (wallet or "").strip().lower()
     if not normalized_wallet.startswith("0x"):
@@ -1534,7 +1534,7 @@ def _run_followed_account_refresh_task(wallet: str):
 
 
 @router.get("/api/followed-accounts/positions", tags=["followed_accounts"])
-async def followed_accounts_positions(wallet: str = Query(..., description="钱包地址 0x...")):
+def followed_accounts_positions(wallet: str = Query(..., description="钱包地址 0x...")):
     """查询指定关注账号的生效持仓列表；只返回原始持仓，市场静态信息由单独接口补齐。"""
     try:
         from scripts.collect_leaderboard import _fetch_active_positions
@@ -1558,7 +1558,7 @@ def _parse_bool(value: Any) -> bool:
 
 
 @router.get("/api/followed-accounts/closed-positions", tags=["followed_accounts"])
-async def followed_accounts_closed_positions(
+def followed_accounts_closed_positions(
     wallet: str = Query(..., description="钱包地址 0x..."),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -1590,7 +1590,7 @@ async def followed_accounts_closed_positions(
 
 
 @router.get("/api/followed-accounts/activity", tags=["followed_accounts"])
-async def followed_accounts_activity(
+def followed_accounts_activity(
     wallet: str = Query(..., description="钱包地址 0x..."),
     limit: int = Query(default=30, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -1627,7 +1627,7 @@ async def followed_accounts_activity(
 
 
 @router.get("/api/followed-accounts/raw-activity", tags=["followed_accounts"])
-async def followed_accounts_raw_activity(
+def followed_accounts_raw_activity(
     wallet: str = Query(..., description="钱包地址 0x..."),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
@@ -1663,7 +1663,7 @@ async def followed_accounts_raw_activity(
 
 
 @router.get("/api/followed-accounts/pnl", tags=["followed_accounts"])
-async def followed_accounts_pnl(
+def followed_accounts_pnl(
     wallet: str = Query(..., description="钱包地址 0x..."),
     interval: str = Query(default="all", description="1d/1w/1m/1y/ytd/all"),
     fidelity: str = Query(default="1d", description="1h/1d 等"),
@@ -1687,7 +1687,7 @@ async def followed_accounts_pnl(
 
 
 @router.get("/api/followed-accounts/profile-stats", tags=["followed_accounts"])
-async def followed_accounts_profile_stats(
+def followed_accounts_profile_stats(
     wallet: str = Query(default="", description="钱包地址 0x..."),
     user_name: str = Query(default="", description="用户名，如 penisya"),
 ):
@@ -1715,7 +1715,7 @@ async def followed_accounts_profile_stats(
 
 
 @router.post("/api/followed-accounts/positions/meta", tags=["followed_accounts"])
-async def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)): 
+def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)): 
     """按市场 slug 批量补齐持仓市场静态信息，如事件开始时间、图标等。"""
     try:
         from src.utils.database import Database
@@ -1831,7 +1831,7 @@ def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
 
 
 @router.post("/api/leaderboard-tracker/query-account", tags=["leaderboard_tracker"])
-async def leaderboard_tracker_query_account(
+def leaderboard_tracker_query_account(
     wallet: str = Query(..., description="钱包地址 0x..."),
     data_date: str = Query(default="", description="采集日期 YYYY-MM-DD，为空则查最新"),
 ):
