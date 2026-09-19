@@ -567,7 +567,13 @@ def _parse_avatar_url(html: str) -> str:
     return ""
 
 
-def fetch_profile_stats(user_name: str, retries: int = 2) -> Dict[str, float]:
+def fetch_profile_stats(user_name: str, retries: int = 1) -> Dict[str, float]:
+    """拉取 Polymarket 中文用户页 HTML 并解析五个统计指标（供采集与实时接口复用）。
+
+    默认不重试：超时/失败一次即返回全 0 默认值（接口路径要快速响应）；
+    需要重试的调用方（如采集脚本）可显式传 retries=2 等。
+    失败时返回全 0 字典，不抛异常。
+    """
     """拉取 Polymarket 中文用户页 HTML 并解析五个统计指标（供采集与实时接口复用）。
 
     失败时返回全 0 字典，不抛异常。
@@ -594,7 +600,7 @@ def fetch_profile_stats(user_name: str, retries: int = 2) -> Dict[str, float]:
     }
     for attempt in range(1, retries + 1):
         try:
-            resp = requests.get(url, headers=headers, timeout=REQUESTS_TIMEOUT)
+            resp = requests.get(url, headers=headers, timeout=(10.0, 15.0))
             resp.raise_for_status()
             stats = parse_profile_stats(resp.text)
             stats["avatar_url"] = _parse_avatar_url(resp.text)

@@ -49,7 +49,7 @@ _TASK_LIMIT = 200
 # - user 参数只支持单用户，批量查询需按钱包循环请求。
 _POSITIONS_LIMIT_MAX = 500
 _POSITIONS_OFFSET_MAX = 10000
-_POSITIONS_REQUEST_TIMEOUT = 30
+_POSITIONS_REQUEST_TIMEOUT = (5.0, 10.0)  # (连接, 读取) 秒，代理挂起时快速失败
 
 
 class DiagnosticWalletRequest(BaseModel):
@@ -209,7 +209,7 @@ def _fetch_positions_paginated(
     redeemable: bool = False,
     sort_by: str = "CURRENT",
     sort_direction: str = "DESC",
-    retries: int = 2,
+    retries: int = 1,
 ) -> List[Dict]:
     """分页拉取用户在 Polymarket 的生效持仓（防止 limit 截断导致数据缺失）。
 

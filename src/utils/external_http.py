@@ -83,7 +83,12 @@ def install_external_request_interceptor() -> None:
             return
         _ORIGINAL_REQUEST = requests.sessions.Session.request
 
+        # 全局兜底：外部请求必须带超时，防止代理挂起时无限等待卡住服务
+        _DEFAULT_REQUEST_TIMEOUT = (5.0, 10.0)  # (连接超时, 读取超时)
+
         def _wrapped_request(session, method, url, *args, **kwargs):
+            if kwargs.get("timeout") is None:
+                kwargs["timeout"] = _DEFAULT_REQUEST_TIMEOUT
             _log_external_request(method, url, kwargs)
             return _ORIGINAL_REQUEST(session, method, url, *args, **kwargs)
 

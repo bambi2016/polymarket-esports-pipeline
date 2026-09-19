@@ -212,7 +212,7 @@ def _fetch_market_static_meta(slug: str) -> Optional[Dict[str, Any]]:
     try:
         resp = requests.get(
             f"{GAMMA_MARKETS_BY_SLUG_API}/{quote(slug, safe='')}",
-            timeout=10,
+            timeout=(5.0, 8.0),
         )
         if resp.status_code == 404:
             print(f"Fetch market meta skipped: {slug} 404 Not Found")
