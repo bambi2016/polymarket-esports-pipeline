@@ -90,6 +90,14 @@ class ScheduledTaskManager:
             runner=self._run_followed_accounts_refresh,
         ))
         self.register(ScheduledTask(
+            id="leaderboard_pnl_sync",
+            name="排行榜用户盈亏曲线同步",
+            description="每 5 天（每月 1/6/11/16/21/26/31 日 08:00 北京时间）从 Polymarket 月榜按交易量拉取前 10000 个用户，批量更新其盈亏曲线与画像指标（10 线程并发）。",
+            default_cron="0 8 */5 * *",
+            enabled=True,
+            runner=self._run_leaderboard_pnl_sync,
+        ))
+        self.register(ScheduledTask(
             id="positions_trade_sync",
             name="持仓交易历史同步",
             description="每小时同步当前钱包的 Polymarket 成交历史，去重后校准本地交易历史和我的持仓。",
@@ -174,6 +182,12 @@ class ScheduledTaskManager:
         from webapp.jobs.positions_trade_sync import sync_positions_trade_history
 
         return sync_positions_trade_history()
+
+    @staticmethod
+    def _run_leaderboard_pnl_sync() -> Dict[str, Any]:
+        from webapp.jobs.leaderboard_pnl_sync import sync_leaderboard_pnl
+
+        return sync_leaderboard_pnl()
 
     @staticmethod
     def _run_followed_accounts_refresh() -> Dict[str, Any]:

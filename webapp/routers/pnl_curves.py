@@ -131,9 +131,12 @@ def pnl_curves_curve(
 
 
 @router.post("/api/pnl-curves/refresh")
-def pnl_curves_refresh():
-    """手动触发批量更新（已有任务在跑时返回 not_started）。"""
-    started = pnl_service.trigger_refresh()
+def pnl_curves_refresh(
+    wallets: str = Query(default="", description="逗号分隔的钱包地址列表；为空则全量刷新"),
+):
+    """手动触发批量更新（已有任务在跑时返回 started=false）。wallets 指定只刷新这些用户。"""
+    wallet_list = [w.strip() for w in wallets.split(",") if w.strip()] if wallets else None
+    started = pnl_service.trigger_refresh(wallets=wallet_list)
     return {
         "code": 0,
         "data": {

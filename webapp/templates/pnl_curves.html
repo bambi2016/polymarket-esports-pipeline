@@ -41,12 +41,14 @@
     .pnl-row { padding: 0; }
     .pnl-row-top {
         display: grid;
-        grid-template-columns: 92px 1.7fr 104px 104px 104px 104px 62px 62px 150px;
+        grid-template-columns: 26px 92px 1.7fr 104px 104px 104px 104px 62px 62px 150px;
         gap: 0.5rem;
         align-items: center;
         padding: 0.6rem 0.7rem 0.45rem;
         white-space: nowrap;
     }
+    .pnl-check-col { text-align: center; }
+    .pnl-check-col input[type="checkbox"] { width: 15px; height: 15px; cursor: pointer; vertical-align: middle; }
     .pnl-row-top .pnl-cell { min-width: 0; }
     .pnl-row-top .pnl-cell .pnl-cell-label { font-size: 0.68rem; color: #94a3b8; display: block; }
     .pnl-row-curve { padding: 0 0.7rem 0.55rem; }
@@ -127,6 +129,9 @@
                 </button>
                 <button class="btn btn-sm btn-primary" onclick="triggerRefresh()" title="去 Polymarket 重新抓取盈亏曲线数据">
                     <i class="bi bi-arrow-clockwise me-1"></i>刷新盈亏曲线
+                </button>
+                <button class="btn btn-sm btn-success" id="pnlRefreshSelectedBtn" onclick="refreshSelected()" disabled title="刷新勾选的用户（去 Polymarket 抓取盈亏曲线数据）">
+                    <i class="bi bi-arrow-repeat me-1"></i>刷新选中(<span id="pnlSelectedCount">0</span>)
                 </button>
             </div>
         </div>
@@ -403,9 +408,11 @@
             const followBtnHtml = (item.is_followed == 1)
                 ? '<button type="button" class="pnl-follow-btn followed" disabled>已关注</button>'
                 : '<button type="button" class="pnl-follow-btn" onclick="window.followAccount(\'' + item.proxy_wallet + '\', this, event)">＋ 关注</button>';
+            const checked = pnlState.selected.has(item.proxy_wallet) ? ' checked' : '';
             return '<tr onclick="openCurve(\'' + item.proxy_wallet + '\', event)">' +
                 '<td colspan="9"><div class="pnl-row">' +
                     '<div class="pnl-row-top">' +
+                        '<div class="pnl-check-col"><input type="checkbox" class="pnl-row-check" value="' + item.proxy_wallet + '"' + checked + ' onclick="event.stopPropagation()" onchange="toggleSelect(this)"></div>' +
                         '<div class="pnl-cell"><span class="pnl-cell-label">全部ROI</span><span class="' + roiClass(item.all_roi) + '" style="font-weight:600;font-size:0.9rem;">' + fmtROI(item.all_roi) + '</span></div>' +
                         '<div class="pnl-cell"><div class="pnl-user-cell">' + avatarHtml(item) +
                             '<div style="min-width:0;">' + nameHtml +
@@ -508,6 +515,37 @@
     // 仅按当前筛选条件重新查询数据库（不触发 Polymarket 刷新）
     async function refreshList() {
         await loadPnlCurves(true, true);
+    }
+
+    // ===== 选中多个用户批量刷新 =====
+    // 勾选状态（跨分页保留）
+    pnlState.selected = pnlState.selected || new Set();
+
+    function toggleSelect(cb) {
+        if (cb.checked) pnlState.selected.add(cb.value);
+        else pnlState.selected.delete(cb.value);
+        updateSelectedBtn();
+    }
+
+    function updateSelectedBtn() {
+        const btn = document.getElementById('pnlRefreshSelectedBtn');
+        const cnt = document.getElementById('pnlSelectedCount');
+        if (btn) btn.disabled = pnlState.selected.size === 0;
+        if (cnt) cnt.textContent = pnlState.selected.size;
+    }
+
+    async function refreshSelected() {
+        const wallets = Array.from(pnlState.selected);
+        if (!wallets.length) { alert('请先勾选要刷新的用户'); return; }
+        try {
+            const resp = await fetch('/api/pnl-curves/refresh?wallets=' + encodeURIComponent(wallets.join(',')), { method: 'POST' });
+            const result = await resp.json();
+            if (result.code !== 0) throw new Error(result.msg || 'refresh failed');
+            updateRefreshBadge(result.data.refreshing, result.data.refresh_state);
+            alert(result.data.started ? '已开始刷新 ' + wallets.length + ' 个用户（后台执行）' : '已有批量更新任务在运行，请稍后再试');
+        } catch (e) {
+            alert('触发失败：' + e.message);
+        }
     }
 
     async function triggerRefresh() {
@@ -653,6 +691,8 @@
     window.triggerRefresh = triggerRefresh;
     window.applyPnlFilters = applyPnlFilters;
     window.goPage = goPage;
+    window.toggleSelect = toggleSelect;
+    window.refreshSelected = refreshSelected;
     loadPnlCurves(false);
     setInterval(function () {
         fetch('/api/pnl-curves/refresh-status').then(function (r) { return r.json(); }).then(function (res) {

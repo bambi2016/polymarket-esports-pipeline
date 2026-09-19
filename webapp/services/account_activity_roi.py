@@ -603,21 +603,20 @@ def calculate_wallet_activity_roi_range(
         # 聚合主路径
         positions = agg["positions"]
         pseudo = _synthesize_aggregated_rows(positions, start, end)
-        # [临时调试日志] 计算 ROI 前打印准备好的数据（聚合汇总 + 合成伪明细）。
+        # [调试摘要] 打印计算前置摘要（不再序列化全量 JSON，避免大区间时 GIL 独占卡死服务）。
         print(
-            "[roi-debug] prepared_data=" + json.dumps(
+            "[roi-debug] prepared_summary=" + json.dumps(
                 {
                     "wallet": wallet,
                     "start_timestamp": start,
                     "end_timestamp": end,
                     "match_lower_timestamp": max(1, start - MATCH_LOOKBACK_SECONDS),
                     "source": "aggregate",
-                    "positions": positions,
-                    "synthesized_rows": pseudo,
+                    "position_keys": len(positions),
+                    "synthesized_rows": len(pseudo),
+                    "settlement_count": agg.get("settlement_count") or 0,
                 },
                 ensure_ascii=False,
-                default=str,
-                indent=2,
             )
         )
         item = calc_roi_by_time_range(pseudo, start, end)
@@ -633,9 +632,9 @@ def calculate_wallet_activity_roi_range(
             wallet,
             min_timestamp=max(1, start - MATCH_LOOKBACK_SECONDS),
         )
-        # [临时调试日志] 计算 ROI 前打印准备数据，核对后可移除。
+        # [调试摘要] 明细回退路径前置摘要（不打印全量行，避免卡死服务）。
         print(
-            "[roi-debug] prepared_data=" + json.dumps(
+            "[roi-debug] prepared_summary=" + json.dumps(
                 {
                     "wallet": wallet,
                     "start_timestamp": start,
@@ -643,11 +642,8 @@ def calculate_wallet_activity_roi_range(
                     "match_lower_timestamp": max(1, start - MATCH_LOOKBACK_SECONDS),
                     "source": "detail",
                     "row_count": len(rows),
-                    "rows": rows,
                 },
                 ensure_ascii=False,
-                default=str,
-                indent=2,
             )
         )
 

@@ -184,8 +184,24 @@ def _do_update(db: Database, accounts: List[Dict[str, str]]) -> None:
     print(f"完成：更新 {ok_count} 个钱包，失败 {fail_count} 个，耗时 {time.time() - started:.1f}s")
 
 
-def _resolve_accounts(db: Database, limit: int = 0, only_wallet: str = "") -> List[Dict[str, str]]:
-    """解析待更新用户列表；only_wallet 时补全该钱包在关注/跟单表中的名字。"""
+def _resolve_accounts(
+    db: Database,
+    limit: int = 0,
+    only_wallet: str = "",
+    wallets: Optional[List[str]] = None,
+) -> List[Dict[str, str]]:
+    """解析待更新用户列表。
+
+    - wallets（多钱包列表）优先：按列表顺序补全关注/跟单表中的名字；
+    - 其次 only_wallet（单钱包，向后兼容）；
+    - 都没有则返回全部（可按 limit 截断）。
+    """
+    if wallets is not None:
+        target = [w.strip().lower() for w in wallets if w and w.strip()]
+        if not target:
+            return []
+        by_wallet = {a["wallet"]: a for a in db.list_pnl_curve_accounts()}
+        return [by_wallet.get(w) or {"wallet": w, "user_name": ""} for w in target]
     if only_wallet:
         wallet = only_wallet.strip().lower()
         for account in db.list_pnl_curve_accounts():
@@ -198,10 +214,15 @@ def _resolve_accounts(db: Database, limit: int = 0, only_wallet: str = "") -> Li
     return accounts
 
 
-def run_update(limit: int = 0, only_wallet: str = "", db: Optional[Database] = None) -> dict:
+def run_update(
+    limit: int = 0,
+    only_wallet: str = "",
+    wallets: Optional[List[str]] = None,
+    db: Optional[Database] = None,
+) -> dict:
     """同步批量更新（脚本/手动调用）。已有任务在跑时直接返回当前状态。"""
     db = db or Database()
-    accounts = _resolve_accounts(db, limit=limit, only_wallet=only_wallet)
+    accounts = _resolve_accounts(db, limit=limit, only_wallet=only_wallet, wallets=wallets)
     with _refresh_lock:
         if _refresh_state["running"]:
             return dict(_refresh_state)
@@ -218,10 +239,15 @@ def run_update(limit: int = 0, only_wallet: str = "", db: Optional[Database] = N
     return dict(_refresh_state)
 
 
-def trigger_refresh(limit: int = 0, only_wallet: str = "", db: Optional[Database] = None) -> bool:
-    """后台线程触发批量刷新；已有任务在跑时返回 False。"""
+def trigger_refresh(
+    limit: int = 0,
+    only_wallet: str = "",
+    wallets: Optional[List[str]] = None,
+    db: Optional[Database] = None,
+) -> bool:
+    """后台线程触发批量刷新；已有任务在跑时返回 False。wallets 指定只刷新这些钱包。"""
     db = db or Database()
-    accounts = _resolve_accounts(db, limit=limit, only_wallet=only_wallet)
+    accounts = _resolve_accounts(db, limit=limit, only_wallet=only_wallet, wallets=wallets)
     with _refresh_lock:
         if _refresh_state["running"]:
             return False
