@@ -18,7 +18,7 @@ from src.utils.external_apis import LEADERBOARD_API
 from webapp.services.user_pnl_curves import run_update
 
 LEADERBOARD_PAGE_SIZE = 50
-LEADERBOARD_MAX_OFFSET = 10000
+LEADERBOARD_MAX_OFFSET = 1000
 # leaderboard 月榜单页数据量大（50 条 × 多字段），且本机走代理，给足读超时。
 LEADERBOARD_TIMEOUT = (10.0, 30.0)
 LEADERBOARD_RETRIES = 2  # 单页失败重试次数（退避 1.5s / 3s）
@@ -76,12 +76,16 @@ def fetch_leaderboard_page(
             items = data
         else:
             items = []
+        if not items:
+            return []  # 真空页 = 排行榜已到末尾
         wallets: List[str] = []
         for item in items:
             if not isinstance(item, dict):
                 continue
+            # 注意：官方响应字段名为 proxyWallet（驼峰），其余命名做兼容。
             wallet = (
-                item.get("proxyAddress")
+                item.get("proxyWallet")
+                or item.get("proxyAddress")
                 or item.get("address")
                 or item.get("wallet")
                 or ""
@@ -89,6 +93,15 @@ def fetch_leaderboard_page(
             wallet = str(wallet or "").strip().lower()
             if wallet:
                 wallets.append(wallet)
+        if not wallets:
+            # 有数据但解析不出钱包 → 响应结构可能变了，抛错带字段名诊断，
+            # 避免被上层误判为"排行榜末尾"而静默结束。
+            sample = items[0]
+            keys = sorted(sample.keys()) if isinstance(sample, dict) else []
+            raise LeaderboardPageError(
+                f"响应含 {len(items)} 条记录但未解析出钱包字段（proxyWallet 等），"
+                f"记录字段: {keys}"
+            )
         return wallets
     raise LeaderboardPageError(last_error or "unknown error")
 
