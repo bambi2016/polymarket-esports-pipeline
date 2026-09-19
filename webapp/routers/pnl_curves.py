@@ -62,7 +62,7 @@ async def pnl_curves_list(
     max_total_predictions: float = Query(default=None),
     min_profile_views: float = Query(default=None),
     max_profile_views: float = Query(default=None),
-    auto_refresh: bool = Query(default=True, description="是否在有过期用户时自动触发后台批量刷新；刷新列表时应传 false"),
+    auto_refresh: bool = Query(default=False, description="是否在有过期用户时自动触发后台批量刷新；默认 false=仅查库，只有主动点击「刷新盈亏曲线」才去 Polymarket"),
 ):
     db = _get_db()
     filters = {}

@@ -151,12 +151,30 @@ def get_or_fetch_account_pnl(wallet: str,
     wallet = str(wallet or "").strip().lower()
     interval, fidelity = normalize_interval(interval, fidelity)
     database = db or Database()
-    # if prefer_cached:
-    #     cached = get_cached_account_pnl(wallet, interval, fidelity, database)
-    #     if cached:
-    #         return {**cached, "source": "cache"}
 
-    points = fetch_account_pnl(wallet, interval, fidelity)
+    # 实时优先：先请求上游；失败（代理/网络/超时）时优雅降级
+    try:
+        points = fetch_account_pnl(wallet, interval, fidelity)
+    except Exception as exc:
+        # 有本地缓存 → 返回缓存并标记 stale；无缓存 → 返回空 + 错误信息，不抛 500
+        cached = get_cached_account_pnl(wallet, interval, fidelity, database)
+        if cached:
+            cached = dict(cached)
+            cached["source"] = "cache"
+            cached["stale"] = True
+            return cached
+        return {
+            "proxy_wallet": wallet,
+            "interval": interval,
+            "fidelity": fidelity,
+            "points": [],
+            "latest_pnl": 0,
+            "points_count": 0,
+            "fetched_at": "",
+            "source": "error",
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
     record = {
         "proxy_wallet": wallet,
         "interval": interval,

@@ -456,17 +456,23 @@ def _last_amount_before(text_before: str) -> float:
 
 
 def _parse_amount_text(amount_text: str) -> Optional[float]:
-    """解析指标金额文本：支持 $0.00 / +$45.6K / $1.1M / 47 / 5179。失败返回 None。"""
+    """解析指标金额文本：支持 $0.00 / +$45.6K / $1.1M / 47 / 5179 / 341K。失败返回 None。"""
     text = re.sub(r"<!--.*?-->", "", amount_text or "", flags=re.DOTALL).strip()
     if not text:
         return None
+
+    # 带 $ 符号（可有可无后缀）
     dollar = re.match(r"^([+-]?)\$\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KkMm]?)$", text)
     if dollar:
         value = _parse_usd_amount(dollar.group(2), dollar.group(3))
         return -value if dollar.group(1) == "-" else value
-    plain = re.match(r"^([+-]?[0-9][0-9,]*(?:\.\d+)?)$", text)
+
+    # 不带 $，但可能带 K/M 后缀
+    plain = re.match(r"^([+-]?[0-9][0-9,]*(?:\.\d+)?)\s*([KkMm]?)$", text)
     if plain:
-        return float(plain.group(1).replace(",", ""))
+        value = _parse_usd_amount(plain.group(1), plain.group(2))
+        return value
+
     return None
 
 
@@ -519,6 +525,13 @@ def parse_profile_stats(html_text: str) -> Dict[str, float]:
             except (TypeError, ValueError):
                 pass
     return result
+
+if __name__ == '__main__':
+    strin ="/Users/bambi/Documents/ChatGPT/赚钱/polymarket-esports-pipeline/scripts/a.html"
+    with open(strin, "r", encoding="utf-8") as f:
+        content = f.read()
+    stats = parse_profile_stats(content)
+    print(stats)
 
 
 def _parse_avatar_url(html: str) -> str:
