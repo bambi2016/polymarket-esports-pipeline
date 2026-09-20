@@ -32,7 +32,7 @@ from src.utils.external_apis import (
     LEADERBOARD_API,
     PROFILE_PAGE_BASE,
     POLYMARKET_ZH_PROFILE_URL,
-    USER_STATS_API,
+    USER_STATS_API, POLYNODE_TRADER_API,
 )
 
 REQUESTS_TIMEOUT = 30
@@ -616,8 +616,6 @@ def _fetch_profile_stats_legacy(user_name: str, retries: int = 1) -> Dict[str, f
     return empty
 
 
-# polynode-trader 用户统计接口（supabase 函数，按钱包地址查询）
-POLYNODE_TRADER_API = "https://gzydspfquuaudqeztorw.supabase.co/functions/v1/polynode-trader"
 
 
 def fetch_profile_stats(address: str, retries: int = 1) -> Dict[str, float]:
@@ -657,7 +655,7 @@ def fetch_profile_stats(address: str, retries: int = 1) -> Dict[str, float]:
     }
     for attempt in range(1, retries + 1):
         try:
-            resp = requests.get(url, headers=headers, timeout=(5.0, 8.0))
+            resp = requests.get(url, headers=headers, timeout=(10.0, 15.0))
             resp.raise_for_status()
             data = resp.json()
             if not isinstance(data, dict):

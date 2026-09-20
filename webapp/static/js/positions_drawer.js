@@ -1848,9 +1848,10 @@ async function loadPositionsProfileStats() {
     if (!wrap) return;
     wrap.classList.add('d-none');
     const params = new URLSearchParams();
-    if (currentPositionsName) params.set('user_name', currentPositionsName);
-    if (!params.has('user_name') && currentPositionsWallet) params.set('wallet', currentPositionsWallet);
-    if (!params.has('user_name') && !params.has('wallet')) return;
+    // 优先传 wallet：后端走 polynode-trader 接口（实时、准确）；没有 wallet 才按用户名查
+    if (currentPositionsWallet) params.set('wallet', currentPositionsWallet);
+    if (!params.has('wallet') && currentPositionsName) params.set('user_name', currentPositionsName);
+    if (!params.has('wallet') && !params.has('user_name')) return;
     try {
         const resp = await fetch('/api/followed-accounts/profile-stats?' + params.toString());
         const result = await resp.json();

@@ -92,3 +92,6 @@ POLYMARKET_EVENT_URL = "https://polymarket.com/event/{slug}"
 # 区块浏览器交易链接模板。
 # 用途：查看链上交易哈希和下单记录。
 POLYGONSCAN_TX_URL = "https://polygonscan.com/tx/{tx}"
+
+# polynode-trader 用户统计接口（supabase 函数，按钱包地址查询）
+POLYNODE_TRADER_API = "https://gzydspfquuaudqeztorw.supabase.co/functions/v1/polynode-trader"
