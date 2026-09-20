@@ -30,7 +30,6 @@ from src.utils.external_apis import (
     DATA_ACTIVITY_API,
     DATA_POSITIONS_API,
     LEADERBOARD_API,
-    PROFILE_PAGE_BASE,
     POLYMARKET_ZH_PROFILE_URL,
     USER_STATS_API, POLYNODE_TRADER_API,
 )
@@ -48,11 +47,9 @@ PERIOD_TAG_LABELS = {
 LATEST_INSERT_ALERT_SUBJECT = "polymarket热门追踪账号，请跟进"
 BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 
-
 def beijing_today() -> str:
     """返回严格按北京时间计算的日期 YYYY-MM-DD。"""
     return datetime.now(BEIJING_TZ).date().isoformat()
-
 
 # ── 基础 API 调用 ────────────────────────────────────────────────
 
@@ -97,7 +94,6 @@ def _fetch_page(
             return None if none_on_error else []
     return None if none_on_error else []
 
-
 def _fetch_top_n(time_period: str, top_n: int, order_by: str = "VOL") -> List[Dict]:
     """分页取前 N 名"""
     if top_n <= 0:
@@ -129,7 +125,6 @@ def _fetch_top_n(time_period: str, top_n: int, order_by: str = "VOL") -> List[Di
         )
     return results[:top_n]
 
-
 def _fetch_user_by_wallet(time_period: str, wallet: str) -> Optional[Dict]:
     """通过 wallet 地址查询指定用户在某个周期的排行数据"""
     items = _fetch_page(time_period=time_period, user=wallet)
@@ -139,7 +134,6 @@ def _fetch_user_by_wallet(time_period: str, wallet: str) -> Optional[Dict]:
         if item.get("proxyWallet", "").lower() == wallet.lower():
             return item
     return items[0] if items else None
-
 
 def resolve_wallet_from_identifier(identifier: str) -> Optional[str]:
     """通过钱包地址或 Polymarket 用户名解析 proxyWallet。"""
@@ -161,7 +155,6 @@ def resolve_wallet_from_identifier(identifier: str) -> Optional[str]:
                 return wallet
     return None
 
-
 def _format_tracker_tags(
     periods: List[str],
     is_new: bool,
@@ -180,7 +173,6 @@ def _format_tracker_tags(
         tags.append("最新插入")
     return "，".join(tags)
 
-
 def _is_latest_insert_alert_candidate(entry: Dict) -> bool:
     tags = str(entry.get("tracker_tags") or "")
     return (
@@ -198,7 +190,6 @@ def _is_latest_insert_alert_candidate(entry: Dict) -> bool:
         and float(entry.get("all_roi") or 0) > 0.05
         and float(entry.get("position_value") or 0) > 8000
     )
-
 
 def _send_latest_insert_alert_email(entries: List[Dict]) -> bool:
     if not entries:
@@ -238,7 +229,6 @@ def _send_latest_insert_alert_email(entries: List[Dict]) -> bool:
     finally:
         smtp.quit()
 
-
 def _build_latest_insert_alert_html(entries: List[Dict]) -> str:
     rows = []
     for entry in entries:
@@ -274,10 +264,8 @@ def _build_latest_insert_alert_html(entries: List[Dict]) -> str:
         "</body></html>"
     )
 
-
 def _format_email_percent(value: float) -> str:
     return f"{value * 100:.2f}%"
-
 
 def _build_entry(item: Dict, time_period: str) -> Dict:
     """从 leaderboard API 条目构建基础 entry 字典"""
@@ -298,7 +286,6 @@ def _build_entry(item: Dict, time_period: str) -> Dict:
         },
     }
 
-
 def _merge_entry(base: Dict, item: Dict, time_period: str) -> Dict:
     """将某个周期的数据合并到 entry 中"""
     vol = float(item.get("vol", 0) or 0)
@@ -312,7 +299,6 @@ def _merge_entry(base: Dict, item: Dict, time_period: str) -> Dict:
     if not base.get("profile_image"):
         base["profile_image"] = item.get("profileImage", "")
     return base
-
 
 def _fetch_positions(proxy_wallet: str, retries: int = 3, **extra_params) -> List[Dict]:
     """获取用户在 Polymarket 的持仓数据（通用，可附加筛选参数）"""
@@ -339,7 +325,6 @@ def _fetch_positions(proxy_wallet: str, retries: int = 3, **extra_params) -> Lis
             return []
     return []
 
-
 def _position_buy_value(position: Dict) -> float:
     """计算持仓买入价值：持仓数量 × 平均买入价。"""
     try:
@@ -361,7 +346,6 @@ def _position_buy_value(position: Dict) -> float:
     except (TypeError, ValueError):
         return 0.0
 
-
 def _fetch_active_positions(proxy_wallet: str) -> List[Dict]:
     """获取生效持仓，并按买入价值从高到低排序。"""
     positions = _fetch_positions(
@@ -373,7 +357,6 @@ def _fetch_active_positions(proxy_wallet: str) -> List[Dict]:
         redeemable="false",  # 传字符串，避免 requests 编码为 True/False
     )
     return sorted(positions, key=_position_buy_value, reverse=True)
-
 
 def _fetch_position_stats(proxy_wallet: str) -> Dict[str, float]:
     """通过 positions 接口获取持仓数量与当前总价值。"""
@@ -391,231 +374,15 @@ def _fetch_position_stats(proxy_wallet: str) -> Dict[str, float]:
             continue
     return {"active_positions": len(positions), "position_value": round(total_value, 2)}
 
-
 def _compute_active_positions(proxy_wallet: str) -> int:
     """计算生效持仓数（==50 表示被 limit 截断，实际 >=50）。"""
     return int(_fetch_position_stats(proxy_wallet)["active_positions"])
 
 
-def _parse_usd_amount(amount: str, suffix: str = "") -> float:
-    """解析 Polymarket 页面美元金额，支持 $2,832.24 / $13.6K / $10.0M。"""
-    try:
-        value = float((amount or "0").replace(",", ""))
-    except ValueError:
-        return 0.0
-    suffix = (suffix or "").strip().upper()
-    if suffix == "K":
-        value *= 1_000
-    elif suffix == "M":
-        value *= 1_000_000
-    return value
-
-
-def _fetch_position_value(user_name: str, retries: int = 2) -> float:
-    """从用户页提取“持仓价值”金额（仅用户名场景，走旧 HTML 解析）。"""
-    stats = _fetch_profile_stats_legacy(user_name, retries=retries)
+def _fetch_position_value(wallet: str, retries: int = 2) -> float:
+    """从 polynode-trader 接口获取“持仓价值”（按钱包地址）。"""
+    stats = fetch_profile_stats(wallet, retries=retries)
     return float(stats.get("position_value") or 0.0)
-
-
-# profile 页面五个统计指标的标签 → 字段名 映射（Polymarket 中文用户页）
-PROFILE_STATS_LABEL_MAP = {
-    "持仓价值": "position_value",
-    "盈亏": "total_pnl",
-    "交易量": "total_volume",
-    "最高赢利": "max_win",
-    "预测": "total_predictions",
-    "浏览量": "profile_views",
-}
-
-
-def _last_amount_before(text_before: str) -> float:
-    """在 label 前的片段中取最后一个金额。
-
-    同时匹配 $ 前缀金额（支持 +$45.6K / $0.00 / $136.0K）与纯数字（“预测”这类指标），
-    取所有候选里位置最后的一个；纯数字匹配会排除落在 $ 金额内部的片段。
-    """
-    dollar_matches = list(re.finditer(r"([+-]?)\$\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KkMm]?)", text_before))
-    candidates: list = []
-    for match in dollar_matches:
-        value = _parse_usd_amount(match.group(2), match.group(3))
-        if match.group(1) == "-":
-            value = -value
-        candidates.append((match.start(), value))
-    occupied = [(match.start(), match.end()) for match in dollar_matches]
-
-    def inside_dollar(pos: int) -> bool:
-        return any(start <= pos < end for start, end in occupied)
-
-    for match in re.finditer(r"([+-]?[0-9][0-9,]*(?:\.\d+)?)", text_before):
-        if not inside_dollar(match.start()):
-            candidates.append((match.start(), float(match.group(1).replace(",", ""))))
-    if not candidates:
-        return 0.0
-    candidates.sort(key=lambda item: item[0])
-    return candidates[-1][1]
-
-
-def _parse_amount_text(amount_text: str) -> Optional[float]:
-    """解析指标金额文本：支持 $0.00 / +$45.6K / $1.1M / 47 / 5179 / 341K。失败返回 None。"""
-    text = re.sub(r"<!--.*?-->", "", amount_text or "", flags=re.DOTALL).strip()
-    if not text:
-        return None
-
-    # 带 $ 符号（可有可无后缀）
-    dollar = re.match(r"^([+-]?)\$\s*([0-9][0-9,]*(?:\.\d+)?)\s*([KkMm]?)$", text)
-    if dollar:
-        value = _parse_usd_amount(dollar.group(2), dollar.group(3))
-        return -value if dollar.group(1) == "-" else value
-
-    # 不带 $，但可能带 K/M 后缀
-    plain = re.match(r"^([+-]?[0-9][0-9,]*(?:\.\d+)?)\s*([KkMm]?)$", text)
-    if plain:
-        value = _parse_usd_amount(plain.group(1), plain.group(2))
-        return value
-
-    return None
-
-
-# 结构化配对：金额 <p class="text-lg..."> 与其后紧跟的标签 <p class="text-xs..."> 成对
-# (?:<!--.*?-->\s*)* 嵌套重复在文本不匹配时可能灾难性回溯（秒级卡死），
-# 用原子组 (?>...) 包裹：匹配一次后不再回溯，复杂度降为线性。
-_STAT_PAIR_RE = re.compile(
-    r'<p[^>]*class="[^"]*text-lg[^"]*"[^>]*>(.*?)</p>(?>\s*(?:<!--.*?-->\s*)*)'
-    r'<p[^>]*class="[^"]*text-xs[^"]*"[^>]*>(.*?)</p>',
-    re.IGNORECASE | re.DOTALL,
-)
-# 浏览量：header 里的 <span>51<!-- --> <!-- -->浏览量</span>
-_VIEWS_RE = re.compile(r"([0-9][0-9,]*)\s*(?>(?:<!--.*?-->\s*)*)\s*浏览量")
-
-
-def parse_profile_stats(html_text: str) -> Dict[str, float]:
-    """从 Polymarket 中文用户页 HTML 解析五个统计指标 + 浏览量（纯函数，可复用）。
-
-    返回：{"position_value", "total_pnl", "total_volume", "max_win",
-          "total_predictions", "profile_views"}
-    解析规则：按「金额 <p class=text-lg> + 标签 <p class=text-xs>」相邻 DOM 结构配对，
-    不受页面其他位置同名文字干扰；金额支持 $0.00 / +$45.6K / $1.1M / 纯数字。
-    浏览量解析 header 中「N 浏览量」文本。解析失败或缺失的指标返回 0。
-    """
-    result = {
-        "position_value": 0.0,
-        "total_pnl": 0.0,
-        "total_volume": 0.0,
-        "max_win": 0.0,
-        "total_predictions": 0,
-        "profile_views": 0,
-    }
-    # 截断超大文本（>1.5MB 才截断，正常页面不受影响）：
-    # 防超大页面 + 正则灾难性回溯（回溯复杂度随文本长度爆炸）。
-    # 1.5MB 已覆盖正常 polymarket 用户页（实测约 0.6MB）。
-    text = html.unescape(str(html_text or ""))[:1500000]
-    for amount_html, label_html in _STAT_PAIR_RE.findall(text):
-        label = html.unescape(re.sub(r"<[^>]+>", "", label_html)).strip()
-        key = PROFILE_STATS_LABEL_MAP.get(label)
-        if not key:
-            continue
-        value = _parse_amount_text(amount_html)
-        if value is None:
-            continue
-        if key == "total_predictions" or key == "profile_views":
-            result[key] = int(value)
-        else:
-            result[key] = value
-    # header 浏览量兜底（span 结构）：取第一个「N 浏览量」匹配
-    if result.get("profile_views", 0) == 0:
-        views_match = _VIEWS_RE.search(text)
-        if views_match:
-            try:
-                result["profile_views"] = int(views_match.group(1).replace(",", ""))
-            except (TypeError, ValueError):
-                pass
-    return result
-
-if __name__ == '__main__':
-    strin ="/Users/bambi/Documents/ChatGPT/赚钱/polymarket-esports-pipeline/scripts/a.html"
-    with open(strin, "r", encoding="utf-8") as f:
-        content = f.read()
-    stats = parse_profile_stats(content)
-    print(stats)
-
-
-def _parse_avatar_url(html: str) -> str:
-    """从用户页 HTML 提取头像 URL：优先 og:image，其次 class 含 avatar 的 img。"""
-    if not html:
-        return ""
-    # og:image 在 <head>，截断前部即可，防超大页面拖慢正则
-    html = html[:100000]
-    match = re.search(
-        r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
-        html,
-        re.IGNORECASE,
-    )
-    if not match:
-        match = re.search(
-            r'<meta[^>]+content=["\']([^"\']+)["\'][^>]+property=["\']og:image["\']',
-            html,
-            re.IGNORECASE,
-        )
-    if match and match.group(1).startswith("http"):
-        return match.group(1)
-    img_match = re.search(
-        r'<img[^>]+src=["\']([^"\']+)["\'][^>]*class=["\'][^"\']*avatar[^"\']*["\']',
-        html,
-        re.IGNORECASE,
-    )
-    if not img_match:
-        img_match = re.search(
-            r'<img[^>]+class=["\'][^"\']*avatar[^"\']*["\'][^>]*src=["\']([^"\']+)["\']',
-            html,
-            re.IGNORECASE,
-        )
-    if img_match and img_match.group(1).startswith("http"):
-        return img_match.group(1)
-    return ""
-
-
-def _fetch_profile_stats_legacy(user_name: str, retries: int = 1) -> Dict[str, float]:
-    """【旧实现，保留】拉取 Polymarket 中文用户页 HTML 并解析统计指标。
-
-    仅用于只有用户名（无钱包地址）的场景（如部分采集入口、按名字查询）。
-    失败时返回全 0 字典，不抛异常。
-    """
-    empty = {
-        "position_value": 0.0,
-        "total_pnl": 0.0,
-        "total_volume": 0.0,
-        "max_win": 0.0,
-        "total_predictions": 0,
-        "profile_views": 0,
-        "avatar_url": "",
-    }
-    user_name = (user_name or "").strip().lstrip("@")
-    if not user_name:
-        return empty
-    url = PROFILE_PAGE_BASE.format(quote(user_name))
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
-        ),
-        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-    }
-    for attempt in range(1, retries + 1):
-        try:
-            resp = requests.get(url, headers=headers, timeout=(10.0, 15.0))
-            resp.raise_for_status()
-            stats = parse_profile_stats(resp.text)
-            stats["avatar_url"] = _parse_avatar_url(resp.text)
-            return stats
-        except Exception as e:
-            if attempt < retries:
-                time.sleep(1.5 * attempt)
-                continue
-            print(f"  [ERROR] 拉取用户统计失败 {user_name}: {e}")
-            return empty
-    return empty
-
-
 
 
 def fetch_profile_stats(address: str, retries: int = 1) -> Dict[str, float]:
@@ -702,7 +469,6 @@ def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
                 print(f"  [ERROR] 拉取 user-stats 失败 {proxy_wallet}: {e}")
     return result
 
-
 def _fetch_activity_data(proxy_wallet: str, retries: int = 2) -> List[Dict]:
     """获取用户最近 100 笔 BUY 交易活动数据"""
     for attempt in range(1, retries + 1):
@@ -732,7 +498,6 @@ def _fetch_activity_data(proxy_wallet: str, retries: int = 2) -> List[Dict]:
             return []
     return []
 
-
 def _compute_max_trade_amount(activities: List[Dict]) -> float:
     """从活动数据中计算最近 100 笔 BUY 交易的最大 usdcSize"""
     amounts = [float(a.get("usdcSize", 0) or 0) for a in activities
@@ -740,7 +505,6 @@ def _compute_max_trade_amount(activities: List[Dict]) -> float:
     if not amounts:
         return 0.0
     return max(amounts)
-
 
 def _compute_core_median_amount(activities: List[Dict]) -> float:
     """计算核心中位数金额
@@ -782,7 +546,6 @@ def _compute_core_median_amount(activities: List[Dict]) -> float:
         return core_list[mid]
     else:
         return (core_list[mid - 1] + core_list[mid]) / 2.0
-
 
 # ── 主流程 ────────────────────────────────────────────────────────
 
@@ -862,7 +625,6 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
           f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}")
     return entry
 
-
 def apply_local_activity_and_pnl_metrics(db, entry: Dict) -> Dict:
     """用本地 activity 成交量和 user-pnl 最新值覆盖账号指标。"""
     if not db or not entry:
@@ -899,7 +661,6 @@ def apply_local_activity_and_pnl_metrics(db, entry: Dict) -> Dict:
         print(f"  [WARN] 拉取 user-pnl 最新总盈利失败 {wallet}: {exc}")
     entry.update(updated)
     return entry
-
 
 def _refresh_pnl_and_score_entries(db, entries: List[Dict]) -> Dict[str, int]:
     """更新账号 PnL 缓存并基于本地指标计算评分。"""
@@ -940,7 +701,6 @@ def _refresh_pnl_and_score_entries(db, entries: List[Dict]) -> Dict[str, int]:
             failed += 1
             print(f"  [WARN] 自动评分失败 {wallet}: {exc}")
     return {"pnl_updated": pnl_updated, "score_updated": score_updated, "failed": failed}
-
 
 def run_collect(
     db=None,
@@ -1170,7 +930,6 @@ def run_collect(
     }
     print(f"\n=== 采集完成: {result} ===")
     return result
-
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Polymarket 跟单账号追踪数据采集")

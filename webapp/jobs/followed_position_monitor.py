@@ -120,9 +120,9 @@ class FollowedPositionMonitor:
         error_msg = ""
 
         try:
-            if not user_name:
-                raise ValueError("缺少用户名，无法拉取持仓价值")
-            current_value = float(_fetch_position_value(user_name) or 0)
+            if not wallet:
+                raise ValueError("缺少钱包地址，无法拉取持仓价值")
+            current_value = float(_fetch_position_value(wallet) or 0)
             db.update_leaderboard_tracker_position_value(wallet, current_value)
         except Exception as exc:
             current_value = float(account.get("position_value") or 0)

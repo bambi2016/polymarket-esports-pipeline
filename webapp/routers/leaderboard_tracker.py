@@ -1700,7 +1700,7 @@ def followed_accounts_profile_stats(
     优先使用 user_name；未提供时用 wallet 反查关注表中的 user_name。
     """
     try:
-        from scripts.collect_leaderboard import fetch_profile_stats, _fetch_profile_stats_legacy
+        from scripts.collect_leaderboard import fetch_profile_stats
         from src.utils.database import Database
 
         name = (user_name or "").strip().lstrip("@")
@@ -1720,8 +1720,8 @@ def followed_accounts_profile_stats(
             if target_wallet:
                 stats = fetch_profile_stats(target_wallet)
                 return {"code": 0, "data": stats, "user_name": stats.get("user_name") or name}
-            stats = _fetch_profile_stats_legacy(name)
-            return {"code": 0, "data": stats, "user_name": name}
+            # 关注表中无该用户名 → 无法解析地址，返回全 0 默认（不再走 HTML 解析）
+            return {"code": 0, "data": fetch_profile_stats(""), "user_name": name}
         return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少用户名 user_name 或钱包地址 wallet"})
     except Exception as e:
         traceback.print_exc()
@@ -1804,7 +1804,8 @@ def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
 
         if not entry.get("user_name") and followed.get("user_name"):
             entry["user_name"] = followed.get("user_name", "")
-            entry["position_value"] = _fetch_position_value(entry["user_name"])
+        if (not entry.get("position_value")) and wallet:
+            entry["position_value"] = _fetch_position_value(wallet)
 
         write_result = db.upsert_leaderboard_trackers([entry])
         if write_result.get("total", 0) <= 0:

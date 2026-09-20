@@ -393,8 +393,8 @@ def _build_metrics(wallet: str,
         metrics["active_positions"] = len(active_positions) if active_positions else _to_int(metrics.get("active_positions"))
 
     fallback_position_value = _sum_current_position_value(active_positions)
-    if fetch_missing and metrics.get("user_name") and _to_float(metrics.get("position_value")) <= 0:
-        scraped_position_value = _fetch_position_value(metrics.get("user_name", ""))
+    if fetch_missing and _to_float(metrics.get("position_value")) <= 0:
+        scraped_position_value = _fetch_position_value(wallet)
     else:
         scraped_position_value = 0.0
     metrics["position_value"] = scraped_position_value or fallback_position_value or _to_float(metrics.get("position_value"))
