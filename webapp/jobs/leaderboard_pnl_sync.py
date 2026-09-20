@@ -24,6 +24,11 @@ LEADERBOARD_TIMEOUT = (10.0, 30.0)
 LEADERBOARD_RETRIES = 2  # 单页失败重试次数（退避 1.5s / 3s）
 PAGE_SLEEP_SECONDS = 0.15  # 分页间隔，避免请求过频
 CONSECUTIVE_FAIL_LIMIT = 3  # 连续失败页数达到该值时停止任务
+# 后台任务使用低并发更新（前台手动刷新生效持仓/盈亏曲线仍为 10 线程），
+# 避免持续占满本机代理通道，拖慢页面上其他外部请求。
+# 任务并发 worker 数：任务持续打 polymarket + 解析 HTML，并发过高会
+# 占满代理通道 / 抢占 GIL，导致页面接口（含纯查库）卡死。取保守值。
+LEADERBOARD_UPDATE_WORKERS = 2
 
 
 class LeaderboardPageError(Exception):
@@ -158,7 +163,7 @@ def sync_leaderboard_pnl(
                 f"[leaderboard-pnl-sync] 第 {offset // page_size + 1} 页"
                 f"（offset={offset}）获取 {len(new_wallets)} 位用户，立即更新..."
             )
-            run_update(wallets=new_wallets, db=db)
+            run_update(wallets=new_wallets, db=db, workers=LEADERBOARD_UPDATE_WORKERS)
         offset += page_size
         time.sleep(PAGE_SLEEP_SECONDS)
     elapsed = round(time.time() - started_at, 2)

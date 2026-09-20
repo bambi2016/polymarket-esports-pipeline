@@ -477,13 +477,15 @@ def _parse_amount_text(amount_text: str) -> Optional[float]:
 
 
 # 结构化配对：金额 <p class="text-lg..."> 与其后紧跟的标签 <p class="text-xs..."> 成对
+# (?:<!--.*?-->\s*)* 嵌套重复在文本不匹配时可能灾难性回溯（秒级卡死），
+# 用原子组 (?>...) 包裹：匹配一次后不再回溯，复杂度降为线性。
 _STAT_PAIR_RE = re.compile(
-    r'<p[^>]*class="[^"]*text-lg[^"]*"[^>]*>(.*?)</p>\s*(?:<!--.*?-->\s*)*'
+    r'<p[^>]*class="[^"]*text-lg[^"]*"[^>]*>(.*?)</p>(?>\s*(?:<!--.*?-->\s*)*)'
     r'<p[^>]*class="[^"]*text-xs[^"]*"[^>]*>(.*?)</p>',
     re.IGNORECASE | re.DOTALL,
 )
 # 浏览量：header 里的 <span>51<!-- --> <!-- -->浏览量</span>
-_VIEWS_RE = re.compile(r"([0-9][0-9,]*)\s*(?:<!--.*?-->\s*)*\s*浏览量")
+_VIEWS_RE = re.compile(r"([0-9][0-9,]*)\s*(?>(?:<!--.*?-->\s*)*)\s*浏览量")
 
 
 def parse_profile_stats(html_text: str) -> Dict[str, float]:
@@ -503,7 +505,10 @@ def parse_profile_stats(html_text: str) -> Dict[str, float]:
         "total_predictions": 0,
         "profile_views": 0,
     }
-    text = html.unescape(str(html_text or ""))
+    # 截断超大文本（>1.5MB 才截断，正常页面不受影响）：
+    # 防超大页面 + 正则灾难性回溯（回溯复杂度随文本长度爆炸）。
+    # 1.5MB 已覆盖正常 polymarket 用户页（实测约 0.6MB）。
+    text = html.unescape(str(html_text or ""))[:1500000]
     for amount_html, label_html in _STAT_PAIR_RE.findall(text):
         label = html.unescape(re.sub(r"<[^>]+>", "", label_html)).strip()
         key = PROFILE_STATS_LABEL_MAP.get(label)
@@ -538,6 +543,8 @@ def _parse_avatar_url(html: str) -> str:
     """从用户页 HTML 提取头像 URL：优先 og:image，其次 class 含 avatar 的 img。"""
     if not html:
         return ""
+    # og:image 在 <head>，截断前部即可，防超大页面拖慢正则
+    html = html[:100000]
     match = re.search(
         r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']',
         html,
@@ -604,6 +611,7 @@ def fetch_profile_stats(user_name: str, retries: int = 1) -> Dict[str, float]:
             resp.raise_for_status()
             stats = parse_profile_stats(resp.text)
             stats["avatar_url"] = _parse_avatar_url(resp.text)
+            stats["_html_len"] = len(resp.text)  # [临时诊断] 记录页面大小，定位解析瓶颈
             return stats
         except Exception as e:
             if attempt < retries:

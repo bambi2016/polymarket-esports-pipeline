@@ -83,8 +83,12 @@ def install_external_request_interceptor() -> None:
             return
         _ORIGINAL_REQUEST = requests.sessions.Session.request
 
-        # 全局兜底：外部请求必须带超时，防止代理挂起时无限等待卡住服务
-        _DEFAULT_REQUEST_TIMEOUT = (5.0, 10.0)  # (连接超时, 读取超时)
+        # 全局兜底：外部请求必须带超时，防止代理挂起时无限等待卡住服务。
+        # 页面接口的外部请求大多不显式传 timeout，会用这里的默认值：
+        # 短超时（3s/6s）保证 uvicorn 同步路由线程池快速释放，避免线程池被
+        # 慢外部请求占满后连纯查库接口都排队。重活（如定时任务抓取）会
+        # 显式传入更大的 timeout（如 leaderboard 任务 10s/30s），不受影响。
+        _DEFAULT_REQUEST_TIMEOUT = (3.0, 6.0)  # (连接超时, 读取超时)
 
         def _wrapped_request(session, method, url, *args, **kwargs):
             if kwargs.get("timeout") is None:

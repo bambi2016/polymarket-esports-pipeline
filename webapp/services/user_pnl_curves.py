@@ -88,21 +88,25 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
         return {"wallet": wallet, "ok": False, "reason": "empty wallet"}
 
     # 1) 盈亏曲线（interval=all, fidelity=1d）
+    _t_pnl0 = time.time()
     points = []
     try:
         fetched = fetch_account_pnl(wallet, interval="all", fidelity="1d", timeout=REQUESTS_TIMEOUT)
         points = [{"t": p.t, "p": p.p} for p in fetched]
     except Exception as exc:
         return {"wallet": wallet, "ok": False, "reason": f"pnl fetch failed: {exc}"}
+    _t_pnl1 = time.time()
 
     # 2) 用户页 5 指标 + 头像（有 user_name 才抓，抓不到不阻塞）
     user_name = (user_name or "").strip().lstrip("@")
+    _t_prof0 = time.time()
     profile = {}
     if user_name:
         try:
             profile = fetch_profile_stats(user_name) or {}
         except Exception:
             profile = {}
+    _t_prof1 = time.time()
     avatar_url = str(profile.get("avatar_url") or "").strip()
     pos_value = _f(profile.get("position_value"))
     prof_pnl = _f(profile.get("total_pnl"))
@@ -122,6 +126,14 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
                 all_roi = pnl / volume
         except (TypeError, ValueError):
             all_roi = None
+
+    # 4.1) [临时性能日志] 打印各环节耗时，定位任务期间服务卡顿的瓶颈（核对后可移除）。
+    print(
+        f"[pnl-perf] wallet={wallet} name={user_name} "
+        f"pnl_fetch={_t_pnl1 - _t_pnl0:.2f}s "
+        f"profile_fetch={_t_prof1 - _t_prof0:.2f}s "
+        f"html_len={profile.get('_html_len', 0)}"
+    )
 
     # 4) [临时调试日志] 插入数据库前打印用户 id（核对后可移除）。
     if all_roi is not None and all_roi >= MIN_ALL_ROI:
@@ -162,15 +174,15 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
 WORKERS = 10
 
 
-def _do_update(db: Database, accounts: List[Dict[str, str]]) -> None:
-    """执行批量更新主体（同步，10 线程并发抓取，负责统计与状态落盘）。"""
+def _do_update(db: Database, accounts: List[Dict[str, str]], workers: Optional[int] = None) -> None:
+    """执行批量更新主体（同步，线程池并发抓取，负责统计与状态落盘）。"""
     ok_count = 0
     fail_count = 0
     skip_count = 0
     started = time.time()
     total = len(accounts)
     done = 0
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=workers or WORKERS) as pool:
         futures = {
             pool.submit(
                 update_user_pnl_curves, db, account["wallet"], account.get("user_name") or ""
@@ -193,6 +205,8 @@ def _do_update(db: Database, accounts: List[Dict[str, str]]) -> None:
                 cur_total = _refresh_state["total"]
             tag = "OK" if result["ok"] else ("SKIP" if result.get("skipped") else "FAIL")
             print(f"[{done}/{total}] {tag} {result['wallet']} reason={result.get('reason', '')}")
+            # 每个用户处理完让出 GIL，避免任务线程持续抢占导致事件循环（页面接口）饿死
+            time.sleep(0.02)
     with _refresh_lock:
         _refresh_state.update({
             "running": False,
@@ -240,8 +254,13 @@ def run_update(
     only_wallet: str = "",
     wallets: Optional[List[str]] = None,
     db: Optional[Database] = None,
+    workers: Optional[int] = None,
 ) -> dict:
-    """同步批量更新（脚本/手动调用）。已有任务在跑时直接返回当前状态。"""
+    """同步批量更新（脚本/手动调用）。已有任务在跑时直接返回当前状态。
+
+    workers：线程并发数，默认 WORKERS；后台定时任务可传低并发，
+    避免持续占满本机代理通道而拖慢页面上的其他外部请求。
+    """
     db = db or Database()
     accounts = _resolve_accounts(db, limit=limit, only_wallet=only_wallet, wallets=wallets)
     with _refresh_lock:
@@ -253,7 +272,7 @@ def run_update(
             "total": len(accounts), "ok": 0, "fail": 0,
         })
     try:
-        _do_update(db, accounts)
+        _do_update(db, accounts, workers=workers)
     finally:
         with _refresh_lock:
             _refresh_state["running"] = False

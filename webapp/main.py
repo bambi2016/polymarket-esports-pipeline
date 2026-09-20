@@ -179,6 +179,14 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 # ── 入口 ────────────────────────────────────────────────────────────────
 def main():
     import uvicorn
+    # 同步 def 路由在 anyio 默认线程池执行（默认仅 40 线程）。
+    # 外部请求慢/代理排队时，40 个挂起请求就能占满线程池，
+    # 导致连纯查库接口都排队无响应。这里调大到 200。
+    try:
+        import anyio
+        anyio.to_thread.current_default_thread_limiter().total_tokens = 200
+    except Exception:
+        pass
     uvicorn.run(
         "webapp.main:app",
         host=HOST,
