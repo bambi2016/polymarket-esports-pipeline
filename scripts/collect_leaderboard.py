@@ -412,8 +412,8 @@ def _parse_usd_amount(amount: str, suffix: str = "") -> float:
 
 
 def _fetch_position_value(user_name: str, retries: int = 2) -> float:
-    """从 Polymarket 中文用户页提取“持仓价值”金额（复用完整解析）。"""
-    stats = fetch_profile_stats(user_name, retries=retries)
+    """从用户页提取“持仓价值”金额（仅用户名场景，走旧 HTML 解析）。"""
+    stats = _fetch_profile_stats_legacy(user_name, retries=retries)
     return float(stats.get("position_value") or 0.0)
 
 
@@ -574,15 +574,10 @@ def _parse_avatar_url(html: str) -> str:
     return ""
 
 
-def fetch_profile_stats(user_name: str, retries: int = 1) -> Dict[str, float]:
-    """拉取 Polymarket 中文用户页 HTML 并解析五个统计指标（供采集与实时接口复用）。
+def _fetch_profile_stats_legacy(user_name: str, retries: int = 1) -> Dict[str, float]:
+    """【旧实现，保留】拉取 Polymarket 中文用户页 HTML 并解析统计指标。
 
-    默认不重试：超时/失败一次即返回全 0 默认值（接口路径要快速响应）；
-    需要重试的调用方（如采集脚本）可显式传 retries=2 等。
-    失败时返回全 0 字典，不抛异常。
-    """
-    """拉取 Polymarket 中文用户页 HTML 并解析五个统计指标（供采集与实时接口复用）。
-
+    仅用于只有用户名（无钱包地址）的场景（如部分采集入口、按名字查询）。
     失败时返回全 0 字典，不抛异常。
     """
     empty = {
@@ -611,7 +606,6 @@ def fetch_profile_stats(user_name: str, retries: int = 1) -> Dict[str, float]:
             resp.raise_for_status()
             stats = parse_profile_stats(resp.text)
             stats["avatar_url"] = _parse_avatar_url(resp.text)
-            stats["_html_len"] = len(resp.text)  # [临时诊断] 记录页面大小，定位解析瓶颈
             return stats
         except Exception as e:
             if attempt < retries:
@@ -622,6 +616,69 @@ def fetch_profile_stats(user_name: str, retries: int = 1) -> Dict[str, float]:
     return empty
 
 
+# polynode-trader 用户统计接口（supabase 函数，按钱包地址查询）
+POLYNODE_TRADER_API = "https://gzydspfquuaudqeztorw.supabase.co/functions/v1/polynode-trader"
+
+
+def fetch_profile_stats(address: str, retries: int = 1) -> Dict[str, float]:
+    """从 polynode-trader 接口获取用户统计（按钱包地址，替代旧 HTML 页面解析）。
+
+    响应字段映射：
+      position_value     <- positionValue（生效持仓）
+      total_pnl          <- realizedPnl（总盈亏）
+      total_volume       <- totalVolume（总交易量）
+      max_win            <- largestWin（最大盈利）
+      total_predictions  <- trades（总预测数）
+      profile_views      <- views（浏览量）
+      avatar_url         <- profileImage
+      user_name          <- name
+    默认不重试：失败即返回全 0 默认值（接口路径要快速响应）。不抛异常。
+    """
+    empty = {
+        "position_value": 0.0,
+        "total_pnl": 0.0,
+        "total_volume": 0.0,
+        "max_win": 0.0,
+        "total_predictions": 0,
+        "profile_views": 0,
+        "avatar_url": "",
+        "user_name": "",
+    }
+    address = (address or "").strip().lower()
+    if not address:
+        return empty
+    url = f"{POLYNODE_TRADER_API}?address={quote(address)}"
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+        ),
+        "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    }
+    for attempt in range(1, retries + 1):
+        try:
+            resp = requests.get(url, headers=headers, timeout=(5.0, 8.0))
+            resp.raise_for_status()
+            data = resp.json()
+            if not isinstance(data, dict):
+                return empty
+            return {
+                "position_value": float(data.get("positionValue") or 0.0),
+                "total_pnl": float(data.get("realizedPnl") or 0.0),
+                "total_volume": float(data.get("totalVolume") or 0.0),
+                "max_win": float(data.get("largestWin") or 0.0),
+                "total_predictions": int(float(data.get("trades") or 0) or 0),
+                "profile_views": int(float(data.get("views") or 0) or 0),
+                "avatar_url": str(data.get("profileImage") or "").strip(),
+                "user_name": str(data.get("name") or "").strip().lstrip("@"),
+            }
+        except Exception as e:
+            if attempt < retries:
+                time.sleep(1.5 * attempt)
+                continue
+            print(f"  [ERROR] 拉取用户统计失败 {address}: {e}")
+            return empty
+    return empty
 def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
     """调用 user-stats，返回总预测数、最高盈利、浏览量和加入时间。"""
     result = {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
@@ -777,8 +834,8 @@ def collect_single_account(wallet: str) -> Optional[Dict]:
     entry["profile_views"] = stats["profile_views"]
     entry["join_time"] = stats["join_time"]
 
-    # 2.1 用户主页统计（polymarket.com/zh/@user_name 页面五个指标）
-    profile_stats = fetch_profile_stats(entry.get("user_name", ""))
+    # 2.1 用户统计（polynode-trader 接口，按钱包地址）
+    profile_stats = fetch_profile_stats(wallet)
     entry["profile_position_value"] = profile_stats["position_value"]
     entry["profile_total_pnl"] = profile_stats["total_pnl"]
     entry["profile_total_volume"] = profile_stats["total_volume"]

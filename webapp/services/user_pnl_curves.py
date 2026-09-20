@@ -97,16 +97,19 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
         return {"wallet": wallet, "ok": False, "reason": f"pnl fetch failed: {exc}"}
     _t_pnl1 = time.time()
 
-    # 2) 用户页 5 指标 + 头像（有 user_name 才抓，抓不到不阻塞）
+    # 2) 用户统计 + 头像（polynode-trader 接口，按钱包地址，抓不到不阻塞）
     user_name = (user_name or "").strip().lstrip("@")
     _t_prof0 = time.time()
     profile = {}
-    if user_name:
+    if wallet:
         try:
-            profile = fetch_profile_stats(user_name) or {}
+            profile = fetch_profile_stats(wallet) or {}
         except Exception:
             profile = {}
     _t_prof1 = time.time()
+    # 接口返回的 name 优先作为 user_name 回填（排行榜用户可借此补全用户名）
+    if profile.get("user_name"):
+        user_name = profile["user_name"]
     avatar_url = str(profile.get("avatar_url") or "").strip()
     pos_value = _f(profile.get("position_value"))
     prof_pnl = _f(profile.get("total_pnl"))

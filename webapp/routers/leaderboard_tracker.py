@@ -1700,19 +1700,29 @@ def followed_accounts_profile_stats(
     优先使用 user_name；未提供时用 wallet 反查关注表中的 user_name。
     """
     try:
-        from scripts.collect_leaderboard import fetch_profile_stats
+        from scripts.collect_leaderboard import fetch_profile_stats, _fetch_profile_stats_legacy
         from src.utils.database import Database
 
         name = (user_name or "").strip().lstrip("@")
-        if not name and wallet:
-            db = Database()
-            followed = db.get_followed_account(wallet)
-            if followed:
-                name = (followed.get("user_name") or "").strip().lstrip("@")
-        if not name:
-            return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少用户名 user_name"})
-        stats = fetch_profile_stats(name)
-        return {"code": 0, "data": stats, "user_name": name}
+        target_wallet = (wallet or "").strip().lower()
+        db = Database()
+        # 1) 有钱包地址 → polynode-trader 接口
+        if target_wallet:
+            stats = fetch_profile_stats(target_wallet)
+            return {"code": 0, "data": stats, "user_name": stats.get("user_name") or name}
+        # 2) 只有用户名 → 反查关注表找钱包地址，找不到再走旧 HTML 解析
+        if name:
+            for acc in (db.list_followed_accounts(limit=1000) or {}).get("items", []):
+                acc_name = (acc.get("user_name") or "").strip().lstrip("@")
+                if acc_name and acc_name.lower() == name.lower():
+                    target_wallet = (acc.get("proxy_wallet") or acc.get("wallet") or "").strip().lower()
+                    break
+            if target_wallet:
+                stats = fetch_profile_stats(target_wallet)
+                return {"code": 0, "data": stats, "user_name": stats.get("user_name") or name}
+            stats = _fetch_profile_stats_legacy(name)
+            return {"code": 0, "data": stats, "user_name": name}
+        return JSONResponse(status_code=400, content={"code": 1, "msg": "缺少用户名 user_name 或钱包地址 wallet"})
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
