@@ -690,6 +690,10 @@ a.positions-activity-market:hover {
     background: #f8d7da;
     color: #721c24;
 }
+.positions-side-loss {
+    background: #f8d7da;
+    color: #721c24;
+}
 .positions-subpage-status {
     background: #eef2f7;
     color: #475569;

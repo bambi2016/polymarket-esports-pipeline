@@ -1829,18 +1829,52 @@ function renderPositionsRawActivityRows(rows) {
         const side = getActivitySide(item);
         const tx = pickPositionText(item, ['transactionHash', 'transaction_hash', 'txHash'], '');
         const txLink = tx && tx !== '-' ? 'https://polygonscan.com/tx/' + encodeURIComponent(tx) : '';
-        const marketCell = txLink
-            ? `<a class="position-market-link" href="${positionSafeText(txLink)}" target="_blank" rel="noopener" title="在 Polygonscan 查看交易">${positionSafeText(marketRaw)}</a>`
+        const conditionId = pickPositionText(item, ['condition_id', 'conditionId'], '');
+        // 市场名 → 点击跳转 Polymarket 盘口页（按 condition_id 懒加载 slug）
+        const marketCell = conditionId
+            ? `<a href="javascript:;" class="position-market-link" onclick="openPolymarketMarket('${positionSafeText(conditionId)}', event)" title="打开 Polymarket 盘口页">${positionSafeText(marketRaw)}</a>`
             : `<span>${positionSafeText(marketRaw)}</span>`;
+        // 交易哈希保留 Polygonscan 小图标
+        const txIcon = txLink
+            ? `<a class="position-tx-link" href="${positionSafeText(txLink)}" target="_blank" rel="noopener" title="在 Polygonscan 查看交易"><i class="bi bi-box-arrow-up-right" style="font-size:0.7rem;"></i></a>`
+            : '';
+        // 兑换（REDEEM）金额为 0 → 类型/金额均显示红色「亏损」
+        const moneyRaw = parseUsdLikeValue(item?.usdcSize ?? item?.usdc_size ?? item?.amount);
+        const isRedeemLoss = side.className === 'redeem' && (moneyRaw == null || moneyRaw === 0);
+        const sideCell = isRedeemLoss
+            ? '<span class="positions-subpage-status positions-side-loss">亏损</span>'
+            : `<span class="positions-subpage-status positions-side-${positionSafeText(side.className)}">${positionSafeText(side.label)}</span>`;
+        const moneyCell = isRedeemLoss
+            ? '<span class="text-danger fw-semibold">亏损</span>'
+            : positionSafeText(formatRawActivityMoney(item));
         return `<tr>
             <td class="text-nowrap positions-subpage-time">${positionSafeText(formatRawActivityTime(item))}</td>
-            <td><span class="positions-subpage-status positions-side-${positionSafeText(side.className)}">${positionSafeText(side.label)}</span></td>
-            <td title="${positionSafeText(marketRaw)}">${marketCell}${outcome !== '-' ? `<div class="text-muted" style="font-size:11px;">${positionSafeText(outcome)}</div>` : ''}</td>
+            <td>${sideCell}</td>
+            <td title="${positionSafeText(marketRaw)}">${marketCell}${txIcon}${outcome !== '-' ? `<div class="text-muted" style="font-size:11px;">${positionSafeText(outcome)}</div>` : ''}</td>
             <td class="text-end">${positionSafeText(formatRawActivityShares(item))}</td>
             <td class="text-end">${positionSafeText(formatRawActivityPrice(item))}</td>
-            <td class="text-end">${positionSafeText(formatRawActivityMoney(item))}</td>
+            <td class="text-end">${moneyCell}</td>
         </tr>`;
     }).join('');
+}
+
+// 按 condition_id 查询市场 slug 并跳转 Polymarket 盘口页（懒加载，带后端缓存）
+async function openPolymarketMarket(conditionId, event) {
+    if (event) { event.preventDefault(); event.stopPropagation(); }
+    if (!conditionId) { window.open('https://polymarket.com', '_blank'); return; }
+    try {
+        const resp = await fetch('/api/followed-accounts/market-slug?condition_id=' + encodeURIComponent(conditionId));
+        const result = await resp.json();
+        const slug = result?.data?.slug;
+        if (slug) {
+            window.open('https://polymarket.com/market/' + encodeURIComponent(slug), '_blank');
+        } else {
+            window.open('https://polymarket.com', '_blank');
+        }
+    } catch (e) {
+        console.error(e);
+        window.open('https://polymarket.com', '_blank');
+    }
 }
 
 async function loadPositionsProfileStats() {

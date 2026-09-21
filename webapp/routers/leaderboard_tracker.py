@@ -22,6 +22,7 @@ from src.utils.database import Database
 from fastapi.responses import JSONResponse
 
 from src.utils.external_apis import (
+    GAMMA_MARKETS_API,
     GAMMA_MARKETS_BY_SLUG_API,
 )
 from webapp.settings import ADMIN_DB_PATH, POLYMARKET_WALLET_ADDRESS
@@ -52,6 +53,8 @@ _refresh_task: Optional[Dict[str, Any]] = None
 _position_refresh_lock = threading.Lock()
 _position_refresh_task: Optional[Dict[str, Any]] = None
 _followed_account_refresh_lock = threading.Lock()
+_condition_slug_cache: Dict[str, str] = {}
+_CONDITION_SLUG_CACHE_MAX = 500
 _followed_account_refresh_wallets = set()
 _followed_account_refresh_tasks: Dict[str, Dict[str, Any]] = {}
 _FOLLOWED_ACCOUNT_REFRESH_TASK_LIMIT = 200
@@ -910,6 +913,26 @@ def _update_local_pnl_and_score(db, wallet: str, metrics: Dict[str, Any]) -> Dic
     return result
 
 
+@router.get("/api/followed-accounts/curve-setting", tags=["followed_accounts"])
+def followed_curve_setting():
+    """关注账号页「显示盈亏曲线」开关：读取数据库配置（默认开启）。"""
+    from src.utils.database import Database
+    db = Database()
+    val = db.get_app_setting("followed_show_curve", "1")
+    return {"code": 0, "data": {"show_curve": str(val) == "1"}}
+
+
+@router.post("/api/followed-accounts/curve-setting", tags=["followed_accounts"])
+def set_followed_curve_setting(
+    show_curve: bool = Query(..., description="是否展示盈亏曲线（持久化到数据库）"),
+):
+    """关注账号页「显示盈亏曲线」开关：保存配置到数据库。"""
+    from src.utils.database import Database
+    db = Database()
+    ok = db.set_app_setting("followed_show_curve", "1" if show_curve else "0")
+    return {"code": 0, "data": {"show_curve": show_curve, "saved": ok}}
+
+
 @router.get("/api/followed-accounts/list", tags=["followed_accounts"])
 def followed_accounts_list(limit: int = Query(default=200, ge=1, le=500),
                                  offset: int = Query(default=0, ge=0),
@@ -1664,6 +1687,38 @@ def followed_accounts_raw_activity(
     except Exception as e:
         traceback.print_exc()
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
+
+
+@router.get("/api/followed-accounts/market-slug", tags=["followed_accounts"])
+def followed_accounts_market_slug(
+    condition_id: str = Query(..., description="Polymarket condition id（activity 记录中的 condition_id）"),
+):
+    """按 condition_id 查 gamma-api 拿市场 slug，用于跳转 Polymarket 盘口页。
+
+    带进程内内存缓存（最多 500 条），避免重复请求外部接口。
+    """
+    condition_id = (condition_id or "").strip()
+    if not condition_id:
+        return {"code": 0, "data": {"condition_id": "", "slug": ""}}
+    if condition_id in _condition_slug_cache:
+        return {"code": 0, "data": {"condition_id": condition_id, "slug": _condition_slug_cache[condition_id]}}
+    try:
+        resp = requests.get(
+            GAMMA_MARKETS_API,
+            params={"condition_ids": condition_id},
+            timeout=(5.0, 8.0),
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        markets = payload if isinstance(payload, list) else []
+        slug = str(markets[0].get("slug") or "") if markets else ""
+        if len(_condition_slug_cache) >= _CONDITION_SLUG_CACHE_MAX:
+            _condition_slug_cache.clear()
+        _condition_slug_cache[condition_id] = slug
+        return {"code": 0, "data": {"condition_id": condition_id, "slug": slug}}
+    except Exception as e:
+        print(f"  [market-slug] 查询失败 {condition_id}: {e}")
+        return {"code": 0, "data": {"condition_id": condition_id, "slug": ""}, "error": str(e)}
 
 
 @router.get("/api/followed-accounts/pnl", tags=["followed_accounts"])

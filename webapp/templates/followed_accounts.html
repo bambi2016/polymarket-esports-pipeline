@@ -3,7 +3,7 @@
 {% block topbar_title %}关注账号{% endblock %}
 
 {% block extra_head %}
-<link rel="stylesheet" href="/static/css/positions_drawer.css">
+<link rel="stylesheet" href="/static/css/positions_drawer.css?v=20260921c">
 <link rel="stylesheet" href="/static/css/account_score.css">
 <style>
     .follow-panel {
@@ -447,6 +447,25 @@
         opacity: 0.62;
         cursor: wait;
     }
+    /* 盈亏曲线（与盈亏曲线页样式一致）：每行下方展示 */
+    .follow-curve-switch { margin-right: 0.25rem; }
+    .follow-curve-switch-label { font-size: 0.8rem; color: #475569; user-select: none; cursor: pointer; }
+    .follow-curve-row td {
+        padding: 0 0.9rem 0.55rem !important;
+        border-top: none !important;
+    }
+    .follow-curve-row .pnl-row-curve { padding: 0; }
+    .follow-curve-row .pnl-curve-svg {
+        display: block; width: 100%; height: 85px;
+        background: linear-gradient(180deg, #fbfdff, #fff);
+        border: 1px solid #eef2f7; border-radius: 8px;
+    }
+    .follow-curve-row .pnl-curve-empty {
+        display: flex; align-items: center; justify-content: center;
+        width: 100%; height: 85px; color: #cbd5e1; font-size: 0.78rem;
+        background: linear-gradient(180deg, #fbfdff, #fff);
+        border: 1px dashed #e2e8f0; border-radius: 8px;
+    }
 </style>
 {% endblock %}
 
@@ -458,6 +477,10 @@
             <span class="follow-count" id="followCount">共 0 个账号</span>
         </div>
         <div class="follow-actions">
+            <div class="form-check form-switch follow-curve-switch d-inline-flex align-items-center gap-2 mb-0" title="每行下方展示该用户的盈亏曲线（配置保存在数据库）">
+                <input class="form-check-input" type="checkbox" id="followCurveSwitch" checked onchange="toggleFollowCurve(this)">
+                <label class="form-check-label follow-curve-switch-label" for="followCurveSwitch">盈亏曲线</label>
+            </div>
             <button class="btn btn-sm btn-primary follow-action-btn" type="button" onclick="loadFollowedAccounts()">查询</button>
             <button class="btn btn-sm btn-secondary follow-action-btn" type="button" onclick="resetFilters()">重置</button>
             <button class="btn btn-sm btn-outline-info follow-action-btn" type="button" onclick="openInspectModal()">
@@ -680,7 +703,7 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="/static/js/positions_drawer.js?v=20260921a"></script>
+<script src="/static/js/positions_drawer.js?v=20260921b"></script>
 <script src="/static/js/account_score.js"></script>
 <script>
 let currentFollowedItems = [];
@@ -1368,6 +1391,69 @@ function showStatus(message, type = 'success', options = {}) {
     showToast(message, type, { id: options.id || 'followStatus', delay: options.delay });
 }
 
+// ===== 盈亏曲线（样式与盈亏曲线页一致）：每行下方展示 =====
+// 配置保存在数据库（app_settings），默认开启
+let followedShowCurve = true;
+
+// 固定 6 个月时间窗口（今天往前约 6 个月），曲线右对齐到「今天」
+function sixMonthWindow() {
+    const tEnd = Math.floor(Date.now() / 1000);
+    const tStart = tEnd - 6 * 30.44 * 86400;
+    return [tStart, tEnd];
+}
+
+// 行内曲线：X 轴固定 6 个月窗口、右对齐；数据不足 6 个月只占对应宽度
+function curveSvg(points) {
+    if (!points || points.length < 2) {
+        return '<div class="pnl-curve-empty">暂无曲线数据</div>';
+    }
+    const W = 960, H = 85, pad = 6;
+    const [tStart, tEnd] = sixMonthWindow();
+    const span = tEnd - tStart;
+    const visible = points.filter(function (p) { return p.t >= tStart; });
+    if (!visible.length) {
+        return '<div class="pnl-curve-empty">数据早于 6 个月窗口</div>';
+    }
+    let vMin = Infinity, vMax = -Infinity;
+    points.forEach(function (p) { if (p.p < vMin) vMin = p.p; if (p.p > vMax) vMax = p.p; });
+    if (vMax - vMin < 1e-9) { vMin -= 1; vMax += 1; }
+    const px = function (t) { return pad + (Math.max(tStart, t) - tStart) / span * (W - pad * 2); };
+    const py = function (v) { return H - pad - (v - vMin) / (vMax - vMin) * (H - pad * 2); };
+    const line = visible.map(function (p, i) { return (i === 0 ? 'M' : 'L') + px(p.t).toFixed(1) + ',' + py(p.p).toFixed(1); }).join('');
+    const first = visible[0], last = visible[visible.length - 1];
+    const area = line + 'L' + px(last.t).toFixed(1) + ',' + (H - pad) + 'L' + px(first.t).toFixed(1) + ',' + (H - pad) + 'Z';
+    const color = vMax >= 0 && vMin < 0 ? '#64748b' : (vMax >= 0 ? '#10b981' : '#ef4444');
+    return '<svg class="pnl-curve-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+        '<path d="' + area + '" fill="' + color + '" fill-opacity="0.12"/>' +
+        '<path d="' + line + '" fill="none" stroke="' + color + '" stroke-width="2"/>' +
+        '<circle cx="' + px(last.t).toFixed(1) + '" cy="' + py(last.p).toFixed(1) + '" r="4" fill="' + color + '"/>' +
+        '</svg>';
+}
+
+// 读取数据库中的开关配置（默认开启）
+async function loadFollowCurveSetting() {
+    try {
+        const resp = await fetch('/api/followed-accounts/curve-setting');
+        const res = await resp.json();
+        if (res.code === 0) {
+            followedShowCurve = !!res.data.show_curve;
+            const sw = document.getElementById('followCurveSwitch');
+            if (sw) sw.checked = followedShowCurve;
+        }
+    } catch (e) { console.error(e); }
+}
+
+// 切换开关：保存到数据库 + 重新渲染
+async function toggleFollowCurve(cb) {
+    followedShowCurve = !!cb.checked;
+    try {
+        await fetch('/api/followed-accounts/curve-setting?show_curve=' + followedShowCurve, { method: 'POST' });
+    } catch (e) { console.error(e); }
+    if (window.currentFollowedItems && currentFollowedItems.length) {
+        renderFollowedRows(currentFollowedItems);
+    }
+}
+
 async function loadFollowedAccounts() {
     const tbody = document.getElementById('followTableBody');
     const params = new URLSearchParams({
@@ -1475,7 +1561,9 @@ function renderFollowedRows(items) {
             <td>${fmtMoney(item.core_median_amount)}</td>
             <td>${fmtDateTime(item.followed_at)}</td>
             <td>${fmtSource(item.source)}</td>
-        </tr>`;
+        </tr>${followedShowCurve
+            ? '<tr class="follow-curve-row" data-wallet="' + safeWallet + '"><td colspan="13"><div class="pnl-row-curve">' + curveSvg(item.spark_points) + '</div></td></tr>'
+            : ''}`;
     }).join('');
 }
 
@@ -1729,7 +1817,9 @@ function sortBy(field) {
 
 document.addEventListener('DOMContentLoaded', () => {
     updateSortIcons();
-    loadFollowedAccounts();
+    loadFollowCurveSetting().finally(() => {
+        loadFollowedAccounts();
+    });
 });
 </script>
 {% endblock %}

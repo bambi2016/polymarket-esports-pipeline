@@ -937,6 +937,14 @@ class Database:
         """)
 
         cursor.execute("""
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL DEFAULT '',
+                updated_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+
+        cursor.execute("""
             CREATE TABLE IF NOT EXISTS polymarket_order_attempts (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 market_title TEXT DEFAULT '',
@@ -5177,6 +5185,38 @@ class Database:
         finally:
             conn.close()
 
+    def get_app_setting(self, key: str, default: str = "") -> str:
+        """读取应用级 key-value 配置（不存在返回 default）。"""
+        try:
+            conn = self._get_conn()
+            try:
+                row = conn.execute("SELECT value FROM app_settings WHERE key = ?", (key,)).fetchone()
+                return str(row["value"]) if row else default
+            finally:
+                conn.close()
+        except Exception as e:
+            print(f"Get app_setting error: {e}")
+            return default
+
+    def set_app_setting(self, key: str, value: str) -> bool:
+        """写入应用级 key-value 配置（upsert）。"""
+        try:
+            conn = self._get_conn()
+            try:
+                conn.execute(
+                    """INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, datetime('now'))
+                       ON CONFLICT(key) DO UPDATE SET value = excluded.value,
+                                                       updated_at = datetime('now')""",
+                    (key, str(value)),
+                )
+                conn.commit()
+                return True
+            finally:
+                conn.close()
+        except Exception as e:
+            print(f"Set app_setting error: {e}")
+            return False
+
     def get_followed_account(self, proxy_wallet: str) -> Optional[Dict]:
         """按钱包查询关注账号。"""
         conn = self._get_conn()
@@ -5593,6 +5633,8 @@ class Database:
                         ORDER BY latest_rs.data_date DESC, latest_rs.as_of_timestamp DESC
                         LIMIT 1
                     )
+                LEFT JOIN user_pnl_cache upc
+                    ON upc.proxy_wallet = fa.proxy_wallet
             """
             cursor.execute(f"SELECT COUNT(*) AS cnt {from_sql} {where_sql}", tuple(params))
             row = cursor.fetchone()
@@ -5651,14 +5693,20 @@ class Database:
                     acs.expert_score AS account_score,
                     acs.hidden_master_score AS hidden_master_score,
                     acs.confidence AS score_confidence,
-                    acs.generated_at AS score_generated_at
+                    acs.generated_at AS score_generated_at,
+                    upc.points_json AS points_json
                 {from_sql}
                 {where_sql}
                 ORDER BY {order_sql}
                 LIMIT ? OFFSET ?
             """, tuple(params) + (limit, offset))
+            items = [dict(r) for r in cursor.fetchall()]
+            for item in items:
+                item["spark_points"] = self._downsample_points_json(
+                    item.pop("points_json", None), max_points=80
+                )
             return {
-                "items": [dict(r) for r in cursor.fetchall()],
+                "items": items,
                 "total": total,
             }
         except Exception as e:
