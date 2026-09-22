@@ -390,6 +390,58 @@ def _ensure_holder_pnl_cached(wallet: str, db: Database) -> None:
         print(f"Fetch holder pnl cache failed: {wallet} {exc}")
 
 
+def _attach_holder_profile_metrics(
+    stats: Dict[str, Any],
+    db: Database,
+    wallet: str,
+    record: Dict[str, Any],
+) -> Dict[str, Any]:
+    """附加 profile 主页口径指标（持仓价值/总盈亏/交易量/最高盈利/总预测/浏览量/全部ROI(新)）
+    与盈亏曲线（user_pnl_cache 缓存降采样，与关注账号页同源）。"""
+    pnl_cache = db.get_user_pnl_cache(wallet) or {}
+    if pnl_cache:
+        stats["position_value"] = _to_float(pnl_cache.get("position_value"), None)
+        stats["total_pnl"] = _to_float(pnl_cache.get("total_pnl"), None)
+        stats["total_volume"] = _to_float(pnl_cache.get("total_volume"), None)
+        stats["max_win"] = _to_float(pnl_cache.get("max_win"), None)
+        stats["total_predictions"] = (
+            int(_to_float(pnl_cache.get("total_predictions"), 0))
+            if pnl_cache.get("total_predictions") not in (None, "")
+            else None
+        )
+    else:
+        stats["position_value"] = None
+        stats["total_pnl"] = None
+        stats["total_volume"] = None
+        stats["max_win"] = None
+        stats["total_predictions"] = None
+    if record:
+        stats["profile_views"] = (
+            int(_to_float(record.get("profile_views"), 0))
+            if record.get("profile_views") not in (None, "")
+            else None
+        )
+    else:
+        stats["profile_views"] = None
+    total_pnl = stats.get("total_pnl")
+    total_volume = stats.get("total_volume")
+    stats["profile_all_roi"] = (
+        (total_pnl / total_volume)
+        if isinstance(total_pnl, (int, float))
+        and isinstance(total_volume, (int, float))
+        and total_volume > 0
+        else None
+    )
+    points_json = (pnl_cache or {}).get("points_json")
+    if points_json:
+        stats["spark_points"] = Database._downsample_points_json(
+            points_json, max_points=80
+        )
+    else:
+        stats["spark_points"] = []
+    return stats
+
+
 def _fetch_holder_stats(wallet: str, db: Database, cache: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     wallet = _normalize_wallet(wallet)
     if not wallet:
@@ -433,6 +485,7 @@ def _fetch_holder_stats(wallet: str, db: Database, cache: Dict[str, Dict[str, An
             except Exception as exc:
                 stats["score_error"] = str(exc)
                 print(f"Score holder from local metrics failed: {wallet} {exc}")
+        stats = _attach_holder_profile_metrics(stats, db, wallet, record)
         cache[wallet] = stats
         return stats
 
@@ -446,6 +499,7 @@ def _fetch_holder_stats(wallet: str, db: Database, cache: Dict[str, Dict[str, An
         )
         stats = _holder_stats_from_metrics(wallet, metrics, "score_cache", known=True)
         stats.update(_score_fields_from_record(saved_score))
+        stats = _attach_holder_profile_metrics(stats, db, wallet, record)
         cache[wallet] = stats
         return stats
 
@@ -463,6 +517,7 @@ def _fetch_holder_stats(wallet: str, db: Database, cache: Dict[str, Dict[str, An
         "score_error": "本地暂无该账号统计快照",
         "source": "unknown",
     }
+    stats = _attach_holder_profile_metrics(stats, db, wallet, record)
     cache[wallet] = stats
     return stats
 
@@ -577,6 +632,14 @@ def _analyze_market_holders(
                 "score_error": stats.get("score_error") or "",
                 "roi_positive": bool(roi_known and all_roi > 0),
                 "stats_source": stats.get("source") or "unknown",
+                "position_value": stats.get("position_value"),
+                "total_pnl": stats.get("total_pnl"),
+                "total_volume": stats.get("total_volume"),
+                "max_win": stats.get("max_win"),
+                "total_predictions": stats.get("total_predictions"),
+                "profile_views": stats.get("profile_views"),
+                "profile_all_roi": stats.get("profile_all_roi"),
+                "spark_points": stats.get("spark_points") or [],
             }
             side = side_map.setdefault(
                 side_key,

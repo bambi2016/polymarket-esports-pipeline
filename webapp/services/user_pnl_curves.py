@@ -14,7 +14,7 @@ REFRESH_TTL_SECONDS = 24 * 60 * 60
 REQUESTS_TIMEOUT = 20
 
 # 全部ROI 入库阈值：all_roi < MIN_ALL_ROI 的用户不写入盈亏曲线缓存（不新增到数据库）。
-MIN_ALL_ROI = 0.02
+MIN_ALL_ROI = 0.01
 
 _refresh_lock = threading.Lock()
 _refresh_state = {

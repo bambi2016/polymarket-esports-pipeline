@@ -322,7 +322,7 @@
         overflow-x: auto;
     }
     .holder-table {
-        min-width: 900px;
+        min-width: 1100px;
         margin: 0;
         font-size: 0.78rem;
     }
@@ -371,6 +371,32 @@
     .holder-copy-wallet-btn.copied {
         color: #16a34a;
         background: #dcfce7;
+    }
+    /* 持仓者盈亏曲线行（样式与关注账号页一致）：每行下方展示 */
+    .holder-curve-row td {
+        padding: 0 0.9rem 0.55rem !important;
+        border-top: none !important;
+    }
+    .holder-curve-row .pnl-row-curve { padding: 0; }
+    .holder-curve-row .pnl-curve-svg {
+        display: block;
+        width: 100%;
+        height: 85px;
+        background: linear-gradient(180deg, #fbfdff, #ffffff);
+        border: 1px solid #eef2f7;
+        border-radius: 8px;
+    }
+    .holder-curve-row .pnl-curve-empty {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 85px;
+        color: #cbd5e1;
+        font-size: 0.78rem;
+        background: linear-gradient(180deg, #fbfdff, #ffffff);
+        border: 1px dashed #e2e8f0;
+        border-radius: 8px;
     }
 </style>
 {% endblock %}
@@ -874,6 +900,39 @@ function renderHolderAnalysis(data) {
     document.getElementById('holderAnalysisBody').innerHTML = sortedMarkets.map(renderHolderAnalysisMarket).join('');
 }
 
+function sixMonthWindow() {
+    const tEnd = Math.floor(Date.now() / 1000);
+    const tStart = tEnd - 6 * 30.44 * 86400;
+    return [tStart, tEnd];
+}
+
+function curveSvg(points) {
+    if (!points || points.length < 2) {
+        return '<div class="pnl-curve-empty">暂无曲线数据</div>';
+    }
+    const W = 960, H = 85, pad = 6;
+    const [tStart, tEnd] = sixMonthWindow();
+    const span = tEnd - tStart;
+    const visible = points.filter(function (p) { return p.t >= tStart; });
+    if (!visible.length) {
+        return '<div class="pnl-curve-empty">数据早于 6 个月窗口</div>';
+    }
+    let vMin = Infinity, vMax = -Infinity;
+    points.forEach(function (p) { if (p.p < vMin) vMin = p.p; if (p.p > vMax) vMax = p.p; });
+    if (vMax - vMin < 1e-9) { vMin -= 1; vMax += 1; }
+    const px = function (t) { return pad + (Math.max(tStart, t) - tStart) / span * (W - pad * 2); };
+    const py = function (v) { return H - pad - (v - vMin) / (vMax - vMin) * (H - pad * 2); };
+    const line = visible.map(function (p, i) { return (i === 0 ? 'M' : 'L') + px(p.t).toFixed(1) + ',' + py(p.p).toFixed(1); }).join('');
+    const first = visible[0], last = visible[visible.length - 1];
+    const area = line + 'L' + px(last.t).toFixed(1) + ',' + (H - pad) + 'L' + px(first.t).toFixed(1) + ',' + (H - pad) + 'Z';
+    const color = vMax >= 0 && vMin < 0 ? '#64748b' : (vMax >= 0 ? '#10b981' : '#ef4444');
+    return '<svg class="pnl-curve-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+        '<path d="' + area + '" fill="' + color + '" fill-opacity="0.12"/>' +
+        '<path d="' + line + '" fill="none" stroke="' + color + '" stroke-width="2"/>' +
+        '<circle cx="' + px(last.t).toFixed(1) + '" cy="' + py(last.p).toFixed(1) + '" r="4" fill="' + color + '"/>' +
+        '</svg>';
+}
+
 function renderHolderAnalysisMarket(market) {
     const title = marketSafeText(market.market_title || '-');
     const conditionId = marketSafeText(market.condition_id || '-');
@@ -910,8 +969,10 @@ function renderHolderAnalysisMarket(market) {
     `).join('');
     const rows = sides.flatMap(side => Array.isArray(side.holders) ? side.holders : []);
     const tableRows = rows.map(holder => {
-        const roi = parseFloat(holder.all_roi);
-        const roiClass = Number.isFinite(roi) && roi > 0 ? 'holder-roi-positive' : (Number.isFinite(roi) ? 'holder-roi-negative' : '');
+        const roiNew = parseFloat(holder.profile_all_roi);
+        const roiClass = Number.isFinite(roiNew) && roiNew > 0 ? 'holder-roi-positive' : (Number.isFinite(roiNew) ? 'holder-roi-negative' : '');
+        const pnl = parseFloat(holder.total_pnl);
+        const pnlClass = Number.isFinite(pnl) && pnl > 0 ? 'holder-roi-positive' : (Number.isFinite(pnl) ? 'holder-roi-negative' : '');
         const wallet = marketSafeText(holder.wallet || '');
         return `<tr>
             <td>${renderHolderUserLink(holder)}</td>
@@ -926,13 +987,15 @@ function renderHolderAnalysisMarket(market) {
                     </button>
                 </span>
             </td>
-            <td class="holder-score-cell">${renderHolderScoreCell(holder)}</td>
-            <td>${marketSafeText(holder.outcome || '-')}</td>
-            <td class="text-end">${marketSafeText(formatMarketNumber(holder.amount || 0, 2))}</td>
-            <td class="text-end ${roiClass}">${marketSafeText(formatHolderPercent(holder.all_roi))}</td>
-            <td class="text-end">${marketSafeText(formatMarketNumber(holder.all_pnl, 2))}</td>
-            <td class="text-end">${marketSafeText(formatMarketNumber(holder.all_vol, 2))}</td>
-        </tr>`;
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.position_value, 2))}</td>
+            <td class="text-end ${pnlClass}">${marketSafeText(formatMarketNumber(holder.total_pnl, 2))}</td>
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.total_volume, 2))}</td>
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.max_win, 2))}</td>
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.total_predictions, 0))}</td>
+            <td class="text-end">${marketSafeText(formatMarketNumber(holder.profile_views, 0))}</td>
+            <td class="text-end ${roiClass}">${marketSafeText(formatHolderPercent(holder.profile_all_roi))}</td>
+        </tr>
+        <tr class="holder-curve-row"><td colspan="9"><div class="pnl-row-curve">${curveSvg(holder.spark_points)}</div></td></tr>`;
     }).join('');
 
     return `<section class="holder-analysis-market">
@@ -949,15 +1012,16 @@ function renderHolderAnalysisMarket(market) {
                     <tr>
                         <th>用户</th>
                         <th>钱包</th>
-                        <th>评分</th>
-                        <th>方向</th>
-                        <th class="text-end">持仓数量</th>
-                        <th class="text-end">全部ROI</th>
+                        <th class="text-end">持仓价值</th>
                         <th class="text-end">总盈亏</th>
-                        <th class="text-end">总交易量</th>
+                        <th class="text-end">交易量</th>
+                        <th class="text-end">最高盈利</th>
+                        <th class="text-end">总预测</th>
+                        <th class="text-end">浏览量</th>
+                        <th class="text-end">全部ROI(新)</th>
                     </tr>
                 </thead>
-                <tbody>${tableRows || '<tr><td colspan="8" class="text-center text-muted py-3">暂无顶级持仓者</td></tr>'}</tbody>
+                <tbody>${tableRows || '<tr><td colspan="9" class="text-center text-muted py-3">暂无顶级持仓者</td></tr>'}</tbody>
             </table>
         </div>
     </section>`;
