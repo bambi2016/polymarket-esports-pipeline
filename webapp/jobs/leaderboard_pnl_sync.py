@@ -19,6 +19,8 @@ from webapp.services.user_pnl_curves import run_update
 
 LEADERBOARD_PAGE_SIZE = 50
 LEADERBOARD_MAX_OFFSET = 1000
+LEADERBOARD_DAY_OFFSET = 500
+LEADERBOARD_WEEK_OFFSET = 500
 # leaderboard 月榜单页数据量大（50 条 × 多字段），且本机走代理，给足读超时。
 LEADERBOARD_TIMEOUT = (10.0, 30.0)
 LEADERBOARD_RETRIES = 2  # 单页失败重试次数（退避 1.5s / 3s）
@@ -38,6 +40,7 @@ class LeaderboardPageError(Exception):
 def fetch_leaderboard_page(
     offset: int,
     page_size: int = LEADERBOARD_PAGE_SIZE,
+    time_period: str = "month",
 ) -> List[str]:
     """拉取单页排行榜用户钱包（自动重试）。
 
@@ -50,7 +53,7 @@ def fetch_leaderboard_page(
             resp = requests.get(
                 LEADERBOARD_API,
                 params={
-                    "timePeriod": "month",
+                    "timePeriod": time_period,
                     "orderBy": "VOL",
                     "limit": page_size,
                     "offset": offset,
@@ -111,44 +114,38 @@ def fetch_leaderboard_page(
     raise LeaderboardPageError(last_error or "unknown error")
 
 
-def sync_leaderboard_pnl(
-    max_offset: int = LEADERBOARD_MAX_OFFSET,
-    page_size: int = LEADERBOARD_PAGE_SIZE,
-) -> Dict[str, Any]:
-    """任务主入口：逐页拉榜，每页成功后立即更新该页用户的盈亏曲线。
-
-    单页失败跳过继续（重试已在单页内完成）；连续失败 CONSECUTIVE_FAIL_LIMIT 页
-    则停止任务返回错误，避免空转。ROI 过滤在 update_user_pnl_curves 入库前执行。
-    """
-    started_at = time.time()
-    db = Database()
-    seen: set = set()
+def _sync_period(
+    db: Database,
+    seen: set,
+    time_period: str,
+    max_offset: int,
+    page_size: int,
+) -> Dict[str, int]:
+    """拉取并更新单个榜单（month/day/week），返回该榜统计。"""
     pages_ok = 0
     pages_fail = 0
     consecutive_fail = 0
     offset = 0
     while offset <= max_offset:
         try:
-            wallets = fetch_leaderboard_page(offset, page_size=page_size)
+            wallets = fetch_leaderboard_page(
+                offset,
+                page_size=page_size,
+                time_period=time_period,
+            )
         except LeaderboardPageError as exc:
             pages_fail += 1
             consecutive_fail += 1
             print(
-                f"[leaderboard-pnl-sync] 第 {offset // page_size + 1} 页"
+                f"[leaderboard-pnl-sync] {time_period}榜 第 {offset // page_size + 1} 页"
                 f"（offset={offset}）重试后仍失败，跳过: {exc}"
             )
             if consecutive_fail >= CONSECUTIVE_FAIL_LIMIT:
-                return {
-                    "status": "error",
-                    "message": (
-                        f"连续 {consecutive_fail} 页拉取失败，任务已停止: {exc}"
-                    ),
-                    "fetched_users": len(seen),
-                    "pages": pages_ok,
-                    "failed_pages": pages_fail,
-                    "updated_users": len(seen),
-                    "elapsed_seconds": round(time.time() - started_at, 2),
-                }
+                print(
+                    f"[leaderboard-pnl-sync] {time_period}榜连续 {consecutive_fail} 页失败，"
+                    "停止该榜"
+                )
+                break
             offset += page_size
             continue
         consecutive_fail = 0
@@ -160,23 +157,55 @@ def sync_leaderboard_pnl(
         pages_ok += 1
         if new_wallets:
             print(
-                f"[leaderboard-pnl-sync] 第 {offset // page_size + 1} 页"
+                f"[leaderboard-pnl-sync] {time_period}榜 第 {offset // page_size + 1} 页"
                 f"（offset={offset}）获取 {len(new_wallets)} 位用户，立即更新..."
             )
             run_update(wallets=new_wallets, db=db, workers=LEADERBOARD_UPDATE_WORKERS)
         offset += page_size
         time.sleep(PAGE_SLEEP_SECONDS)
+    return {"pages_ok": pages_ok, "pages_fail": pages_fail}
+
+
+def sync_leaderboard_pnl(
+    max_offset: int = LEADERBOARD_MAX_OFFSET,
+    day_offset: int = LEADERBOARD_DAY_OFFSET,
+    week_offset: int = LEADERBOARD_WEEK_OFFSET,
+    page_size: int = LEADERBOARD_PAGE_SIZE,
+) -> Dict[str, Any]:
+    """任务主入口：依次拉取月榜 / 日榜 / 周榜，每页成功后立即更新该页用户的盈亏曲线。
+
+    三榜用户做并集去重（同一用户只更新一次）。
+    单页失败跳过继续（重试已在单页内完成）；单榜连续失败 CONSECUTIVE_FAIL_LIMIT 页
+    则停止该榜，不影响其他榜。ROI 过滤在 update_user_pnl_curves 入库前执行。
+    """
+    started_at = time.time()
+    db = Database()
+    seen: set = set()
+    totals = {"pages_ok": 0, "pages_fail": 0}
+    periods = [
+        ("month", max_offset),
+        ("day", day_offset),
+        ("week", week_offset),
+    ]
+    for period, limit in periods:
+        stats = _sync_period(db, seen, period, limit, page_size)
+        totals["pages_ok"] += stats["pages_ok"]
+        totals["pages_fail"] += stats["pages_fail"]
+        print(
+            f"[leaderboard-pnl-sync] {period}榜完成：成功页 {stats['pages_ok']}，"
+            f"失败页 {stats['pages_fail']}，累计去重用户 {len(seen)}"
+        )
     elapsed = round(time.time() - started_at, 2)
     return {
         "status": "success",
         "message": (
-            f"逐页拉取并更新完成：{len(seen)} 位排行榜用户触发盈亏曲线更新"
-            + f"，成功页 {pages_ok}，失败页 {pages_fail}"
+            f"三榜（月/日/周）拉取并更新完成：{len(seen)} 位去重用户触发盈亏曲线更新"
+            + f"，成功页 {totals['pages_ok']}，失败页 {totals['pages_fail']}"
             + "（全部ROI<3% 的用户已在入库前被忽略）"
         ),
         "fetched_users": len(seen),
-        "pages": pages_ok,
-        "failed_pages": pages_fail,
+        "pages": totals["pages_ok"],
+        "failed_pages": totals["pages_fail"],
         "updated_users": len(seen),
         "elapsed_seconds": elapsed,
     }

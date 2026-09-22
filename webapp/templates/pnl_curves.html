@@ -127,6 +127,9 @@
                 <button class="btn btn-sm btn-outline-primary" onclick="refreshList()" title="仅按当前筛选条件重新查询数据库，不触发 Polymarket 刷新">
                     <i class="bi bi-arrow-clockwise me-1"></i>刷新列表
                 </button>
+                <button class="btn btn-sm btn-outline-success" onclick="openLeaderboardSync()" title="从 Polymarket 排行榜拉取用户并更新盈亏曲线（可配置月/日/周榜拉取深度）">
+                    <i class="bi bi-download me-1"></i>获取最新数据
+                </button>
                 <button class="btn btn-sm btn-primary" onclick="triggerRefresh()" title="去 Polymarket 重新抓取盈亏曲线数据">
                     <i class="bi bi-arrow-clockwise me-1"></i>刷新盈亏曲线
                 </button>
@@ -227,6 +230,42 @@
                     <canvas id="pnlChart" width="900" height="320"></canvas>
                     <div id="pnlChartTooltip" style="position:relative;height:0;overflow:visible;pointer-events:none;"></div>
                 </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- 排行榜同步弹窗 -->
+<div class="modal fade" id="pnlLeaderboardModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header py-2">
+                <h6 class="modal-title">获取最新数据（排行榜用户盈亏曲线同步）</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="text-muted" style="font-size:0.8rem;margin-bottom:0.75rem;">
+                    依次拉取 Polymarket 月榜 / 日榜 / 周榜（按 VOL 排序）前 N 位用户，并更新盈亏曲线。
+                    三榜用户去重，全部ROI&lt;3% 的用户自动忽略。执行耗时取决于拉取深度，期间页面其他功能不受影响。
+                </p>
+                <div class="mb-3">
+                    <label class="form-label">月榜拉取深度 LEADERBOARD_MAX_OFFSET（offset 上限）</label>
+                    <input type="number" class="form-control form-control-sm" id="lbMaxOffset" value="1000" min="0" max="10000" step="50">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">日榜拉取深度 LEADERBOARD_DAY_OFFSET（offset 上限）</label>
+                    <input type="number" class="form-control form-control-sm" id="lbDayOffset" value="500" min="0" max="10000" step="50">
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">周榜拉取深度 LEADERBOARD_WEEK_OFFSET（offset 上限）</label>
+                    <input type="number" class="form-control form-control-sm" id="lbWeekOffset" value="500" min="0" max="10000" step="50">
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-sm btn-success" id="lbSyncBtn" onclick="confirmLeaderboardSync()">
+                    <i class="bi bi-play-fill me-1"></i>开始同步
+                </button>
             </div>
         </div>
     </div>
@@ -682,6 +721,52 @@
             }
         } catch (e) {
             console.error(e);
+        }
+    };
+
+    // ===== 排行榜三榜同步（获取最新数据）=====
+    window.openLeaderboardSync = function () {
+        const modalEl = document.getElementById('pnlLeaderboardModal');
+        if (!modalEl) return;
+        const m = bootstrap.Modal.getOrCreateInstance(modalEl);
+        m.show();
+    };
+
+    window.confirmLeaderboardSync = async function () {
+        const btn = document.getElementById('lbSyncBtn');
+        const maxEl = document.getElementById('lbMaxOffset');
+        const dayEl = document.getElementById('lbDayOffset');
+        const weekEl = document.getElementById('lbWeekOffset');
+        if (!btn || !maxEl || !dayEl || !weekEl) return;
+        const maxOffset = Math.max(0, parseInt(maxEl.value, 10) || 0);
+        const dayOffset = Math.max(0, parseInt(dayEl.value, 10) || 0);
+        const weekOffset = Math.max(0, parseInt(weekEl.value, 10) || 0);
+        const origin = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = '同步中...（耗时较长，请勿关闭弹窗）';
+        try {
+            const params = new URLSearchParams({
+                max_offset: String(maxOffset),
+                day_offset: String(dayOffset),
+                week_offset: String(weekOffset),
+            });
+            const resp = await fetch('/api/pnl-curves/sync-leaderboard?' + params.toString(), { method: 'POST' });
+            const result = await resp.json();
+            if (result.code !== 0) throw new Error(result.msg || 'sync failed');
+            const d = result.data || {};
+            alert(
+                '同步完成\n' +
+                (d.message || '') +
+                '\n耗时 ' + (d.elapsed_seconds || 0) + ' 秒'
+            );
+            const modalEl = document.getElementById('pnlLeaderboardModal');
+            if (modalEl) bootstrap.Modal.getOrCreateInstance(modalEl).hide();
+            loadPnlCurves(true);
+        } catch (e) {
+            alert('同步失败：' + e.message);
+        } finally {
+            btn.disabled = false;
+            btn.textContent = origin;
         }
     };
 

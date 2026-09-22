@@ -153,9 +153,19 @@ function parsePositionDate(value) {
 }
 
 function fmtDateTimeMinute(t) {
-    const normalized = normalizeDateInput(t);
-    if (!normalized) return '-';
-    const date = new Date(normalized);
+    if (t == null || t === '') return '-';
+    let date = null;
+    const numeric = Number(t);
+    if (Number.isFinite(numeric) && String(t).trim() !== '') {
+        // 纯数字时间戳：10 位秒级（<1e12）或 13 位毫秒级
+        date = new Date(numeric < 1000000000000 ? numeric * 1000 : numeric);
+        if (isNaN(date.getTime())) date = null;
+    }
+    if (!date) {
+        const normalized = normalizeDateInput(t);
+        if (!normalized) return '-';
+        date = new Date(normalized);
+    }
     if (isNaN(date.getTime())) {
         const text = String(t || '').trim();
         return text.length >= 16 ? text.slice(0, 16).replace('T', ' ') : text || '-';
@@ -1376,7 +1386,7 @@ function formatActivityRelativeTime(value) {
     if (hours < 24) return hours + ' 小时前';
     const days = Math.floor(hours / 24);
     if (days < 7) return days + ' 天前';
-    return fmtDateTimeMinute(value);
+    return fmtDateTimeMinute(date.toISOString());
 }
 
 function getActivityLink(item) {

@@ -782,7 +782,7 @@ def run_leaderboard_tracker_refresh_once(
 def run_leaderboard_tracker_daily_refresh() -> Dict[str, Any]:
     """每天 08:00 北京时间执行的每日跟单追踪数据采集（先删后写）。
 
-    使用参数：top_n_day=40, top_n_week=100, top_n_month=150
+    简化后只采集「全部排名」前 top_n_all（日/周/月排名与旧口径 ROI 已停用）。
     采集流程：先删除当天已有数据，再重新拉取排行榜写入，确保幂等性。
     """
     from scripts.collect_leaderboard import beijing_today, run_collect
@@ -930,6 +930,26 @@ def set_followed_curve_setting(
     from src.utils.database import Database
     db = Database()
     ok = db.set_app_setting("followed_show_curve", "1" if show_curve else "0")
+    return {"code": 0, "data": {"show_curve": show_curve, "saved": ok}}
+
+
+@router.get("/api/leaderboard-tracker/curve-setting", tags=["leaderboard_tracker"])
+def leaderboard_curve_setting():
+    """热门跟单账号追踪页「显示盈亏曲线」开关：读取数据库配置（默认开启）。"""
+    from src.utils.database import Database
+    db = Database()
+    val = db.get_app_setting("leaderboard_show_curve", "1")
+    return {"code": 0, "data": {"show_curve": str(val) == "1"}}
+
+
+@router.post("/api/leaderboard-tracker/curve-setting", tags=["leaderboard_tracker"])
+def set_leaderboard_curve_setting(
+    show_curve: bool = Query(..., description="是否展示盈亏曲线（持久化到数据库）"),
+):
+    """热门跟单账号追踪页「显示盈亏曲线」开关：保存配置到数据库。"""
+    from src.utils.database import Database
+    db = Database()
+    ok = db.set_app_setting("leaderboard_show_curve", "1" if show_curve else "0")
     return {"code": 0, "data": {"show_curve": show_curve, "saved": ok}}
 
 

@@ -169,8 +169,21 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
         "user_name": user_name,
         "ok": ok,
         "points": len(points),
+        "latest_pnl": float(points[-1]["p"] or 0) if points else 0.0,
         "all_roi": all_roi,
         "skipped": ok is False,
+        # 附带 profile 主页指标，供「热门跟单账号追踪」刷新流程组装 leaderboard entry，
+        # 直接复用本次请求结果，避免重复调用 polynode-trader 接口。
+        "profile": {
+            "position_value": pos_value,
+            "total_pnl": prof_pnl,
+            "total_volume": prof_volume,
+            "max_win": prof_max_win,
+            "total_predictions": prof_pred,
+            "profile_views": _f(profile.get("profile_views")),
+            "avatar_url": avatar_url,
+            "user_name": user_name,
+        },
     }
 
 

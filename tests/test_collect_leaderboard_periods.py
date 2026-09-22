@@ -28,14 +28,14 @@ def _activity(index, timestamp, amount):
     })
 
 
-def test_run_collect_skips_all_period_requests_when_all_top_n_are_zero(monkeypatch):
+def test_run_collect_skips_all_when_all_top_n_are_zero(monkeypatch):
+    """四个周期参数均为 0 时：不发起任何排行榜请求，也不写库。"""
     calls = []
 
     monkeypatch.setattr(collector, "_fetch_top_n", lambda period, top_n: calls.append((period, top_n)) or [])
-    monkeypatch.setattr(collector, "_fetch_user_by_wallet", lambda period, wallet: (_ for _ in ()).throw(AssertionError(period)))
 
     result = collector.run_collect(
-        db=None,
+        db=object(),
         top_n_day=0,
         top_n_week=0,
         top_n_month=0,
@@ -45,6 +45,7 @@ def test_run_collect_skips_all_period_requests_when_all_top_n_are_zero(monkeypat
     assert calls == []
     assert result["total_candidates"] == 0
     assert result["success"] is True
+    assert result["latest_insert_alert_candidates"] == 0
 
 
 def test_apply_metric_rois_use_existing_volume_and_pnl_without_changing_amounts():
@@ -159,21 +160,48 @@ def test_apply_local_activity_and_pnl_metrics_overrides_volume_and_total_profit(
     assert entry["total_profit"] == 34.5
 
 
-def test_run_collect_does_not_backfill_disabled_periods(monkeypatch):
+def test_run_collect_uses_four_periods_and_profile_all_roi_filter(monkeypatch):
+    """按日/周/月/全部四个周期拉候选并跨周期合并去重；候选按「全部ROI(新)>=3%」筛选；
+    写入 profile 主页指标 + 曲线最新盈利；旧口径周期 ROI 不再获取（为 None）。"""
     top_calls = []
+    written_entries = []
     backfill_calls = []
 
     def fake_fetch_top_n(period, top_n):
         top_calls.append((period, top_n))
-        if period != "week":
-            return []
-        return [{
-            "proxyWallet": "0x1111111111111111111111111111111111111111",
-            "userName": "weekly_user",
-            "vol": 1000,
-            "pnl": 100,
-            "rank": 1,
-        }]
+        if period == "day":
+            return [{
+                "proxyWallet": "0x1111111111111111111111111111111111111111",
+                "userName": "multi_user",
+                "vol": 100,
+                "pnl": 10,
+                "rank": 3,
+            }]
+        if period == "week":
+            return [{
+                "proxyWallet": "0x1111111111111111111111111111111111111111",
+                "userName": "multi_user",
+                "vol": 500,
+                "pnl": 50,
+                "rank": 4,
+            }]
+        if period == "month":
+            return [{
+                "proxyWallet": "0x2222222222222222222222222222222222222222",
+                "userName": "loss_user",
+                "vol": 100,
+                "pnl": -5,
+                "rank": 8,
+            }]
+        if period == "all":
+            return [{
+                "proxyWallet": "0x1111111111111111111111111111111111111111",
+                "userName": "multi_user",
+                "vol": 1000,
+                "pnl": 100,
+                "rank": 7,
+            }]
+        return []
 
     monkeypatch.setattr(collector, "_fetch_top_n", fake_fetch_top_n)
     monkeypatch.setattr(collector, "_fetch_user_by_wallet", lambda period, wallet: backfill_calls.append(period) or None)
@@ -181,74 +209,90 @@ def test_run_collect_does_not_backfill_disabled_periods(monkeypatch):
         "trades": 0,
         "largest_win": 0,
         "profile_views": 0,
-        "join_time": "",
+        "join_time": "2033-01-01T00:00:00Z",
     })
     monkeypatch.setattr(collector, "_fetch_position_stats", lambda wallet: {
-        "active_positions": 0,
-        "position_value": 0,
+        "active_positions": 2,
+        "position_value": 300,
     })
     monkeypatch.setattr(collector, "_fetch_activity_data", lambda wallet: [])
 
-    class FakeDatabase:
-        def get_leaderboard_user_roi_snapshot(self, wallet, data_date=""):
-            return {
-                "week_roi": 0.1,
-                "week_complete": True,
-                "week_calculable": True,
-                "day_roi": None,
-                "month_roi": None,
-                "all_roi": None,
-                "day_complete": False,
-                "month_complete": False,
-                "all_complete": False,
-                "day_calculable": False,
-                "month_calculable": False,
-                "all_calculable": False,
-                "roi_data_source": "activity_hourly_cashflow",
-                "as_of_timestamp": 2_000_000_000,
-            }
+    import webapp.services.user_pnl_curves as user_pnl_curves
 
+    def fake_update_user_pnl_curves(db, wallet, user_name=""):
+        if wallet == "0x1111111111111111111111111111111111111111":
+            return {
+                "wallet": wallet,
+                "user_name": "multi_user",
+                "ok": True,
+                "points": 2,
+                "latest_pnl": 50.0,
+                "all_roi": 0.27,
+                "skipped": False,
+                "profile": {
+                    "position_value": 900.0,
+                    "total_pnl": 123.0,
+                    "total_volume": 456.0,
+                    "max_win": 80.0,
+                    "total_predictions": 12,
+                    "profile_views": 100,
+                    "avatar_url": "https://example.com/a.png",
+                    "user_name": "multi_user",
+                },
+            }
+        return {"wallet": wallet, "ok": False, "all_roi": None, "skipped": True}
+
+    monkeypatch.setattr(user_pnl_curves, "update_user_pnl_curves", fake_update_user_pnl_curves)
+
+    class FakeDatabase:
         def get_leaderboard_tracker_wallets(self):
             return set()
 
         def get_leaderboard_tracker_latest_insert_wallets(self):
             return set()
 
-        def get_leaderboard_user_activity_hourly_totals(self, *args, **kwargs):
-            return {"buy_usdc_micros": 0}
-
         def upsert_leaderboard_trackers(self, entries):
+            written_entries.extend(entries)
             return {"inserted": len(entries), "updated": 0, "total": len(entries)}
 
-    monkeypatch.setattr(
-        history_sync,
-        "sync_leaderboard_user_histories",
-        lambda **kwargs: {"status": "ok", "errors": []},
-    )
     monkeypatch.setattr(
         collector,
         "_refresh_pnl_and_score_entries",
         lambda db, entries: {"pnl_updated": 0, "score_updated": 0, "failed": 0},
     )
-    import webapp.services.account_pnl as account_pnl
-
-    monkeypatch.setattr(
-        account_pnl,
-        "get_or_fetch_account_pnl",
-        lambda *args, **kwargs: {"points": [], "latest_pnl": 0},
-    )
 
     result = collector.run_collect(
         db=FakeDatabase(),
-        top_n_day=0,
+        top_n_day=1,
         top_n_week=1,
-        top_n_month=0,
-        top_n_all=0,
+        top_n_month=1,
+        top_n_all=1,
     )
 
-    assert top_calls == [("week", 1)]
+    # 四个周期都拉取（与 refresh 接口参数一致）
+    assert top_calls == [("day", 1), ("week", 1), ("month", 1), ("all", 1)]
+    # 不做周期数据补全（旧口径 ROI 已停用）
     assert backfill_calls == []
+    # 同一钱包跨周期合并去重为 1 个；月排名的 loss_user(pnl<0) 被过滤；
+    # 最终只保留全部ROI(新)>=3% 的 1 个
     assert result["total_candidates"] == 1
+    assert len(written_entries) == 1
+    entry = written_entries[0]
+    assert entry["profile_total_pnl"] == 123.0
+    assert entry["profile_total_volume"] == 456.0
+    assert entry["profile_max_win"] == 80.0
+    assert entry["profile_total_predictions"] == 12
+    assert entry["total_profit"] == 50.0
+    # 旧口径周期 ROI 不再获取
+    assert entry["day_roi"] is None
+    assert entry["week_roi"] is None
+    assert entry["month_roi"] is None
+    assert entry["all_roi"] is None
+    # 来源标签=三个入选周期（day/week/all）+ 最新插入
+    assert "日排行:3" in entry["tracker_tags"]
+    assert "周排行:4" in entry["tracker_tags"]
+    assert "全部排行:7" in entry["tracker_tags"]
+    assert "最新插入" in entry["tracker_tags"]
 
 
 def test_fetch_top_n_skips_failed_page_and_continues(monkeypatch):

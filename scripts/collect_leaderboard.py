@@ -1,16 +1,16 @@
 """
 Polymarket 热门跟单账号追踪 数据采集脚本
 
-核心逻辑（2026-08 重构版）：
-1. 分别查询日排名（day）、周排名（week）、月排名（month）和可选的全部（all）排行榜
-   - 每个周期取前 N 名（分页，每页 20 条，orderBy=VOL）
-   - 过滤掉 pnl < 0 的用户
-   - 同步本地 Activity 后，按小时现金流 ROI 过滤用户
-2. 将三个周期的筛选结果以 proxyWallet 去重聚合
-3. 对每个候选用户，通过带 user 参数的 leaderboard 接口补全其他周期的数据
-   - 即：日排名筛选出的用户，补全周/月/全部ROI；周筛选出的补全日/月/全部ROI，等
-4. 拉取 user-stats、positions（持仓统计）接口数据
-5. 写入数据库时对已有账号更新、对新增账号插入，并标记入选来源/最新插入标签
+核心逻辑（2026-09 简化版）：
+1. 只查询「全部排名」（all）排行榜，取前 N 名（分页，每页 20 条，orderBy=VOL），
+   过滤掉 pnl < 0 的用户
+2. 对每个候选用户并发获取 profile 主页指标（polynode-trader：总盈亏/总交易量等）
+   与盈亏曲线（user-pnl），按「全部ROI(新) = 总盈亏 / 交易量」>= 3% 筛选
+3. 拉取 user-stats、positions（持仓统计）、activity（最大单笔/核心中位）接口数据
+4. 写入数据库时对已有账号更新、对新增账号插入，并标记入选来源/最新插入标签
+
+不再获取（旧口径已停用）：最近N单ROI、日ROI、周ROI、月ROI、全部ROI(旧)——
+这些基于本地 Activity 现金流/快照的指标及其候选过滤机制已全部移除。
 """
 
 import argparse
@@ -18,6 +18,7 @@ import html
 import re
 import smtplib
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
@@ -709,19 +710,30 @@ def run_collect(
     top_n_month: int = 150,
     top_n_all: int = 0,
 ) -> Dict:
-    """汇总各周期排行榜账号及其持仓、活动和本地 ROI 指标，写入跟单追踪数据供页面筛选和评分使用。"""
+    """按日/周/月/全部四个周期排行榜拉取候选，获取 profile 主页指标（全部ROI新）与盈亏曲线。
+
+    候选来源保持与 /api/leaderboard-tracker/refresh 接口参数一致
+    （top_n_day / top_n_week / top_n_month / top_n_all 均用于拉取对应周期排行榜，合并去重）。
+    不再获取旧口径 ROI（最近N单/日/周/月/全部ROI）——这些基于本地 Activity 现金流/快照的
+    指标已停用；候选筛选改由「全部ROI(新)=总盈亏/交易量（profile 主页指标）>=3%」完成，
+    并同步获取盈亏曲线写入 user_pnl_cache。
+    """
     today = beijing_today()
     print(f"=== 热门跟单账号追踪 数据采集 [{today}] ===")
     print(
-        f"    日排名前 {top_n_day}  → 周排名前 {top_n_week}  → "
-        f"月排名前 {top_n_month}  → 全部排名前 {top_n_all}"
+        f"    日排名前 {top_n_day} → 周排名前 {top_n_week} → "
+        f"月排名前 {top_n_month} → 全部排名前 {top_n_all}"
     )
 
-    # ── 1. 分别查已启用周期排行榜 ──
-    all_candidates: Dict[str, Dict] = {}  # proxy_wallet -> entry
+    if db is None:
+        from src.utils.database import Database
 
+        db = Database()
+
+    # ── 1. 按日/周/月/全部四个周期拉取排行榜候选，合并去重 ──
     periods = [
-        item for item in [
+        item
+        for item in [
             ("day", "日排名", top_n_day),
             ("week", "星期排名", top_n_week),
             ("month", "月排名", top_n_month),
@@ -729,13 +741,12 @@ def run_collect(
         ]
         if int(item[2] or 0) > 0
     ]
-    enabled_period_names = [period for period, _, _ in periods]
 
+    candidates: Dict[str, Dict] = {}
     for period, label, top_n in periods:
-        print(f"\n[1/3] 查询 {label}（前 {top_n} 人）...")
+        print(f"\n[1/4] 查询 {label}（前 {top_n} 人）...")
         raw = _fetch_top_n(period, top_n)
         print(f"  → API 返回 {len(raw)} 条原始数据")
-
         valid = [item for item in raw if float(item.get("pnl", 0) or 0) >= 0]
         print(f"  → 非负盈利候选（pnl>=0）: {len(valid)} 人")
 
@@ -743,103 +754,100 @@ def run_collect(
             wallet = (item.get("proxyWallet", "") or "").lower()
             if not wallet:
                 continue
-            if wallet in all_candidates:
+            if wallet in candidates:
                 # 已存在，合并该周期数据
-                _merge_entry(all_candidates[wallet], item, period)
-                source_periods = all_candidates[wallet].setdefault("_source_periods", [])
+                _merge_entry(candidates[wallet], item, period)
+                source_periods = candidates[wallet].setdefault("_source_periods", [])
                 if period not in source_periods:
                     source_periods.append(period)
             else:
                 entry = _build_entry(item, period)
-                # 初始化其他周期为 0
+                # 其余周期 vol/pnl 置 0、ROI 置 None（旧口径 ROI 不再获取）
                 for p in ["day", "week", "month", "all"]:
                     if p != period:
                         entry[f"{p}_vol"] = 0.0
                         entry[f"{p}_pnl"] = 0.0
                         entry[f"{p}_roi"] = None
-                all_candidates[wallet] = entry
+                candidates[wallet] = entry
+    print(f"\n  → 去重后候选用户: {len(candidates)} 人")
 
-    print(f"\n  → 去重后候选用户: {len(all_candidates)} 人")
+    # ── 2. 并发获取 profile 主页指标 + 盈亏曲线，按「全部ROI(新)>=3%」筛选 ──
+    print(f"\n[2/4] 并发获取用户主页统计（全部ROI新）与盈亏曲线...")
+    from webapp.services.user_pnl_curves import update_user_pnl_curves
 
-    # ── 2. 补全各周期数据 ──
-    print(f"\n[2/3] 补全各周期数据...")
-    for i, (wallet, entry) in enumerate(all_candidates.items()):
-        uname = entry.get("user_name", wallet[:10])
-        # 检查哪些周期缺失（vol=0 表示缺失）
-        missing_periods = [p for p in enabled_period_names
-                           if entry.get(f"{p}_vol", 0) == 0]
-        if missing_periods:
-            print(f"  [{i+1}/{len(all_candidates)}] {uname}: 补全 {missing_periods}...", end=" ")
-            for period in missing_periods:
-                data = _fetch_user_by_wallet(period, wallet)
-                if data:
-                    _merge_entry(entry, data, period)
-                    print(f"{period}OK ", end=" ")
-                else:
-                    print(f"{period}无数据 ", end=" ")
-            print()
-        else:
-            print(f"  [{i+1}/{len(all_candidates)}] {uname}: 数据完整")
+    qualifying: Dict[str, Dict] = {}
+    if candidates:
+        done = 0
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            futures = {
+                pool.submit(
+                    update_user_pnl_curves, db, wallet, entry.get("user_name") or ""
+                ): (wallet, entry)
+                for wallet, entry in candidates.items()
+            }
+            for future in as_completed(futures):
+                wallet, entry = futures[future]
+                done += 1
+                try:
+                    result = future.result()
+                except Exception as exc:
+                    print(f"  [{done}/{len(candidates)}] 获取失败 {wallet}: {exc}")
+                    continue
+                if not result.get("ok"):
+                    print(
+                        f"  [{done}/{len(candidates)}] 跳过 {wallet} "
+                        f"(all_roi={result.get('all_roi')}，<{MIN_ROI * 100:.0f}% 或无数据)"
+                    )
+                    continue
+                profile = result.get("profile") or {}
+                entry["profile_position_value"] = float(profile.get("position_value") or 0)
+                entry["profile_total_pnl"] = float(profile.get("total_pnl") or 0)
+                entry["profile_total_volume"] = float(profile.get("total_volume") or 0)
+                entry["profile_max_win"] = float(profile.get("max_win") or 0)
+                entry["profile_total_predictions"] = int(float(profile.get("total_predictions") or 0))
+                entry["profile_views"] = int(float(profile.get("profile_views") or 0))
+                if profile.get("avatar_url"):
+                    entry["profile_image"] = profile["avatar_url"]
+                if profile.get("user_name"):
+                    entry["user_name"] = profile["user_name"]
+                # 周期 ROI 不再获取：显式置 None
+                for p in ("day", "week", "month", "all"):
+                    entry[f"{p}_roi"] = None
+                # 盈亏曲线最后一点作为总盈利；标记已更新避免评分阶段重复拉取
+                entry["total_profit"] = float(result.get("latest_pnl") or 0)
+                entry["all_pnl"] = entry["total_profit"]
+                entry["_pnl_curve_updated"] = True
+                qualifying[wallet] = entry
+                print(
+                    f"  [{done}/{len(candidates)}] 通过 wallet={wallet} "
+                    f"all_roi={result.get('all_roi'):.4f}"
+                )
+    final_users = list(qualifying.values())
+    print(f"  → 全部ROI(新)>={MIN_ROI * 100:.0f}% 的最终候选: {len(final_users)} 人")
 
-    # ── 3. 同步本地 Activity，并使用本地 ROI 做最终筛选 ──
-    if all_candidates:
-        if db is None:
-            from src.utils.database import Database
-
-            db = Database()
-        from webapp.jobs.leaderboard_user_history_sync import sync_leaderboard_user_histories
-
-        print("\n[3/4] 10 线程同步候选账号 Activity，并计算本地现金流 ROI...")
-        sync_result = sync_leaderboard_user_histories(
-            db=db,
-            wallets=list(all_candidates),
-        )
-        if sync_result.get("status") == "paused":
-            raise RuntimeError(sync_result.get("msg") or "Activity 历史同步已暂停")
-
-        failed_sync_wallets = {
-            str(item.get("wallet") or "").strip().lower()
-            for item in (sync_result.get("errors") or [])
-        }
-        locally_filtered: Dict[str, Dict] = {}
-        for wallet, entry in all_candidates.items():
-            if wallet in failed_sync_wallets:
-                continue
-            snapshot = db.get_leaderboard_user_roi_snapshot(wallet, today)
-            qualifying_periods = []
-            for period in entry.get("_source_periods", []):
-                if (
-                    snapshot
-                    and snapshot.get(f"{period}_complete")
-                    and snapshot.get(f"{period}_calculable")
-                    and snapshot.get(f"{period}_roi") is not None
-                    and float(snapshot[f"{period}_roi"]) >= MIN_ROI
-                ):
-                    qualifying_periods.append(period)
-            if not qualifying_periods:
-                continue
-            entry["_source_periods"] = qualifying_periods
-            for period in ("day", "week", "month", "all"):
-                entry[f"{period}_roi"] = snapshot.get(f"{period}_roi")
-                entry[f"{period}_roi_complete"] = bool(snapshot.get(f"{period}_complete"))
-                entry[f"{period}_roi_calculable"] = bool(snapshot.get(f"{period}_calculable"))
-            entry["roi_data_source"] = snapshot.get("roi_data_source")
-            entry["roi_as_of"] = snapshot.get("as_of_timestamp")
-            locally_filtered[wallet] = entry
-        all_candidates = locally_filtered
-        print(
-            f"  → 本地完整且可计算 ROI>={MIN_ROI*100:.0f}% 的最终候选: "
-            f"{len(all_candidates)} 人"
-        )
-
-    # ── 4. 标记数据日期 ──
-    existing_wallets = db.get_leaderboard_tracker_wallets() if db else set()
-    latest_insert_wallets = db.get_leaderboard_tracker_latest_insert_wallets() if db else set()
-    final_users = list(all_candidates.values())
+    # ── 3. 标记数据日期、拉取补充指标 ──
+    print(f"\n[3/4] 拉取用户统计、持仓、活动数据...")
+    existing_wallets = db.get_leaderboard_tracker_wallets() if final_users else set()
+    latest_insert_wallets = db.get_leaderboard_tracker_latest_insert_wallets() if final_users else set()
     for entry in final_users:
+        wallet = entry["proxy_wallet"]
         entry["data_date"] = today
-        wallet = (entry.get("proxy_wallet") or "").lower()
-        entry["proxy_wallet"] = wallet
+        # user-stats：补充加入时间、最高盈利（浏览量以 profile 为准，缺失时回填）
+        stats = _fetch_user_stats(wallet)
+        entry["total_predictions"] = stats["trades"] or entry.get("profile_total_predictions", 0)
+        entry["max_profit"] = stats["largest_win"]
+        if not entry.get("profile_views"):
+            entry["profile_views"] = stats["profile_views"]
+        entry["join_time"] = stats["join_time"]
+        # 持仓统计（positions 接口，API 原生过滤，limit=50）
+        position_stats = _fetch_position_stats(wallet)
+        entry["active_positions"] = position_stats["active_positions"]
+        entry["position_value"] = position_stats["position_value"]
+        # 活动数据（最近 100 笔 BUY 交易，用于最大单笔/核心中位金额）
+        activities = _fetch_activity_data(wallet)
+        entry["max_trade_amount"] = _compute_max_trade_amount(activities)
+        entry["core_median_amount"] = _compute_core_median_amount(activities)
+        # 标签：来源=各入选周期；保留「最新插入」逻辑
         source_periods = entry.pop("_source_periods", [])
         period_ranks = entry.pop("_period_ranks", {})
         keep_latest_insert_tag = wallet not in existing_wallets or wallet in latest_insert_wallets
@@ -848,65 +856,29 @@ def run_collect(
             keep_latest_insert_tag,
             period_ranks,
         )
-
-    # ── 5. 拉取持仓统计 & 个人资料 & 写入数据库 ──
-    print(f"\n[4/4] 拉取用户统计、持仓、活动数据 & 写入数据库...")
-    for entry in final_users:
-        wallet = entry["proxy_wallet"]
-        # traded + public-profile：拉取总预测数、加入时间和浏览量
-        stats = _fetch_user_stats(wallet)
-        entry["total_predictions"] = stats["trades"]
-        entry["max_profit"] = stats["largest_win"]
-        entry["profile_views"] = stats["profile_views"]
-        entry["join_time"] = stats["join_time"]
-        # 持仓统计（positions 接口，API 原生过滤，limit=50）
-        position_stats = _fetch_position_stats(wallet)
-        entry["active_positions"] = position_stats["active_positions"]
-        entry["position_value"] = position_stats["position_value"]
-        entry = apply_local_activity_and_pnl_metrics(db, entry)
-        # 活动数据（最近 100 笔 BUY 交易）
-        activities = _fetch_activity_data(wallet)
-        entry["max_trade_amount"] = _compute_max_trade_amount(activities)
-        entry["core_median_amount"] = _compute_core_median_amount(activities)
-        def display_roi(period: str) -> str:
-            value = entry.get(f"{period}_roi")
-            return "--" if value is None else f"{float(value) * 100:.2f}%"
-
-        print(f"  {entry['user_name'] or wallet[:10]}: "
-              f"预测数={entry['total_predictions']} 持仓={entry['active_positions']} "
-              f"持仓价值={entry['position_value']:.2f} "
-              f"最高盈利={entry['max_profit']:.2f} 总盈利={entry['total_profit']:.2f} "
-              f"最大单笔={entry['max_trade_amount']:.2f} 核心中位={entry['core_median_amount']:.2f} "
-              f"日ROI={display_roi('day')} 周ROI={display_roi('week')} "
-              f"月ROI={display_roi('month')} 全部ROI={display_roi('all')} "
-              f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}")
-
-    # 写入数据库
-    latest_insert_alert_candidates = [
-        entry for entry in final_users if _is_latest_insert_alert_candidate(entry)
-    ]
-    latest_insert_alert_email_sent = False
-    if latest_insert_alert_candidates:
-        print(
-            "\n  → 最新插入账号提醒候选: "
-            f"{len(latest_insert_alert_candidates)} 人，准备发送邮件..."
+        all_roi_new = (
+            entry["profile_total_pnl"] / entry["profile_total_volume"]
+            if entry.get("profile_total_volume") else None
         )
-        try:
-            latest_insert_alert_email_sent = _send_latest_insert_alert_email(
-                latest_insert_alert_candidates
-            )
-            print("  → 最新插入账号提醒邮件: " + ("已发送" if latest_insert_alert_email_sent else "未发送"))
-        except Exception as e:
-            print(f"  [WARN] 最新插入账号提醒邮件发送失败: {e}")
+        print(
+            f"  {entry['user_name'] or wallet[:10]}: "
+            f"来源={'/'.join(source_periods) or '-'} 预测数={entry['total_predictions']} "
+            f"持仓={entry['active_positions']} 持仓价值={entry['position_value']:.2f} "
+            f"总盈亏={entry['profile_total_pnl']:.2f} 交易量={entry['profile_total_volume']:.2f} "
+            f"全部ROI(新)={'--' if all_roi_new is None else f'{all_roi_new * 100:.2f}%'} "
+            f"总盈利={entry['total_profit']:.2f} "
+            f"加入时间={stats['join_time'][:10] if stats['join_time'] else '-'}"
+        )
 
+    # ── 4. 写入数据库 ──
     inserted = 0
     updated = 0
     pnl_score_result = {"pnl_updated": 0, "score_updated": 0, "failed": 0}
-    if db:
+    if final_users:
         write_result = db.upsert_leaderboard_trackers(final_users)
         inserted = write_result.get("inserted", 0)
         updated = write_result.get("updated", 0)
-        print(f"\n  ✅ 数据库写入完成，新增 {inserted} 条，更新 {updated} 条")
+        print(f"\n[4/4] ✅ 数据库写入完成，新增 {inserted} 条，更新 {updated} 条")
         print("  → 更新本地盈亏曲线并计算评分...")
         pnl_score_result = _refresh_pnl_and_score_entries(db, final_users)
         print(
@@ -924,12 +896,13 @@ def run_collect(
         "score_updated": pnl_score_result.get("score_updated", 0),
         "pnl_score_failed": pnl_score_result.get("failed", 0),
         "data_date": today,
-        "latest_insert_alert_candidates": len(latest_insert_alert_candidates),
-        "latest_insert_alert_email_sent": latest_insert_alert_email_sent,
+        "latest_insert_alert_candidates": 0,
+        "latest_insert_alert_email_sent": False,
         "success": True,
     }
     print(f"\n=== 采集完成: {result} ===")
     return result
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Polymarket 跟单账号追踪数据采集")

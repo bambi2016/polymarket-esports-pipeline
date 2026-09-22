@@ -376,6 +376,25 @@
     .refresh-btn:disabled .refresh-spinner { display: inline-block; }
     .refresh-btn:disabled .refresh-text { display: none; }
     .roi-header { font-size: 0.75rem; white-space: nowrap; }
+    /* 盈亏曲线（样式与关注账号页一致）：每行下方展示 */
+    .tracker-curve-switch { margin-right: 0.25rem; }
+    .tracker-curve-switch-label { font-size: 0.8rem; color: #475569; user-select: none; cursor: pointer; }
+    .tracker-curve-row td {
+        padding: 0 0.9rem 0.55rem !important;
+        border-top: none !important;
+    }
+    .tracker-curve-row .pnl-row-curve { padding: 0; }
+    .tracker-curve-row .pnl-curve-svg {
+        display: block; width: 100%; height: 85px;
+        background: linear-gradient(180deg, #fbfdff, #fff);
+        border: 1px solid #eef2f7; border-radius: 8px;
+    }
+    .tracker-curve-row .pnl-curve-empty {
+        display: flex; align-items: center; justify-content: center;
+        width: 100%; height: 85px; color: #cbd5e1; font-size: 0.78rem;
+        background: linear-gradient(180deg, #fbfdff, #fff);
+        border: 1px dashed #e2e8f0; border-radius: 8px;
+    }
     @media (max-width: 1200px) {
         .tracker-top {
             grid-template-columns: 1fr;
@@ -402,6 +421,10 @@
             <span class="tracker-updated" id="dataDate">数据更新时间：2026-08-16 21:51:42</span>
         </div>
         <div class="tracker-actions">
+            <div class="form-check form-switch tracker-curve-switch d-inline-flex align-items-center gap-2 mb-0" title="每行下方展示该用户的盈亏曲线（配置保存在数据库）">
+                <input class="form-check-input" type="checkbox" id="trackerCurveSwitch" checked onchange="toggleTrackerCurve(this)">
+                <label class="form-check-label tracker-curve-switch-label" for="trackerCurveSwitch">盈亏曲线</label>
+            </div>
             <button class="btn btn-sm btn-primary tracker-main-action" type="button" onclick="loadEvents()">查询</button>
             <button class="btn btn-sm btn-secondary tracker-main-action" type="button" onclick="resetFilters()">重置</button>
             <select class="form-select form-select-sm date-select" id="dateFilter" onchange="loadEvents()">
@@ -450,6 +473,7 @@
                 <col class="col-date">
                 <col class="col-money">
                 <col class="col-money">
+                <col class="col-date">
             </colgroup>
             <thead>
                 <tr class="filter-row">
@@ -819,6 +843,9 @@
                     <th class="sortable" onclick="sortBy('core_median_amount')">
                         核心中位金额 <i class="bi bi-arrow-down-up" id="sortIcon-core_median_amount"></i>
                     </th>
+                    <th class="sortable" onclick="sortBy('created_at')">
+                        更新时间 <i class="bi bi-arrow-down-up" id="sortIcon-created_at"></i>
+                    </th>
                 </tr>
             </thead>
             <tbody id="tableBody">
@@ -905,23 +932,83 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="/static/js/positions_drawer.js?v=20260921b"></script>
+<script src="/static/js/positions_drawer.js?v=20260922a"></script>
 <script src="/static/js/account_score.js"></script>
 <script>
 // ── 状态 ──
-let currentSort = { by: 'day_roi', dir: 'desc' };
+let currentSort = { by: 'profile_all_roi', dir: 'desc' };
 let currentTrackerItems = [];
 let currentTrackerDataDate = '';
 let namePrivacyEnabled = false;
 let selectedTrackerWallet = '';
 let recentTradesRoiN = 30;
 let recentTradesRoiHeaderEditing = false;
+let trackerShowCurve = true;
 const roiHeaderLabels = {
     dayRoiHeaderText: ['日ROI', 'r**'],
     weekRoiHeaderText: ['周ROI', 'z**'],
     monthRoiHeaderText: ['月ROI', 'y**'],
     allRoiHeaderText: ['全部ROI', 'q**'],
 };
+
+// ===== 盈亏曲线（样式与关注账号页一致）：每行下方展示 =====
+// 配置保存在数据库（app_settings），默认开启
+// 固定 6 个月时间窗口（今天往前约 6 个月），曲线右对齐到「今天」
+function sixMonthWindow() {
+    const tEnd = Math.floor(Date.now() / 1000);
+    const tStart = tEnd - 6 * 30.44 * 86400;
+    return [tStart, tEnd];
+}
+
+// 行内曲线：X 轴固定 6 个月窗口、右对齐；数据不足 6 个月只占对应宽度
+function curveSvg(points) {
+    if (!points || points.length < 2) {
+        return '<div class="pnl-curve-empty">暂无曲线数据</div>';
+    }
+    const W = 960, H = 85, pad = 6;
+    const [tStart, tEnd] = sixMonthWindow();
+    const span = tEnd - tStart;
+    const visible = points.filter(function (p) { return p.t >= tStart; });
+    if (!visible.length) {
+        return '<div class="pnl-curve-empty">数据早于 6 个月窗口</div>';
+    }
+    let vMin = Infinity, vMax = -Infinity;
+    points.forEach(function (p) { if (p.p < vMin) vMin = p.p; if (p.p > vMax) vMax = p.p; });
+    if (vMax - vMin < 1e-9) { vMin -= 1; vMax += 1; }
+    const px = function (t) { return pad + (Math.max(tStart, t) - tStart) / span * (W - pad * 2); };
+    const py = function (v) { return H - pad - (v - vMin) / (vMax - vMin) * (H - pad * 2); };
+    const line = visible.map(function (p, i) { return (i === 0 ? 'M' : 'L') + px(p.t).toFixed(1) + ',' + py(p.p).toFixed(1); }).join('');
+    const first = visible[0], last = visible[visible.length - 1];
+    const area = line + 'L' + px(last.t).toFixed(1) + ',' + (H - pad) + 'L' + px(first.t).toFixed(1) + ',' + (H - pad) + 'Z';
+    const color = vMax >= 0 && vMin < 0 ? '#64748b' : (vMax >= 0 ? '#10b981' : '#ef4444');
+    return '<svg class="pnl-curve-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">' +
+        '<path d="' + area + '" fill="' + color + '" fill-opacity="0.12"/>' +
+        '<path d="' + line + '" fill="none" stroke="' + color + '" stroke-width="2"/>' +
+        '<circle cx="' + px(last.t).toFixed(1) + '" cy="' + py(last.p).toFixed(1) + '" r="4" fill="' + color + '"/>' +
+        '</svg>';
+}
+
+// 读取数据库中的开关配置（默认开启）
+async function loadTrackerCurveSetting() {
+    try {
+        const resp = await fetch('/api/leaderboard-tracker/curve-setting');
+        const res = await resp.json();
+        if (res.code === 0) {
+            trackerShowCurve = !!res.data.show_curve;
+            const sw = document.getElementById('trackerCurveSwitch');
+            if (sw) sw.checked = trackerShowCurve;
+        }
+    } catch (e) { console.error(e); }
+}
+
+// 切换开关：保存到数据库 + 重新渲染
+async function toggleTrackerCurve(cb) {
+    trackerShowCurve = !!cb.checked;
+    try {
+        await fetch('/api/leaderboard-tracker/curve-setting?show_curve=' + trackerShowCurve, { method: 'POST' });
+    } catch (e) { console.error(e); }
+    renderTrackerRows(currentTrackerItems);
+}
 
 // ── 工具函数 ──
 function fmtAddr(addr) {
@@ -1535,7 +1622,7 @@ async function loadEvents() {
         currentTrackerItems = [];
         document.getElementById('queryResultCount').textContent = '查询结果：0';
         document.getElementById('tableBody').innerHTML =
-            '<tr><td colspan="19" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
+            '<tr><td colspan="22" class="text-center text-danger py-4">加载失败: ' + safeText(e.message) + '</td></tr>';
         updateTrackerDeleteSelection();
     }
 }
@@ -1543,7 +1630,7 @@ async function loadEvents() {
 function renderTrackerRows(items) {
     const tbody = document.getElementById('tableBody');
     if (!items || items.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="19" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="22" class="text-center text-muted py-4">暂无数据，请点击右上角"获取今日最新数据"采集</td></tr>';
         updateTrackerDeleteSelection();
         return;
     }
@@ -1608,7 +1695,9 @@ function renderTrackerRows(items) {
             <td style="font-size:0.85rem; white-space:nowrap;">${fmtJoinTime(item.join_time)}</td>
             <td>${fmtMoney(item.max_trade_amount)}</td>
             <td>${fmtMoney(item.core_median_amount)}</td>
-        </tr>`;
+            <td style="font-size:0.85rem; white-space:nowrap;">${fmtUpdatedAt(item.created_at)}</td>
+        </tr>
+        ${trackerShowCurve ? `<tr class="tracker-curve-row" data-wallet="${safeWallet}"><td colspan="22"><div class="pnl-row-curve">${curveSvg(item.spark_points)}</div></td></tr>` : ''}`;
     });
     tbody.innerHTML = html;
     updateTrackerDeleteSelection();
@@ -1984,6 +2073,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateSortIcons();
     loadDates();
     loadEvents();
+    loadTrackerCurveSetting();
     // 回车触发查询
     document.getElementById('accountSearch').addEventListener('keydown', e => {
         if (e.key === 'Enter') queryAccount();

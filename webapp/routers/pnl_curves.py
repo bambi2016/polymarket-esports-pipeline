@@ -147,6 +147,37 @@ def pnl_curves_refresh(
     }
 
 
+@router.post("/api/pnl-curves/sync-leaderboard")
+def pnl_curves_sync_leaderboard(
+    max_offset: int = Query(default=1000, ge=0, le=10000, description="月榜拉取 offset 上限"),
+    day_offset: int = Query(default=500, ge=0, le=10000, description="日榜拉取 offset 上限"),
+    week_offset: int = Query(default=500, ge=0, le=10000, description="周榜拉取 offset 上限"),
+):
+    """手动触发排行榜用户盈亏曲线同步：依次拉取月榜/日榜/周榜并更新盈亏曲线。
+
+    与定时任务共用 sync_leaderboard_pnl；三榜用户并集去重，边拉边更新。
+    执行期间会占用本服务一个后台线程（不阻塞事件循环）。
+    """
+    try:
+        from webapp.jobs.leaderboard_pnl_sync import sync_leaderboard_pnl
+
+        result = sync_leaderboard_pnl(
+            max_offset=max_offset,
+            day_offset=day_offset,
+            week_offset=week_offset,
+        )
+        return {"code": 0, "data": result}
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "code": 1,
+                "msg": f"同步失败: {e}",
+                "data": {"status": "error", "message": str(e)},
+            },
+        )
+
+
 @router.get("/api/pnl-curves/refresh-status")
 def pnl_curves_refresh_status():
     return {

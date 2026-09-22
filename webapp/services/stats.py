@@ -91,6 +91,7 @@ class StatsService:
                 "position_value", "max_trade_amount", "core_median_amount",
                 "profile_position_value", "profile_total_pnl", "profile_total_volume",
                 "profile_max_win", "profile_total_predictions",
+                "created_at",
                 "account_score"}
             if sort_by not in allowed_sort:
                 sort_by = "day_roi"
@@ -195,6 +196,8 @@ class StatsService:
                     ON rs.proxy_wallet = lt.proxy_wallet AND rs.data_date = lt.data_date
                 LEFT JOIN account_scores acs
                     ON acs.proxy_wallet = lt.proxy_wallet
+                LEFT JOIN user_pnl_cache upc
+                    ON upc.proxy_wallet = lt.proxy_wallet
             """
             count_row = conn.execute(
                 f"SELECT COUNT(*) AS cnt {from_sql} WHERE {where_sql}",
@@ -253,7 +256,8 @@ class StatsService:
                         acs.expert_score AS account_score,
                         acs.hidden_master_score AS hidden_master_score,
                         acs.confidence AS score_confidence,
-                        acs.generated_at AS score_generated_at
+                        acs.generated_at AS score_generated_at,
+                        upc.points_json AS points_json
                     {from_sql}
                     WHERE {where_sql}
                     ORDER BY {order_sql}
@@ -261,12 +265,17 @@ class StatsService:
                 tuple(params) + (limit, offset),
             ).fetchall()
             items = [dict(r) for r in item_rows]
+            from src.utils.database import Database
             for item in items:
                 for period in ("day", "week", "month", "all"):
                     item[f"{period}_roi"] = item.pop(f"snapshot_{period}_roi", None)
                     item[f"{period}_roi_complete"] = bool(item.pop(f"{period}_complete", 0))
                     item[f"{period}_roi_calculable"] = bool(item.pop(f"{period}_calculable", 0))
                 item["roi_history_complete"] = bool(item.get("all_roi_complete"))
+                # 盈亏曲线（与关注账号页一致：user_pnl_cache 缓存，降采样后前端行内渲染）
+                item["spark_points"] = Database._downsample_points_json(
+                    item.pop("points_json", None), max_points=80
+                )
             wallets = [str(item.get("proxy_wallet") or "").lower() for item in items if item.get("proxy_wallet")]
             followed_wallets = set()
             if wallets:
