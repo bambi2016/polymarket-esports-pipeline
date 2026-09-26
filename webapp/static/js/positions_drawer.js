@@ -315,8 +315,10 @@ function setPositionsTabUi(tab) {
     document.getElementById('positionsSubpageLoading').classList.toggle('d-none', !(closed || activity));
     document.getElementById('positionsSubpageError').classList.toggle('d-none', !(closed || activity));
     document.getElementById('positionsSubpageEmpty').classList.toggle('d-none', !closed);
-    document.getElementById('positionsSubpageTableWrap').classList.toggle('d-none', !closed);
-    document.getElementById('positionsActivityList').classList.toggle('d-none', !activity);
+    // 结束持仓/交易仓位汇总 都渲染到 positionsActivityList（卡片式列表）；
+    // positionsSubpageTableWrap 是通用表格容器，当前子页面不再使用，保持隐藏。
+    document.getElementById('positionsSubpageTableWrap').classList.toggle('d-none', true);
+    document.getElementById('positionsActivityList').classList.toggle('d-none', !(closed || activity));
     document.getElementById('positionsActivityPagination').classList.toggle('d-none', !activity);
     document.getElementById('positionsRawActivityLoading').classList.toggle('d-none', !rawActivity);
     document.getElementById('positionsRawActivityError').classList.toggle('d-none', !rawActivity);
@@ -1641,6 +1643,8 @@ async function loadPositionsSubpage(tab, pageDelta = 0) {
         pagination.classList.remove('d-none');
         if (prevBtn) prevBtn.disabled = true;
         if (nextBtn) nextBtn.disabled = true;
+    } else if (tab === 'closed') {
+        activityList.classList.remove('d-none');
     }
     try {
         const endpoint = tab === 'closed' ? '/api/followed-accounts/closed-positions' : '/api/followed-accounts/activity';
@@ -1661,6 +1665,9 @@ async function loadPositionsSubpage(tab, pageDelta = 0) {
         renderPositionsSubpageRows(items, tab);
         if (tab === 'activity') {
             updatePositionsActivityPagination(items.length, result.total);
+        } else if (tab === 'closed') {
+            // 结束持仓卡片已渲染进 positionsActivityList，仅无数据时显示空态
+            if (!items.length) empty.classList.remove('d-none');
         } else if (items.length) {
             table.classList.remove('d-none');
         } else {
