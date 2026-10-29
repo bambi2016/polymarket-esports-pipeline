@@ -73,10 +73,13 @@ class StatsService:
         conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         try:
-            # 确定日期
+            # 确定日期：跟单账号追踪列表只展示「排行榜来源」的行（标签含日/周/月/全部排行），
+            # 因此默认日期也要选「有排行标签数据」的最新日期，避免落在只有关注账号/手动查询写入的日期上。
             if not data_date:
                 row = conn.execute(
-                    "SELECT data_date FROM leaderboard_trackers ORDER BY data_date DESC LIMIT 1"
+                    "SELECT data_date FROM leaderboard_trackers "
+                    "WHERE tracker_tags LIKE '%排行%' "
+                    "ORDER BY data_date DESC LIMIT 1"
                 ).fetchone()
                 data_date = row["data_date"] if row else ""
 
@@ -102,6 +105,12 @@ class StatsService:
 
             conditions = ["lt.data_date = ?"]
             params: list = [data_date]
+
+            # 未显式按标签筛选时，只展示排行榜来源的行（日/周/月/全部排行）。
+            # 关注账号刷新、手动查询写入的「关注账号/手动查询」或空标签行不进入该列表，
+            # 避免 18:00 关注账号刷新任务把跟单账号追踪列表污染成关注账号列表。
+            if not tracker_tag:
+                conditions.append("lt.tracker_tags LIKE '%排行%'")
 
             if user_name:
                 conditions.append("lt.user_name LIKE ?")
@@ -300,8 +309,10 @@ class StatsService:
             conn.close()
 
     def get_leaderboard_tracker_dates(self) -> List[str]:
-        """获取所有有数据的采集日期"""
+        """获取所有有数据的采集日期（仅含排行榜来源标签的日期，与列表口径一致）"""
         rows = self._query(
-            "SELECT DISTINCT data_date FROM leaderboard_trackers ORDER BY data_date DESC"
+            "SELECT DISTINCT data_date FROM leaderboard_trackers "
+            "WHERE tracker_tags LIKE '%排行%' "
+            "ORDER BY data_date DESC"
         )
         return [r["data_date"] for r in rows]

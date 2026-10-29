@@ -162,7 +162,12 @@ class ScheduledTaskManager:
         if result.get("status") == "busy":
             return result
         output = {**result}
-        output["status"] = "ok" if result.get("success") else "error"
+        if int(result.get("total_candidates", 0)) == 0:
+            # 采集到 0 个候选 = 数据源异常（API 不可达/限流/全被过滤），
+            # 标记 warning 而非 success，便于在任务列表第一时间发现，避免静默失败。
+            output["status"] = "warning"
+        else:
+            output["status"] = "ok" if result.get("success") else "error"
         return output
 
     @staticmethod

@@ -779,11 +779,37 @@ def run_leaderboard_tracker_refresh_once(
         _refresh_lock.release()
 
 
+def _leaderboard_api_reachable(timeout: float = 10.0) -> bool:
+    """探测 Polymarket 排行榜 API 是否可达。
+
+    每日刷新是「先删后写」：若 API 不可达（网络/VPN/限流）仍先删除当天数据，
+    会把列表清空，随后 18:00 关注账号刷新写入的关注账号就会占满列表。
+    因此在删除前先做一次轻量探测，探测失败则跳过本次刷新并保留已有数据。
+    """
+    from src.utils.external_apis import LEADERBOARD_API
+
+    try:
+        resp = requests.get(
+            LEADERBOARD_API,
+            params={
+                "timePeriod": "day",
+                "orderBy": "VOL",
+                "limit": 1,
+                "offset": 0,
+                "category": "overall",
+            },
+            timeout=timeout,
+        )
+        return resp.status_code == 200
+    except Exception:
+        return False
+
+
 def run_leaderboard_tracker_daily_refresh() -> Dict[str, Any]:
     """每天 08:00 北京时间执行的每日跟单追踪数据采集（先删后写）。
 
-    简化后只采集「全部排名」前 top_n_all（日/周/月排名与旧口径 ROI 已停用）。
-    采集流程：先删除当天已有数据，再重新拉取排行榜写入，确保幂等性。
+    流程：先探测排行榜 API 可达性 → 可达才删除当天数据并重新拉取排行榜写入（幂等）；
+    不可达则保留当天已有数据并返回 warning，避免列表被清空后只剩关注账号。
     """
     from scripts.collect_leaderboard import beijing_today, run_collect
     from src.utils.database import Database
@@ -797,7 +823,19 @@ def run_leaderboard_tracker_daily_refresh() -> Dict[str, Any]:
     try:
         db = Database()
         today = beijing_today()
-        # 先删除当天数据，再写入新数据（delete-then-insert 确保幂等）
+        # 1. 先探测 API：不可达时不删除当天数据，直接返回 warning（任务列表可见）
+        if not _leaderboard_api_reachable():
+            print(f"  [WARN] {today} Polymarket 排行榜 API 不可达，跳过删除与采集，保留已有数据")
+            return {
+                "status": "warning",
+                "success": False,
+                "msg": "Polymarket 排行榜 API 不可达，已跳过采集，保留已有数据",
+                "total_candidates": 0,
+                "inserted": 0,
+                "updated": 0,
+                "data_date": today,
+            }
+        # 2. 先删除当天数据，再写入新数据（delete-then-insert 确保幂等）
         db.delete_leaderboard_trackers_by_date(today)
         print(f"  → 已删除 {today} 的旧数据，准备重新采集")
         return run_collect(
@@ -1824,6 +1862,30 @@ def followed_accounts_positions_meta(payload: Dict[str, Any] = Body(...)):
         return JSONResponse(status_code=500, content={"code": 1, "msg": str(e)})
 
 
+def _preserve_or_mark_tracker_tags(db, wallet: str, entry: Dict[str, Any], marker: str = "关注账号") -> Dict[str, Any]:
+    """非排行榜采集路径写库前的标签保护。
+
+    跟单账号追踪列表只展示带「排行」标签的行（stats.get_leaderboard_trackers 已按
+    tracker_tags LIKE '%排行%' 过滤）。关注账号刷新 / 手动查询走 collect_single_account，
+    采集结果不带 tracker_tags，直接写库会：
+      1) 新增无标签行（关注账号占满列表）；
+      2) ON CONFLICT 更新时把当天已有的排行榜行标签覆盖为空。
+    这里在写库前处理：
+      - 若当天已存在带排行标签的行（该账号同时是排行榜入选账号）→ 保留原标签；
+      - 否则给无标签的新行打上来源标记（关注账号 / 手动查询），使其不进入排行榜列表。
+    """
+    from scripts.collect_leaderboard import beijing_today
+
+    today = beijing_today()
+    existing = db.get_leaderboard_tracker(wallet, today)
+    existing_tags = str((existing or {}).get("tracker_tags") or "").strip()
+    if existing_tags:
+        entry["tracker_tags"] = existing_tags
+    elif not str(entry.get("tracker_tags") or "").strip():
+        entry["tracker_tags"] = marker
+    return entry
+
+
 def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
     """刷新单个关注账号，供接口与批量定时任务共用。"""
     lock_acquired = False
@@ -1882,6 +1944,9 @@ def refresh_followed_account_once(wallet: str) -> Dict[str, Any]:
         if (not entry.get("position_value")) and wallet:
             entry["position_value"] = _fetch_position_value(wallet)
 
+        # 保留当天已有排行榜标签（若该账号同时入选排行榜），否则标记为关注账号来源，
+        # 避免 18:00 关注账号刷新把跟单账号追踪列表污染成关注账号列表。
+        _preserve_or_mark_tracker_tags(db, wallet, entry, marker="关注账号")
         write_result = db.upsert_leaderboard_trackers([entry])
         if write_result.get("total", 0) <= 0:
             return {"code": 1, "http_status": 500, "msg": "保存刷新数据失败"}
@@ -1972,7 +2037,8 @@ def leaderboard_tracker_query_account(
         entry = apply_roi_snapshot_to_metrics(entry, roi_sync.get("roi"))
         entry = apply_local_activity_and_pnl_metrics(db, entry)
 
-        # 3. 写入数据库
+        # 3. 写入数据库（保留当天已有排行标签，否则标记为手动查询来源）
+        _preserve_or_mark_tracker_tags(db, wallet, entry, marker="手动查询")
         db.insert_leaderboard_trackers([entry])
         _update_local_pnl_and_score(db, wallet, entry)
 
