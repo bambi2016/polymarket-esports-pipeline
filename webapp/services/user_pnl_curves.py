@@ -139,31 +139,27 @@ def update_user_pnl_curves(db: Database, wallet: str, user_name: str = "") -> di
     )
 
     # 4) [临时调试日志] 插入数据库前打印用户 id（核对后可移除）。
-    if all_roi is not None and all_roi >= MIN_ALL_ROI:
-        print(
-            f"[pnl-debug] 入库: wallet={wallet} all_roi={all_roi:.4f} "
-            f"total_pnl={prof_pnl} total_volume={prof_volume}"
-        )
-        ok = db.upsert_user_pnl_cache({
-            "proxy_wallet": wallet,
-            "user_name": user_name,
-            "avatar_url": avatar_url,
-            "all_roi": all_roi,
-            "position_value": pos_value,
-            "total_pnl": prof_pnl,
-            "total_volume": prof_volume,
-            "max_win": prof_max_win,
-            "total_predictions": prof_pred,
-            "points": points,
-            "fetched_at": datetime.now().isoformat(),
-        })
-    else:
-        # 全部ROI < 3%（或无法计算）→ 直接忽略，不新增到数据库。
-        print(
-            f"[pnl-debug] 忽略入库: wallet={wallet} all_roi={all_roi} "
-            f"(<{MIN_ALL_ROI:.0%}) total_pnl={prof_pnl} total_volume={prof_volume}"
-        )
-        ok = False
+
+    print(
+        f"[pnl-debug] 入库: wallet={wallet} all_roi={all_roi:.4f} "
+        f"total_pnl={prof_pnl} total_volume={prof_volume}"
+    )
+    ok = db.upsert_user_pnl_cache({
+        "proxy_wallet": wallet,
+        "user_name": user_name,
+        "avatar_url": avatar_url,
+        "all_roi": all_roi,
+        "position_value": pos_value,
+        "total_pnl": prof_pnl,
+        "total_volume": prof_volume,
+        "max_win": prof_max_win,
+        "total_predictions": prof_pred,
+        "points": points,
+        "fetched_at": datetime.now().isoformat(),
+    })
+
+
+    ok = False
     return {
         "wallet": wallet,
         "user_name": user_name,

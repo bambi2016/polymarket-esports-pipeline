@@ -77,25 +77,22 @@ class DataApi:
         self.opener = request.build_opener(*handlers)
 
     def get(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-        query = parse.urlencode(params, doseq=True)
-        url = f"{self.base_url}{path}?{query}"
-        req = request.Request(
-            url,
-            headers={"Accept": "application/json", "User-Agent": "polymarket-stats/1.0"},
-        )
+        # Data API v1 已下线（410）：统一交给 v2 兼容层，它会把旧路径/参数/offset
+        # 分页翻译成 /v2 的游标分页，并把响应还原成 v1 的 list + camelCase 字段。
+        from src.utils.polymarket_v2 import v1_json
+
         last_error: Exception | None = None
         for attempt in range(3):
             try:
-                with self.opener.open(req, timeout=self.timeout) as response:
-                    payload = json.loads(response.read().decode("utf-8"))
+                payload = v1_json(path, params, timeout=self.timeout, base_url=self.base_url)
                 if not isinstance(payload, list):
                     raise RuntimeError(f"Unexpected response from {path}: {payload!r}")
                 return payload
-            except (error.URLError, error.HTTPError, TimeoutError, json.JSONDecodeError) as exc:
+            except Exception as exc:  # noqa: BLE001
                 last_error = exc
                 if attempt < 2:
                     time.sleep(1.5 * (attempt + 1))
-        raise RequestFailed(f"Failed to request {url}: {last_error}")
+        raise RequestFailed(f"Failed to request {path}: {last_error}")
 
     def paged(
         self,

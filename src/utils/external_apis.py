@@ -30,21 +30,24 @@ TACHIO_BASE_URL = "https://api.tachiosports.com"
 PANDASCORE_BASE_URL = "https://api.pandascore.co"
 
 # 排行榜接口：跟单追踪账号来源。
-# 返回按周期排序的交易员排行榜，包含 pnl、vol、roi、用户名、钱包等。
+# 返回按周期排序的交易员排行榜，包含 pnl、vol、用户名、钱包等。
 # 用途：跟单追踪定时刷新、筛选候选账号。
-LEADERBOARD_API = f"{DATA_BASE_URL}/v1/leaderboard"
+# 注意：v1（/v1/leaderboard）已于 2026-10 整体下线（410），现走 v2；
+# v2 用游标分页，offset 参数会直接 400，兼容层在 src/utils/polymarket_v2.py。
+LEADERBOARD_API = f"{DATA_BASE_URL}/v2/leaderboard"
 # 用户累计盈亏接口：账号 PnL 曲线。
 # 返回指定钱包在某个 interval/fidelity 下的盈亏时间序列。
 # 用途：账号评分、盈亏曲线展示、持仓页图表缓存。
-USER_PNL_API = "https://user-pnl-api.polymarket.com/user-pnl"
+# 注意：旧的 user-pnl-api.polymarket.com 已整体退役（410），现走 data-api /v2/user-pnl。
+USER_PNL_API = f"{DATA_BASE_URL}/v2/user-pnl"
 # 用户统计接口：交易数、浏览数、加入时间等。
 # 返回 trades / views / joinDate / largestWin 等聚合统计。
 # 用途：账号评分、账号详情展示、候选账号画像。
-USER_STATS_API = f"{DATA_BASE_URL}/v1/user-stats"
+USER_STATS_API = f"{DATA_BASE_URL}/v2/user-stats"
 # 连通性测试接口：启动时探测 Polymarket 数据接口是否可用。
 # 用途：服务启动自检，确认 Data API 至少可正常访问一条已知钱包。
 POLYMARKET_CONNECTIVITY_TEST_URL = (
-    f"{USER_STATS_API}?{urlencode({'proxyAddress': '0x204f72f35326db932158cba6adff0b9a1da95e14'})}"
+    f"{USER_STATS_API}?{urlencode({'user': '0x204f72f35326db932158cba6adff0b9a1da95e14'})}"
 )
 
 # Gamma 事件/市场/标签/用户资料接口。
@@ -60,17 +63,17 @@ GAMMA_MARKETS_BY_SLUG_API = f"{GAMMA_BASE_URL}/markets/slug"
 GAMMA_TAGS_API = f"{GAMMA_BASE_URL}/tags"
 GAMMA_PUBLIC_PROFILE_API = f"{GAMMA_BASE_URL}/public-profile"
 
-# Data API 持仓/历史持仓/交易记录/成交记录接口。
-# - positions：当前持仓
-# - closed-positions：已结束/已平仓持仓
+# Data API 持仓/历史持仓/交易记录/成交记录接口（v1 已下线，统一走 v2）。
+# - positions：当前持仓（status=OPEN）
+# - closed-positions：已结束/已平仓持仓（v2 合并为 /v2/positions?status=CLOSED）
 # - activity：交易行为流水
-# - traded：成交/交易统计
-# - holders：市场 holder 列表
-DATA_POSITIONS_API = f"{DATA_BASE_URL}/positions"
-DATA_CLOSED_POSITIONS_API = f"{DATA_BASE_URL}/closed-positions"
-DATA_ACTIVITY_API = f"{DATA_BASE_URL}/activity"
-DATA_TRADED_API = f"{DATA_BASE_URL}/traded"
-DATA_HOLDERS_API = f"{DATA_BASE_URL}/holders"
+# - traded：成交记录（v2 映射到 /v2/trades）
+# - holders：市场 holder 列表（v2 用 condition 参数）
+DATA_POSITIONS_API = f"{DATA_BASE_URL}/v2/positions"
+DATA_CLOSED_POSITIONS_API = f"{DATA_BASE_URL}/v2/positions?status=CLOSED"
+DATA_ACTIVITY_API = f"{DATA_BASE_URL}/v2/activity"
+DATA_TRADED_API = f"{DATA_BASE_URL}/v2/trades"
+DATA_HOLDERS_API = f"{DATA_BASE_URL}/v2/holders"
 
 # CLOB 盘口 / 价格 / 价格历史接口。
 # - book：订单簿

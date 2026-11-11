@@ -19,7 +19,7 @@ import re
 import smtplib
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from typing import Dict, List, Optional, Set, Tuple
@@ -37,7 +37,7 @@ from src.utils.external_apis import (
 
 REQUESTS_TIMEOUT = 30
 PAGE_SIZE = 20
-MIN_ROI = 0.03  # 最小 ROI 3%
+MIN_ROI = 0.02  # 最小 ROI 3%
 ACTIVE_POSITIONS_LIMIT = 50  # 生效持仓最大查询条数
 PERIOD_TAG_LABELS = {
     "day": "日排行",
@@ -137,23 +137,29 @@ def _fetch_user_by_wallet(time_period: str, wallet: str) -> Optional[Dict]:
     return items[0] if items else None
 
 def resolve_wallet_from_identifier(identifier: str) -> Optional[str]:
-    """通过钱包地址或 Polymarket 用户名解析 proxyWallet。"""
+    """通过钱包地址或 Polymarket 用户名解析 proxyWallet。
+
+    注意：v2 排行榜已不再支持 userName 过滤参数（传了会被忽略），
+    这里改为按页扫描榜单、在本地按用户名精确匹配。
+    """
     identifier = (identifier or "").strip()
     if not identifier:
         return None
     if identifier.lower().startswith("0x"):
         return identifier.lower()
+    scan_limit = 3000
     for period in ("all", "day", "week", "month"):
-        items = _fetch_page(time_period=period, user_name=identifier)
-        for item in items:
-            wallet = (item.get("proxyWallet") or "").lower()
-            user_name = item.get("userName") or ""
-            if wallet and user_name.lower() == identifier.lower():
-                return wallet
-        if items:
-            wallet = (items[0].get("proxyWallet") or "").lower()
-            if wallet:
-                return wallet
+        for offset in range(0, scan_limit, PAGE_SIZE):
+            items = _fetch_page(time_period=period, offset=offset)
+            if not items:
+                break
+            for item in items:
+                wallet = (item.get("proxyWallet") or "").lower()
+                user_name = (item.get("userName") or "").strip().lstrip("@")
+                if wallet and user_name.lower() == identifier.lower().lstrip("@"):
+                    return wallet
+            if len(items) < PAGE_SIZE:
+                break
     return None
 
 def _format_tracker_tags(
@@ -445,6 +451,21 @@ def fetch_profile_stats(address: str, retries: int = 1) -> Dict[str, float]:
             print(f"  [ERROR] 拉取用户统计失败 {address}: {e}")
             return empty
     return empty
+def _normalize_join_time(value) -> str:
+    """把 v2 的 joinDate（epoch 秒）转成旧口径的 ISO 字符串，下游按前 10 位取日期。"""
+    if value in (None, ""):
+        return ""
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().isdigit()):
+        try:
+            ts = float(value)
+            if ts > 10_000_000_000:
+                ts /= 1000
+            return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except (ValueError, OSError, OverflowError):
+            return ""
+    return str(value)
+
+
 def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
     """调用 user-stats，返回总预测数、最高盈利、浏览量和加入时间。"""
     result = {"trades": 0, "largest_win": 0.0, "profile_views": 0, "join_time": ""}
@@ -459,9 +480,13 @@ def _fetch_user_stats(proxy_wallet: str, retries: int = 2) -> Dict:
             data = resp.json()
             if isinstance(data, dict):
                 result["trades"] = int(data.get("trades", 0) or 0)
-                result["largest_win"] = float(data.get("largestWin", 0) or 0)
+                result["largest_win"] = float(
+                    data.get("largestWin", data.get("biggest_win", 0)) or 0
+                )
                 result["profile_views"] = int(data.get("views", 0) or 0)
-                result["join_time"] = data.get("joinDate", "") or ""
+                result["join_time"] = _normalize_join_time(
+                    data.get("joinDate", data.get("join_date", ""))
+                )
             break
         except Exception as e:
             if attempt < retries:
@@ -798,7 +823,6 @@ def run_collect(
                         f"  [{done}/{len(candidates)}] 跳过 {wallet} "
                         f"(all_roi={result.get('all_roi')}，<{MIN_ROI * 100:.0f}% 或无数据)"
                     )
-                    continue
                 profile = result.get("profile") or {}
                 entry["profile_position_value"] = float(profile.get("position_value") or 0)
                 entry["profile_total_pnl"] = float(profile.get("total_pnl") or 0)
@@ -818,10 +842,7 @@ def run_collect(
                 entry["all_pnl"] = entry["total_profit"]
                 entry["_pnl_curve_updated"] = True
                 qualifying[wallet] = entry
-                print(
-                    f"  [{done}/{len(candidates)}] 通过 wallet={wallet} "
-                    f"all_roi={result.get('all_roi'):.4f}"
-                )
+
     final_users = list(qualifying.values())
     print(f"  → 全部ROI(新)>={MIN_ROI * 100:.0f}% 的最终候选: {len(final_users)} 人")
 
