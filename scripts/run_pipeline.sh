@@ -1,8 +1,8 @@
 #!/bin/bash
 # Polymarket 电竞赛事数据管线启动脚本
 # 用法: ./scripts/run_pipeline.sh [mode]
-# export TACHIO_API_KEY=ac3c3e58f37eea0052c0f35766146386cc383b06594457510411b1d2e3b1ffe4
-# export PANDASCORE_API_KEY=Q5ztpEGysVJUx2vz6MFXNhmmP0kSUAoH9NUWgVNOt1GEuWXV8rE
+# export TACHIO_API_KEY=
+# export PANDASCORE_API_KEY=
 # source ~/.zshrc
 # python -m scripts.collect_data --all
 
